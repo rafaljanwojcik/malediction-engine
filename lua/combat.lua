@@ -780,6 +780,9 @@ function Combat.preview_attack(attacker_id, target_id, attack_type, die_value)
     return Combat.resolve_attack(attacker_id, target_id, attack_type, die_value, { preview = true })
 end
 
+---S292 fix round (A30): see Combat.add_roll_facts.
+local _resolve_attack_for_facts = Combat.resolve_attack
+
 -- =========================================================
 -- S75 F2: on_attack_outcome -- ONE narrow event at EVERY attack resolution
 -- =========================================================
@@ -1956,6 +1959,9 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
             -- S288: an attack a spell makes a unit perform (Trial of Stone, Rebounding Throw): Empower Spell and
             -- Witchcraft add nothing to it (December 2026 FAQ p36 / p42).
             spell_attack = context.spell_attack == true or nil,
+            -- S292 third fix round: a Trial of Stone swing's own record (Cleave's "defeats a nearby enemy"): the
+            -- Protection absorb notes there a protector it defeated nearby the swinger (Templates.absorber_fell_nearby)
+            swing_note = type(context.swing_note) == "table" and context.swing_note or nil,
             continuations = async_ok and {} or nil,
             relentless = relentless or nil, -- S198
             -- the unit whose Relentless it is, for Combat.relentless_lost (owner's ruling 2026-12-10)
@@ -2024,6 +2030,10 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                     source = context.source,
                     source_unit_id = context.source_unit_id,
                     source_context = context.source_context,
+                    -- S292 (owner 2026-12-24, F.md F3a): an attack a spell makes a
+                    -- unit perform (Rebounding Throw, Trial of Stone) -- Divine
+                    -- Retribution answers it as the attack it is.
+                    spell_attack = context.spell_attack == true or nil,
                     -- S125: what took the damage to 0 besides a prevention --
                     -- a reduction (Resistance) or an absorb (Protection) -- for
                     -- Divine Retribution, which needs a FULL prevention.
@@ -2124,6 +2134,7 @@ function Combat.apply_damage(target_id, amount, context, on_complete)
                         source = context.source,
                         source_unit_id = context.source_unit_id,
                         source_context = context.source_context,
+                        spell_attack = context.spell_attack == true or nil, -- S292 (F3a)
                     }
                     if not async_ok then
                         Events.fire("on_damage_prevented", prevented_late)
@@ -4368,7 +4379,40 @@ end
 ---@param kind string the attack kind the HUD names ("retaliation", "free hit", ...)
 ---@param proceed fun()
 ---@param gone fun(reason: string)
-function Combat.after_roll_offer(attacker_id, target_id, kind, proceed, gone)
+---S292 fix round (A30): the known roll, for the after-roll step's decision context (additive fields; the HUD reads
+---none of them): `die_value`, `roll_total` (the die + ACC, the bonus included), `target_def` and `roll_result` (the
+---result as it stands before the step: "hit", "crit_graze", ...). Read through Combat.resolve_attack's preview
+---(nothing is spent). Fields the preview cannot give are left out.
+---@param attacker_id string
+---@param target_id string
+---@param roll table|nil { attack_type, die_value, acc_bonus? }
+---@param into table the context to add the fields to
+function Combat.add_roll_facts(attacker_id, target_id, roll, into)
+    if type(roll) ~= "table" or tonumber(roll.die_value) == nil or type(into) ~= "table" then
+        return
+    end
+    into.die_value = tonumber(roll.die_value)
+    local acc_bonus = tonumber(roll.acc_bonus) or 0
+    -- The engine's own resolve_attack, captured at load: a read for a prompt's context is no part of the attack's
+    -- flow (a spec that stubs Combat.resolve_attack to count or fault the attack's own resolution is unaffected).
+    local ok, r = pcall(
+        _resolve_attack_for_facts,
+        attacker_id,
+        target_id,
+        roll.attack_type or "melee",
+        into.die_value,
+        { preview = true, acc_bonus = (acc_bonus ~= 0) and acc_bonus or nil, retaliation = roll.retaliation }
+    )
+    if ok and type(r) == "table" then
+        into.roll_total = tonumber(r.total)
+        into.target_def = tonumber(r.def)
+        into.roll_result = r.result_type
+    end
+end
+
+---@param roll table|nil S292 fix round (A30): { attack_type, die_value, acc_bonus? } -- the known roll, added to the
+---step's context (Combat.add_roll_facts)
+function Combat.after_roll_offer(attacker_id, target_id, kind, proceed, gone, roll)
     -- The die is rolled: the point of no return (perform_attack's roll-time
     -- clear), before anyone is asked anything.
     if State.clear_undo then
@@ -4384,7 +4428,11 @@ function Combat.after_roll_offer(attacker_id, target_id, kind, proceed, gone)
         seats = { attacker.owner },
         names = SpellsSwift.STEP_SWIFTS.after_attack_roll,
         unit_id = attacker_id,
-        context = { attack_kind = kind, target_id = target_id },
+        context = (function()
+            local c = { attack_kind = kind, target_id = target_id }
+            Combat.add_roll_facts(attacker_id, target_id, roll, c)
+            return c
+        end)(),
     }, function()
         if not State.units[attacker_id] then
             gone("attacker no longer exists")
@@ -4409,9 +4457,10 @@ end
 ---@return fun(die_value: number)
 function Combat.offer_after_roll_then(attacker_id, target_id, kind, on_roll, gone)
     return function(die_value)
+        -- S292 fix round (A30): a retaliation / free hit is a melee attack (its only caller).
         Combat.after_roll_offer(attacker_id, target_id, kind, function()
             on_roll(die_value)
-        end, gone)
+        end, gone, { attack_type = "melee", die_value = die_value, retaliation = true })
     end
 end
 
@@ -4481,6 +4530,29 @@ function Combat.resolve_retaliation(retaliator_id, target_id, callback, kind, op
     local target = State.units[target_id]
     local retal_card = retaliator.card_name or retaliator_id
     local tgt_card = (target and target.card_name) or target_id
+
+    -- S292 fix round (ring C, owner 2026-12-24: "follow the texts"): Dreadheart's
+    -- Presence -- "During this activation that enemy cannot perform attacks" --
+    -- and rules 6.6 call a retaliation "a reactive melee attack". The banned unit
+    -- makes no retaliation and no free hit this activation: the "no retaliation
+    -- occurred" terminal (callback(nil), no event, no die), said once here.
+    if Actions and Actions.attack_banned and Actions.attack_banned(retaliator_id) then
+        if printToAll then
+            printToAll(
+                tostring(retal_card)
+                    .. " cannot attack this activation (Dreadheart's Presence) -- no "
+                    .. verb_kind
+                    .. " against "
+                    .. tostring(tgt_card)
+                    .. ".",
+                { r = 1, g = 0.8, b = 0.6 }
+            )
+        end
+        if callback then
+            callback(nil)
+        end
+        return
+    end
 
     -- S75 F2 (ruling m1): a TRIGGERED retaliation re-checks its reach when it
     -- RESOLVES. It was queued in reach (templates.lua's gate, the same

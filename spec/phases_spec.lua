@@ -5492,6 +5492,11 @@ describe("Phases", function()
         -- Call Spellbound
         -- -----------------------------------------------------
         describe("Call Spellbound", function()
+            -- S292 (ring F28, owner 2026-12-24): playing the card costs its echo; the seat can pay.
+            before_each(function()
+                State.players.player1.echo = 20
+            end)
+
             it("DEFINITIONS carries a target_filter, so _skill_needs_target is true", function()
                 local def = APSkills.DEFINITIONS["Call Spellbound"]
                 assert.are.equal("call_spellbound", def.target_filter)

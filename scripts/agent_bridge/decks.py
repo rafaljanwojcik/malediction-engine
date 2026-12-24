@@ -27,8 +27,9 @@ SKILLS = json.loads((ROOT / "data" / "skill_taxonomy.json").read_text(encoding="
 AP_WHEN = {
     "Smite": "instead of a plain melee attack when its +2 ACC / +5 damage turns a likely graze into a kill "
     "(compare: odds <unit> <target> with Smite)",
-    "Onslaught": "against one wounded enemy or a relic carrier in base contact: three attacks for 2 AP beat one "
-    "move + one attack (odds ... with Onslaught)",
+    # S292 ring fix (G17): melee reach is 1" with line of effect, not base contact; 2 AP, so no paid move first
+    "Onslaught": 'against a wounded enemy or a carrier already in melee reach (1"): 2 AP, so no paid move first '
+    "(odds ... with Onslaught)",
     "Focused Blast": "for a long shot (+6 RNG) at a carrier or a wounded unit out of normal range",
     "Fervor": "when spare echo turns the hit into a kill",
     "Pray": 'when two or more allies stand within 6" and the echo will be spent this round or next',
@@ -90,28 +91,35 @@ SPELL_FACT = {
 }
 
 # Combos per deck, written from the card text (data/card_database.json, SKILL_DB in lua/cards.lua) and the rules
-# (docs/reference/game_rules.md). "(unverified)" marks what the text does not settle.
+# (docs/reference/game_rules.md). "(unverified)" marks what the text does not settle. S292 ring fix: each section of
+# DECKS.md stays under 3,500 characters (the handbook reply's cap); facts added there are sourced in the comments.
 COMBOS = {
     "auric": [
         "Feral Gauntlets (2) on a Twinblades Skirmisher or Battlemaster, then Onslaught (2 AP): three melee attacks, "
-        "the second hit on one enemy adds Rend 3; a Twinblades kill gives Hit and Run's free move.",
-        "Item loop: while an ally attacks, Caldera's Fist destroys its item for +2 damage; Hammerhaft's Heritage "
-        "refunds the item's cost in echo; Auric's Reforge (2 AP, provokes retaliation) plays it again free on an ally "
-        'within 6", and Hammerhaft draws a card for playing it.',
-        "Barter (1) gives nothing unless you return an item in play of the same rank or higher; then the revealed "
-        "item is equipped free. Call to Arms (2) plays the first item revealed free.",
-        "Valorous Command (2): an ally attacks for 0 AP, also one that already activated (rules 6.7).",
-        "Rebounding Throw (2): any ally with an item (Feral Gauntlets, Horned Helmet) throws it at an enemy within 6 "
-        "inches in line of sight, +2 POW, melee units included; the item comes back to hand, and Hammerhaft draws "
+        "the second hit on one enemy adds Rend 3.",
+        # Caldera's Fist text ("choose one: 2 extra damage, or 2 fewer", either while attacking or attacked); FAQ WILL
+        # OF THE FORGE: one item per instance, after hit / graze is known; an HP item destroyed can defeat the unit
+        "Item loop: Caldera's Fist destroys one item of your ally that attacks or is attacked: +2 or -2 to that "
+        "attack (the item's bonus goes too; an HP item can defeat it); Hammerhaft's Heritage refunds the item's cost in "
+        'echo; Reforge (2 AP, provokes retaliation) plays it again free on an ally within 6", and Hammerhaft '
+        "draws a card for playing it.",
+        "Call to Arms (2) plays the first item revealed free. Valorous Command (2): an ally attacks, an exhausted one "
+        "too.",
+        # FAQ WILL OF THE FORGE + REBOUNDING THROW: a destroyed item does not return
+        "Rebounding Throw (2): the item comes back to hand (not if Caldera's Fist destroyed it), and Hammerhaft draws "
         "again when you play it.",
+        # rules 7.1; Man-at-Arms "This unit can equip an extra item" (Auric, Astaris Battlemaster)
+        "Barter, Call to Arms, Valorous Command and Rebounding Throw are all channels: one per activation. Man-at-Arms "
+        "(Auric, Astaris Battlemaster): two items and a relic.",
         # S279 (faults7 gap 32): Hammerhaft's Heritage "Whenever you play an item, you may draw a card"; Call to Arms
         # reveals until an item and shuffles the rest back (one card off the deck when an item is found)
         "Deck clock: each Hammerhaft draw and the item Call to Arms finds take a card off your deck: Auric can run "
         "short first, and the side short first loses.",
     ],
     "griza": [
+        # Soul Sacrifice text; spells need no roll or range (rules 7.3)
         "Soul Sacrifice: in Griza's activation pay any spell's cost, a swift's too, with her health instead of echo, "
-        "even at 0 echo, while her health stays above the cost.",
+        "even at 0 echo, while her health stays above the cost; the health spent leaves her in reach of no-roll damage.",
         'Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, '
         "or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities: the target "
         "already in its melee reach by Griza's abilities (not its own Reach); an extra action: the Spirit still "
@@ -126,12 +134,16 @@ COMBOS = {
         "or a shift (a skill of up to 2 AP too); it ends after that action.",
     ],
     "ingor": [
+        # F27: the active unit's defeat ends the activation at once (decisions.md:1200, Combat.process_defeat hands
+        # off), so no quiet point follows it and the quickened Ravenous Swarm is never offered
         'Gift of Flesh (1) on a Cursehost Boar standing among enemies: Death Throes 3 hits every unit within 3" (yours '
-        "too), the enemy gains 1, you gain 1 echo. An ally was defeated this activation, so Ravenous Swarm gains "
-        "Quicken (3: 4 to an enemy, 2 to an ally; offered at the quiet point right after the defeat, which wakes "
-        "you) and is not your one channel; the Boar entering your discard "
-        "triggers Chaotic Impulse (reveal; a spell may be played, echo paid; a revealed non-spell is discarded from "
-        "your deck, one card off your deck clock).",
+        "too), the enemy gains 1, you gain 1 echo. If the Boar was NOT the active unit, Ravenous Swarm then gains "
+        "Quicken (3: 4 to an enemy, 2 to an ally; offered at the quiet point right after the defeat, which wakes you; "
+        "not your one channel); on the active unit the activation ends at once and no quiet point follows. The Boar "
+        "entering your discard triggers Chaotic Impulse (reveal; a spell may be played, echo paid; a revealed "
+        "non-spell is discarded from your deck, one card off your deck clock).",
+        # FAQ SPELL IMMUNITY + RAVENOUS SWARM
+        "Ravenous Swarm's 2 may go to an ally with Spell Immunity: if it ignores the spell, the 4 still hits.",
         'Heartstab Blast (2): choose an ally inside the enemy group: 3 to every unit within 1" of it (not the ally, '
         'your units included), pushed 2".',
         'Cataclysmic Blast (4): 5 to all units within 3" of a point, yours included.',
@@ -144,47 +156,39 @@ COMBOS = {
         "move after it defeats an enemy, a Dire defeat too). Chaotic Bargain (2): odd, discard and draw (Cursed "
         "Resolve +2 echo); even, draw two.",
     ],
-    # Mad Jonru stage 13 (2026-12-09): the rulings of docs/decisions.md, "Mad Jonru deck stages 0-2" to "11-12"
+    # Mad Jonru stage 13 (2026-12-09): the rulings of docs/decisions.md, "Mad Jonru deck stages 0-2" to "11-12".
+    # S292 ring fix: cut to fit the 3,500-character section (Collector, Whispers and Lobotomy's details went: the
+    # cards' texts and the prompts say them)
     "jonru": [
-        "Banish engine: Necrophage (Jonru, as he activates: banish a unit card from any discard pile, he gains its "
-        "abilities for that activation) and Graft (1 AP, Jonru or a Chimer Fleshgrafter: banish a unit card from your "
-        "hand or discard pile; another ally you own within 3 inches with line of effect, an exhausted one too, takes "
-        "one action of up to 1 AP with one of its stats or abilities). ACC, POW or RNG make an attack and SPD a move, "
-        "the stat replacing the ally's printed value (its modifiers still apply); never DEF or HP; an AP ability of up "
-        "to 1 AP is that action; any other ability is held for one action. A Seeker card is not a unit card here.",
-        "Each banish of yours in the action phase (Necrophage, Graft, Body Harvest, Expropriate, Reclaim Spell) heals "
-        "an ally you own 2 through Malwat Cauldron's Salvage the Flesh, once per banish. A Jonru's Collector defeated "
-        "or banished from any pile in the action phase gives its owner 2 echo (Echoing; both at once pay once).",
-        "Malwat Cauldron (legacy, 20 echo): Feverish Study draws a third card each refresh phase; with 2 or fewer unit "
-        "cards in your discard pile after the draws you must discard a card.",
-        "Mill: as an enemy engaged with a Corpseleech activates, its owner discards the top 2 cards of their deck, and "
-        "loses 2 echo if a spell was among them (per Corpseleech). Tormented Head: a graze (not a hit, not a critical "
-        "graze) scored against its bearer discards the attacker's owner's top 2, also when that graze defeats it; "
-        "enemies within 6 inches get -3 ACC (Aura of Fear 3; with Vorendal's 2 the -3 applies once).",
-        "Kills: Experiment 2, Alekia's attack or ability (never a spell) defeating an enemy draws a card once per "
-        "activation, and in your own unit's activation allows an extra channel. Epitaph Librarian: an enemy defeated "
-        "in its activation lets you play a basic or elite spell (not a reaction-only swift) from that enemy's owner's "
-        "discard pile, echo paid, outside the one-channel limit; it is banished after. Chimer Fleshgrafter: +2 echo "
-        "per enemy defeated in its activation.",
-        "Preserved Atrocity (6; POW 6/3, HP 18) is Drained: always deployed exhausted, the deploy phase included. "
-        "Chimer Improvement (3, swift): an ally gains Resistance 2 or Berserk 2 for this activation. Body Harvest (2, "
-        "swift): banish your unit defeated this activation from your discard pile, then you may take a unit of its "
-        "rank or sharing an ability from your deck (revealed; the deck is shuffled).",
-        "Lobotomy (3, swift): as any player chooses a unit to activate, a non-Seeker enemy loses all its abilities, "
-        "printed, item and granted (also ones it gains later), until that activation ends; Spell Immunity may ignore "
-        "it. Whispers from the Epitaph (3; X = the cards in your discard pile when it resolves): look at your top X "
-        "and keep one, or the opponent reveals X cards of their choice from hand and you may make them discard one.",
-        "Expropriate (5, swift) answers an opponent's spell only (it cannot answer your own spell): banish a card of "
-        "that spell's rank from your discard pile; the spell is cancelled (its echo stays spent) and you may replay "
-        "it free with your own choices (a channel replay is an extra channel, also in the enemy's activation); the "
-        "card goes back to its owner's discard pile. A reaction-only swift is cancelled but not replayed.",
-        "Jonru's Mastercraft (3): an ally you own (a Seeker may be chosen, first or other: it returns to its Seeker "
-        "zone and the opponent gains its cost) and any other allies you own within 3 inches with line of effect are "
-        "defeated for real (mastery to the opponent for each); a unit from your deck costing up to their total printed "
-        "cost is deployed free in the first ally's place with the attachments it can carry; the deck is shuffled "
-        "anyway.",
-        "Hidden information: a prompt before a cast is committed never names the card (the other seat reads 'Waiting "
-        "for the other player'); Mastercraft's deck pick and the card Whispers keeps are not named to the opponent.",
+        # S292 fix round: Graft's own text is in the AP skills list above; only what it does not say stays here
+        "Banish engine: Necrophage (as Jonru activates: banish a unit card from any discard, gain its abilities) and "
+        "Graft (an exhausted ally too). ACC, POW or RNG make an attack, SPD a move, replacing the printed value "
+        "(modifiers still apply); never DEF or HP. A Seeker card is not a unit card.",
+        # Feverish Study text: "During the refresh phase, draw an extra card. If you have 2 or less units in your
+        # discard pile, discard a card."
+        "Malwat Cauldron (legacy): Feverish Study draws 3 each Refresh; with 2 or fewer units in your discard after "
+        "the draws, discard one. Salvage the Flesh: an action-phase banish heals an ally 2.",
+        # Mind Drain 2 / Unnerve 2 texts (the handbook says an enemy mill moves the deck clock)
+        "Mill: as an enemy engaged with a Corpseleech activates, its owner discards its top 2 (2 echo lost if a spell "
+        "is among them); a graze (not a hit, not a critical graze) scored against a Tormented Head bearer discards "
+        "the attacker's owner's top 2.",
+        # S292 fix round (R_text: the trimming lost these extra channels and casts): Transmuter (Experiment 2,
+        # Alekia), Reclaim Spell (Epitaph Librarian) texts; Chimer Fleshgrafter's Essence Binder 2 left out (size)
+        "Kills: Experiment 2's kill (attack or ability, not a spell) draws a card once per activation and allows "
+        "an extra channel; Epitaph Librarian's kill in its activation casts a basic / elite spell from the victim's "
+        "owner's discard (echo paid, outside the channel limit, then banished).",
+        # S292 fix round (T4): Expropriate's text: "banish a card of its rank from your discard pile. If you do,
+        # cancel that spell"
+        "Expropriate (5, swift) answers an opponent's spell (it cannot answer your own spell): banish a card of that "
+        "spell's rank from your discard (none: no cancel) to cancel it; you may replay it free, a channel "
+        "as an extra channel. A reaction-only swift is cancelled but not replayed.",
+        # S292 fix round: Preserved Atrocity's Drained (a printed skill on its unit line) went for the lines above
+        "Jonru's Mastercraft (3): your chosen ally (a Seeker may be chosen, first or other) and other allies within "
+        '3" are defeated (the enemy scores each); a unit from your deck costing up to their total cost deploys '
+        "free in its place. Hidden: a prompt before a cast is committed never names the card. "
+        "Preserved Atrocity (6) deploys exhausted (Drained).",
+        "Whispers from the Epitaph (3): keep one of your top X (X: your discard), or the enemy discards one of X "
+        "it shows.",
     ],
     "liena": [
         "Fevered Surge (legacy): your non-Seeker units have Spell Strike 1, so cast a channel before they attack "
@@ -195,14 +199,21 @@ COMBOS = {
         "spell by 1 echo. Trample Through (3) cast then deals 3 (+1) to each unit its shifting ally passes over.",
         "Mystic Reverberation: while Kar-Mamok is exhausted, a basic / elite spell affecting it may be repeated on "
         'another unit within 6" (Trial of Stone, Trample Through on Kar-Mamok: unverified in the engine).',
-        "Nariev: Call Spellbound (2 AP) fetches a Spellbound unit (Uncaged Experiment, Arcane Sentinel); Swap "
+        # Shielded 2: "While this unit is refreshed"; Single Minded text + FAQ SINGLE MINDED (no charge, no shift)
+        "Kar-Mamok's Shielded 2 works only while he is refreshed. Uncaged Experiment has Single Minded: in its "
+        "activation only moves or only attacks (never both), plus one free action of that kind; no charge, no shift "
+        "(FAQ).",
+        # S292 fix round (owner, 2026-12-24: "if it doesn't say for free then you pay"): the deploy pays its echo
+        "Nariev: Call Spellbound (2 AP) fetches a Spellbound unit (Uncaged Experiment, Arcane Sentinel) and deploys "
+        'it within 6" for its printed echo (offered only when you can pay; otherwise it goes to your hand); Swap '
         'Spellbound swaps places with one within 10".',
     ],
     "londriel": [
+        # Ark's Vision: "If it is a spell, draw that card"
         "Look-and-draw engine: Rewrite Destiny (2) looks at the top two cards, so Ark's Vision reveals one: a spell is "
-        "drawn, anything else stays on top and gives 2 echo. Warding Insight: each spell of yours that prevents or "
-        "cancels (Neutralizing Ward, Reversion, Resonant Guard) looks at the top card, which triggers Ark's Vision "
-        "again.",
+        "drawn (one card off your deck), anything else stays on top and gives 2 echo. Warding Insight: each spell of "
+        "yours that prevents or cancels (Neutralizing Ward (3, swift), Reversion (3, swift), Resonant Guard) looks at the top card, which "
+        "triggers Ark's Vision again.",
         "Spell Strike (Warden's Lancer, Conclave Artillerist, Virtahn Battlecaster): +1 POW after you played a spell "
         "this activation; Liastrum Stride (1) moves the unit without retaliation and turns it on.",
         "Resonant Guard (3, swift): prevents and pays echo equal to the spells in your discard; it grows late.",
@@ -225,37 +236,29 @@ COMBOS = {
         "enemy that has not activated this round then acts from where you put it.",
         'Curse 4 (1 AP, provokes retaliation): the enemy loses 1 echo per enemy within 6" of Morrida, up to 4.',
     ],
+    # S292 ring fix: cut to fit the 3,500-character section (Demand Spell has its AP skill line; Warana and Speak no
+    # Evil are key cards with their texts)
     "nartak": [
-        "Spell tax: Disruptor (Nar'Tak 4, Intemerate Charm 3; two different bearers add up, the Charm on Nar'Tak himself "
-        "is still 4) raises every spell an opponent plays in the bearer's activation or in the activation of an enemy "
-        "within 3 inches of it. Then punish the spell still played: "
-        "Striga Hunter's Spellbreaker (exhaust it: an attack with +1 POW on that enemy, nearby or within RNG 8; a hit "
-        "cancels the spell, its echo stays spent) and Bloodboil (legacy, once per enemy activation: discard a card, an "
-        "ally attacks the active enemy in melee).",
-        "Cheaper spells: each Warana in hand is a Harvest 2 offer when you play another spell (discard it: 2 less echo); "
-        "in Ka'Raa's activation Syphon 2 discards any card for 2 less again. A spare Warana is the first discard.",
-        "Stone's Dominance (legacy): once per activation an attack of yours that deals 5+ damage gains 1 echo, one that "
-        "deals 8+ may draw a card. Single big hits reach it: Nar'Tak's Rushdown (2 AP: a charge, and on a hit a second "
-        "melee attack; POW 6), Anga Ravager's Rend 4 on its second melee hit on one enemy (Relentless: its damage "
-        "cannot be prevented, absorbed or reduced, but Persist and Diehard still apply), Warana (+2) or Break the "
-        "Striga (+X, X = spells in the defender's owner's discard pile) on the next attack, Ritual of the Bloodfruit "
-        "(swift: +1 POW, +2 SPD, +3 ACC).",
-        "Speak no Evil (3, swift): as an enemy activates, it cannot use action abilities and no spell can be played in "
-        "that activation, yours included: on the enemy Seeker or a unit whose AP skill is its threat.",
-        "Triumph Over Weakness (3): defeat an ally you own (your Seeker too: it returns to its Seeker zone; the opponent gains its cost as "
-        "mastery) and "
-        "deploy a unit from your hand costing up to its cost + 3 in its place, free and refreshed; it takes the "
-        "attachments it had that it is able to equip (Anga-Kith Fangs, Intemerate Charm, a relic).",
-        "For Hate's Sake (3): an ally attacks; after an opponent played a channel this activation it is Quicken "
-        "(played when a swift could be) and the ally may instead attack or charge the active enemy. Helena's Demand "
-        "Spell 2 (1 AP): the defender discards a spell or takes 2 extra damage. Hunter's Scenthound (Spotter): allies "
-        'charge and shoot through other units at enemies within 6" of it; the Scenthound needs line of effect to that '
-        "enemy, and husks and walls still block.",
+        "Spell tax: Disruptor (Nar'Tak 4, Intemerate Charm 3; two different bearers add up, the Charm on Nar'Tak "
+        "himself is still 4) raises every spell an opponent plays in the bearer's activation or that of an enemy "
+        "within 3 inches of it. Then Striga Hunter's Spellbreaker (a hit cancels the spell) and Bloodboil (once per "
+        "enemy activation, never in yours: discard a card, an ally attacks the active enemy in melee).",
+        "Stone's Dominance: once per activation an attack dealing 5+ gains 1 echo, 8+ may draw a card. Big hits: Anga "
+        "Ravager's Rend 4 (Relentless: its damage cannot be prevented, absorbed or reduced, but Persist and Diehard "
+        "still apply), Warana (+2), Break the Striga (+X, X = spells in the defender's owner's discard pile when it "
+        "resolves).",
+        "Triumph Over Weakness (3): defeat an ally (your Seeker too; the opponent scores it) and deploy from hand a "
+        "unit costing up to its cost + 3 in its place, free and refreshed; it takes the attachments it had that it is "
+        "able to equip.",
+        "For Hate's Sake (3): an ally attacks; after an opponent's channel this activation it is Quicken and may "
+        "attack or charge the active enemy. Hunter's Scenthound (Spotter): allies charge and shoot through units at "
+        'enemies within 6" of it; the Scenthound needs line of effect to that enemy, and husks and walls still block.',
     ],
     "polinore": [
+        # rules 7.3: spells need line of sight or range only when they say so
         "Polinore's turn: a ranged attack (1 AP, RNG 12, Pinpoint through units); on a hit Liastrum Discharge (3) "
         "deals 4, +1 Empower Spell = 5; Dual Spell then plays a second channel from hand, Twin Flames (2) for 3 + 3. "
-        "Five echo, up to 11 spell damage.",
+        "Five echo, up to 11 spell damage; neither spell needs range or line of sight.",
         "Conclave Scholar has Empower Spell too: cast damage spells in its activation; Essence Binder 2 echo per kill.",
         "Runefold Acquisition: replay a basic / elite spell from the discard (Liastrum Discharge, Twin Flames, "
         "Liastrum Stride) for +1 echo, then it is banished; Molech's Augury then reveals the top card and draws it if "
@@ -266,16 +269,25 @@ COMBOS = {
         "Demanifest (6): an enemy carrier returns to hand: no mastery for you, but it loses 10 and leaves a husk.",
     ],
     "sigrith": [
-        "Smite (Sigrith, 2 AP): melee attack, +2 ACC, +5 damage, the +5 also on a graze (rules 6.3). "
-        "Cast Rites of Might (2) first: +X more, X = your engaged units (the engine counts Sigrith).",
-        "Andravon's Protection: discard a card to prevent up to 3 from one source; when an enemy attack's damage is "
-        "fully prevented (a graze, or with Ward of Valcaris 5 / Shield of Andravos 10), Divine Retribution lets that "
-        "ally attack the attacker.",
+        # Smite 2 AP (skill_taxonomy) + 2 AP per activation (rules 6.1); FAQ ANDRAVON: Divine Retribution, no Smite
+        "Smite (Sigrith, 2 AP): melee attack, +2 ACC, +5 damage, the +5 also on a graze (rules 6.3); 2 AP, so only "
+        "when she starts her activation in melee reach or after a free move. Cast Rites of Might (2) first: +X more, "
+        "X = your engaged units when it resolves (Sigrith counts).",
+        # legacy texts; FAQ ANDRAVON (one card per instance; no Retribution after an absorb or a Resistance reduction)
+        "Andravon's Protection: discard a card to prevent up to 3 of one instance. Divine Retribution lets that ally "
+        # S292 fix round (T8): FAQ ANDRAVON "an ability that costs AP to perform an attack (such as Smite)? No";
+        # FAQ ANDRAVON + PHASING: a graze on a Phasing unit counts
+        "attack the attacker only when an enemy attack's damage is FULLY prevented: a hit of 3 or less by a discard, "
+        "a bigger one by Ward of Valcaris, up to 5, or Shield of Andravos, up to 10, a graze on a Phasing ally; never "
+        "after an absorb or a Resistance reduction. The Retribution attack is a plain attack, never Smite (FAQ).",
         "Answer the Call (2 + the unit's cost): a unit deploys next to an engaged ally mid-round and enters refreshed, "
         "so it activates this round.",
         "Great Shield (1) on a Knight of Astaris: Shield Wall 2 (+2 DEF to nearby allies) and Defense +1; Aura of "
         'Fortitude (+1 DEF within 6") stacks with it (different names, rules 5).',
-        'Warfront Commander: Battle Cry (1 AP): an ally of its rank or lower within 6" attacks or moves.',
+        # Battle Cry text + RANK_ORDER (lua/config.lua:194); Herald of Salvation card skills
+        'Warfront Commander, elite: Battle Cry (1 AP): a basic or elite ally within 6" attacks or moves, an exhausted '
+        'one too; never Herald or Sigrith. Herald of Salvation: Protection 3, Flying; its defeat heals allies within 3" '
+        "by 5 (Martyr's Blessing).",
     ],
     "thundersteps": [
         "Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and "
@@ -284,6 +296,8 @@ COMBOS = {
         "Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or "
         "a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); "
         "Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.",
+        # rules 7.1: one channel per activation (all three are channels)
+        "Thunderous Devastation, Unstoppable Rush and Adrenaline Rush are channels: one per activation.",
         "Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up "
         'to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: '
         '"While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).',
@@ -294,14 +308,20 @@ COMBOS = {
         "stays closed.",
     ],
     "vorendal": [
-        "Dreadful Command (Heartlock): in any activation of yours, each damage-dealing spell you play lets a "
-        "non-Seeker Fallen ally attack or move after it (once per ally per activation): Forced March (2: 2 damage, "
-        "+3 SPD) on an enemy, then a Fallen ally attacks it.",
-        'Corpse Explosion (2): your ally is defeated (the enemy gains its cost) and every other unit within 3" takes '
-        "3; best on a Stitched Corpse (2) inside the enemy group.",
-        "Undying Will: your Fallen units have Persist (exhaust it to survive at 1 health); an exhausted unit cannot "
-        "be exhausted again (rules 6.1), so it saves only units that have not activated yet.",
-        "Death's Call (5): 3 to every non-Fallen unit, a card per kill (your Disciples and Sestinar are hit).",
+        # Dreadful Command text; one pick per spell (effects/legacies.lua dreadful_command); Fallen = card subtypes
+        "Dreadful Command (Heartlock): in your own activations each damage-dealing spell you play lets ONE "
+        "non-Seeker Fallen ally (the active one too) attack or move after it, each ally once per activation. Fallen: "
+        "Stitched Corpse, Deadeye Archer, Dead-at-Arms, Duskwood Prowler; not Disciples or Sestinar. Forced March (2: "
+        "2 damage, +3 SPD to the unit hit) on an enemy, then a Fallen ally attacks it.",
+        # Corpse Explosion text; FAQ PERSIST (no Persist against a defeat without damage)
+        "Corpse Explosion (2): your ally is defeated (the enemy gains its cost; Persist cannot save it) and every other "
+        'unit within 3" takes 3; best on a Stitched Corpse (2) inside the enemy group.',
+        # Undying Will "Fallen allies you own gain Persist" (Vorendal is Fallen); Persist exhausts; decisions.md:583
+        "Undying Will: your Fallen units have Persist, Vorendal too. It exhausts the unit, so only a refreshed one can "
+        "use it and it loses its activation this round. Decline it and Price of Devotion can be offered: another ally "
+        'within 6" of the target is defeated (the enemy gains its cost).',
+        "Death's Call (5): 3 to every non-Fallen unit, a card per kill (your Disciples and Sestinar are hit; Spell "
+        "Immunity may ignore it).",
         "Ambush (Shadow Shroud, Duskwood Prowler, Sestinar): +POW against refreshed enemies; strike before they "
         "activate; an Ambush unit may deploy anywhere wholly inside Concealing terrain (Deathshroud Mire), engaged "
         "too (FAQ p18). Dark Bindings (2) exhausts a basic enemy before it acts.",
@@ -490,6 +510,14 @@ def guide(seeker: str, deck: dict) -> str:
             f"Seeker: **{seeker_card}** (hp {st.get('health')}, spd {st.get('speed')}, rng {rng}, def "
             f"{st.get('defense')}): {text_of(seeker_card)}"
         )
+    # S292 ring fix (G31/H7): the Legacy by name, and its number read as what it is: the starting echo, not a price
+    # (rules 2.2: "Abilities are ALWAYS active ... Specifies the player's starting echo. Not deployed or played")
+    legacy = next((n for n in deck if (DB.get(n) or {}).get("card_type") == "legacy"), None)
+    if legacy:
+        lines.append(
+            f"Legacy: **{legacy}** (always active; starting echo {(DB.get(legacy) or {}).get('echo_cost')}): "
+            f"{text_of(legacy)}"
+        )
     lines.append(
         "Deck: "
         + ", ".join(f"{n} {t}" for t, n in types.most_common())
@@ -498,10 +526,12 @@ def guide(seeker: str, deck: dict) -> str:
         + "."
     )
     lines.append("")
-    lines.append("Key cards (card text quoted from the data; the card itself is the authority):")
+    lines.append("Key cards (card text):")
     spells = [n for n in deck if (DB.get(n) or {}).get("card_type") in ("channel", "swift")]
     units = [n for n in deck if (DB.get(n) or {}).get("card_type") == "unit"]
-    others = [n for n in deck if (DB.get(n) or {}).get("card_type") not in ("channel", "swift", "unit", "seeker")]
+    others = [
+        n for n in deck if (DB.get(n) or {}).get("card_type") not in ("channel", "swift", "unit", "seeker", "legacy")
+    ]
     pick = sorted(spells, key=lambda n: -deck[n])[:3] + sorted(units, key=lambda n: -deck[n])[:2] + others[:1]
     for n in pick:
         c = DB.get(n) or {}
@@ -521,7 +551,7 @@ def guide(seeker: str, deck: dict) -> str:
                 ap.setdefault(key, (info, [], lv))[1].append(name)
     if ap:
         lines.append("")
-        lines.append("AP skills in this deck (pilots barely used them; each is an action, compare it with `odds`):")
+        lines.append("AP skills (each is an action; compare with `odds`):")
         for n, (info, who, lvl) in sorted(ap.items()):
             levels = info.get("levels") or {}
             lv = levels.get(lvl) or next(iter(levels.values()), "")
@@ -536,7 +566,7 @@ def guide(seeker: str, deck: dict) -> str:
             )
     if COMBOS.get(seeker):
         lines.append("")
-        lines.append("Combos (from the card text; AP / echo costs in brackets):")
+        lines.append("Combos (AP / echo costs in brackets):")
         lines.extend(f"- {c}" for c in COMBOS[seeker])
     return "\n".join(lines)
 

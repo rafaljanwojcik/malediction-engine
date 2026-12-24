@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core as _C  # noqa: E402
 from core import Orders  # noqa: E402
 from test_r18 import SeatFeed  # noqa: E402
 
@@ -94,7 +95,13 @@ class TestX1QuietGuard(unittest.TestCase):
         self.assertEqual(o.apply(window(162))[0], "2")
 
     def test_the_handbook_and_listing_say_what_is_passed(self):
-        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        hb = (
+            (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join(
+                (_C.HELP_DEPLOY, _C.HELP_ITEMS, _C.HELP_END_ALL, _C.HELP_GRANT, _C.HELP_TARGETS, _C.HELP_ORDERS)
+            )
+        )  # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
         self.assertNotIn("No orders: every choice wakes you.\n", hb)
         self.assertIn("every choice wakes you but the quiet points above", hb)
         self.assertIn("a `QUIET POINT` line, once an activation for those units", hb)

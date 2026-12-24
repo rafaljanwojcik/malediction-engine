@@ -758,23 +758,28 @@ describe("S50 CA-10: only a clean move is undoable", function()
         end)
 
         it("a charge whose bundled attack never rolls, after a move (no phantom rewind)", function()
-            -- Dreadheart's Presence's `cannot_attack` is the seeded condition.
+            -- A melee refusal after the charge move is the stubbed condition.
             -- The charge spends AP and moves the charger; the attack refuses
             -- before any die. The Dash move's snapshot survives all of it today.
             --
-            -- S50 V9: the seed goes BEFORE the move's push, so it is inside the
-            -- snapshot and it is the CHARGE (charged_this_activation) that makes
-            -- the snapshot dirty -- seeded after the move, the seed itself did,
-            -- and the example passed whatever the charge wrote.
+            -- S292: this used Dreadheart's Presence's `cannot_attack` as the
+            -- seed. A charge under it is now refused before it moves, so the
+            -- refusal is stubbed at the swing, as in the next example. Nothing
+            -- is seeded on the activation, so it is the CHARGE
+            -- (charged_this_activation) that makes the snapshot dirty.
             local m = seed("m", "player1", DASHER, { 0, 1, 0 })
             seed("e", "player2", WALKER, { 7, 1, 0 })
             activate(m)
-            State.current_activation.cannot_attack = true
             move(m, { 1, 1, 0 })
             assert.is_true(State.undo_available, "fixture: the Dash move armed Undo")
             assert.is_true((State.undo_is_clean()), "fixture: clean before the charge")
 
+            local saved = Combat.validate_melee_attack
+            Combat.validate_melee_attack = function()
+                return { valid = false, reason = "spec: refused" }
+            end
             answer({ action = "charge", destination = { 5.4, 1, 0 } })
+            Combat.validate_melee_attack = saved
             assert.are.same({ 5.4, 1, 0 }, State.units[m].position, "fixture: the charge moved")
             assert.is_true(State.current_activation.charged_this_activation)
             at_next_menu()

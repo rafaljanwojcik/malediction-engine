@@ -1202,6 +1202,27 @@ function Templates.attack_riders(attacker_id, target_id, attack_type, result)
         return 0
     end
     result._riders_read = true
+    return Templates._riders(attacker_id, target_id, attack_type, result, true)
+end
+
+---S292 second fix round (review A1): the extra damage Templates.attack_riders WILL add to `result` at its damage site,
+---read now without consuming anything: no `_riders_read`, no Rend latch (`rend_paid`), no line. 0 once the riders
+---were read (they are in the damage figure already) and for an attack whose path reads none (a retaliation).
+---@param attacker_id string
+---@param target_id string
+---@param attack_type string
+---@param result table the resolve_attack result
+---@return number extra
+function Templates.peek_attack_riders(attacker_id, target_id, attack_type, result)
+    if type(result) ~= "table" or result._riders_read then
+        return 0
+    end
+    return Templates._riders(attacker_id, target_id, attack_type, result, false)
+end
+
+---The body of Templates.attack_riders; `commit` latches Rend and says the lines (the read), else nothing is written.
+---@return number extra
+function Templates._riders(attacker_id, target_id, attack_type, result, commit)
     -- (an attacker already defeated deals none of this attack's damage -- Combat.attacker_fallen -- so says nothing;
     -- S289 fix round: one removed WITHOUT being defeated still deals its attack's damage, these riders included)
     local au = State.units[attacker_id]
@@ -1242,17 +1263,24 @@ function Templates.attack_riders(attacker_id, target_id, attack_type, result)
         elseif ca.melee_hits then
             hits = tonumber(ca.melee_hits[target_id]) or 0
         end
-        ca.rend_paid = ca.rend_paid or {}
-        local paid = ca.rend_paid[attacker_id] or {}
+        if commit then
+            ca.rend_paid = ca.rend_paid or {}
+        end
+        local paid = (ca.rend_paid and ca.rend_paid[attacker_id]) or {}
         if hits == 1 and not paid[target_id] then
-            ca.rend_paid[attacker_id] = paid
-            paid[target_id] = true
+            if commit then
+                ca.rend_paid[attacker_id] = paid
+                paid[target_id] = true
+            end
             extra = extra + rd
             parts[#parts + 1] = { name = "Rend", amount = rd }
         end
     end
     if extra <= 0 then
         return 0
+    end
+    if not commit then
+        return extra
     end
     result.rider_damage = extra
     result.riders = parts
@@ -1461,32 +1489,62 @@ end
 ---@param attacker_id string
 ---@param defender_id string
 ---@param result table|nil the attack's Combat.resolve_attack result
----@param done fun()
-function Templates.answer_card_attack(attacker_id, defender_id, result, done)
+---@return string|nil name "Counterattack" / "Riposte", or nil when the defender does not answer
+function Templates.card_attack_answer(attacker_id, defender_id, result)
     local attacker = State.units[attacker_id]
     local defender = State.units[defender_id]
     -- `defender._defeating` and the `result` type check are DEFENSIVE ONLY: every
     -- caller runs this after the attack's process_defeat has finished (the unit
     -- is then gone from State.units), so no input reaches either today.
     if not (attacker and defender) or defender._defeating or type(result) ~= "table" then
-        done()
-        return
+        return nil
     end
     if attacker.owner == defender.owner then
-        done()
-        return
+        return nil
     end
     local data = { target_id = defender_id, attacker_id = attacker_id, result = result }
     local effect = { unit_id = defender_id }
-    local answers = false
+    local answer = nil
     for _, name in ipairs({ "Counterattack", "Riposte" }) do
         local def = Templates.DEFINITIONS[name]
         local check = def and _attack_trigger_checks[def.trigger]
-        if check and EffectRegistry.has_skill(defender_id, name) and check(data, effect) then
-            answers = true
+        if not answer and check and EffectRegistry.has_skill(defender_id, name) and check(data, effect) then
+            answer = name
         end
     end
-    if not answers or not Templates.retaliation_reaches(defender_id, attacker_id) then
+    if not answer or not Templates.retaliation_reaches(defender_id, attacker_id) then
+        return nil
+    end
+    return answer
+end
+
+---S126 / S292 third fix round: did the absorb that took `absorber_id` to 0 defeat it nearby the damage's source unit?
+---July 2026 FAQ p35, CLEAVE + PROTECTION: "If a unit with Cleave attacks an enemy, and another enemy that is not
+---nearby the attacker is defeated as a result of using Protection to absorb the damage, does the attacker gain a free
+---melee attack from its Cleave ability? A: No. Follow-up Question: ... another enemy that is nearby the attacker ...
+---A: Yes." Measured before the body leaves. The one rule the Protection absorb applies to an attack
+---(`source_context.protection_defeated_nearby`) and to a Trial of Stone swing (`swing_note`).
+---@param payload table the on_damage_about_to_be_dealt payload
+---@param absorber_id string
+---@return boolean
+function Templates.absorber_fell_nearby(payload, absorber_id)
+    local absorber = State.units[absorber_id]
+    local src = payload and payload.source_unit_id
+    return absorber ~= nil
+        and (absorber.health or 0) <= 0
+        and src ~= nil
+        and State.units[src] ~= nil
+        and Movement.is_within(src, absorber_id, Config.ENGAGEMENT_RANGE)
+end
+
+---Templates.card_attack_answer's answer, swung (S292 third fix round: the check split out, so Trial of Stone can
+---tell whether the answer is triggered before it orders it with the swinger's Cleave).
+---@param attacker_id string
+---@param defender_id string
+---@param result table|nil the attack's Combat.resolve_attack result
+---@param done fun()
+function Templates.answer_card_attack(attacker_id, defender_id, result, done)
+    if not Templates.card_attack_answer(attacker_id, defender_id, result) then
         done()
         return
     end
@@ -1673,6 +1731,48 @@ local function _create_on_attack_resolved_handler(effect, def)
                         end
                         done()
                     end, { in_drain = true })
+                end)
+            elseif
+                type(data.continuations) == "table"
+                and data.free_source ~= "reactive_charge"
+                and data.free_source ~= "cleave_retaliation"
+                and Phases
+                and Phases._drain_retaliation_cleave
+                and not (act and act.unit_id == bid)
+            then
+                -- S292 fix round (ring D, owner 2026-12-24: "follow the texts"):
+                -- no text limits Cleave to an attack kind, so ANY kill by a melee
+                -- attack of a non-active Cleave bearer is answered here -- a
+                -- granted attack, an Overwatch shot made in melee, a Spellbreaker
+                -- or Bloodboil attack (every attack that fires on_attack_resolved;
+                -- Trial of Stone, Rebounding Throw, Divine Retribution's attack and
+                -- the Tempest Scepter path attacks fire none, combat.lua's
+                -- on_attack_outcome note; a Trial of Stone swing's Cleave is
+                -- driven by its resolver, spells.lua _spell_swing_cleave, S292
+                -- second fix round D2). The reactive charge's attack and
+                -- Cleave's own chain drive their own Cleave (`free_source`), so
+                -- each kill is answered once. Retaliations fire
+                -- on_retaliation_resolved and keep their own path (combat.lua).
+                -- S292 (owner ruling 2026-12-24, F.md F14): Cleave has no
+                -- activation limit ("Whenever this unit defeats a nearby enemy
+                -- with a melee attack"), so a kill by a NON-active unit's attack
+                -- -- a granted attack (Adrenaline Rush, Valorous Command, Battle
+                -- Cry, Dreadful Command; this branch keys on the bearer not being
+                -- the active unit, not on the attack's kind) -- is answered through
+                -- the path a retaliation kill already uses (no activation grant
+                -- flag; the prompt is the attacker's seat). The reactive charge
+                -- and Cleave's own chain drive their own Cleave; the other free
+                -- attacks (Overwatch, Spellbreaker, Bloodboil) are unchanged.
+                -- Divine Retribution's
+                -- attack fires no on_attack_resolved, so it still gives none
+                -- (owner, 2026-12-17).
+                table.insert(data.continuations, function(done)
+                    if not State.units[bid] then
+                        done()
+                        return
+                    end
+                    -- S292 fix round (ring E2): no retaliation took place; the line says "Cleave".
+                    Phases._drain_retaliation_cleave(bid, done, { not_retaliation = true })
                 end)
             elseif act and act.unit_id == bid then
                 -- S201: one boolean, shared with Rushdown's extra attack (banked
@@ -3667,16 +3767,16 @@ local function _create_protection_handler(effect, def)
                     -- defeats this protector tells the attack whether it fell
                     -- nearby the attacker, measured before the body leaves (the
                     -- attack's source_context is the table actions.lua reads).
+                    -- S292 third fix round: the same rule for a Trial of Stone swing (no on_attack_resolved; its
+                    -- resolver reads `payload.swing_note`, spells.lua _swing_answer_and_cleave).
                     local psc = payload.source_context
-                    if
-                        payload.source == "attack"
-                        and type(psc) == "table"
-                        and protector.health <= 0
-                        and payload.source_unit_id
-                        and State.units[payload.source_unit_id]
-                        and Movement.is_within(payload.source_unit_id, effect.unit_id, Config.ENGAGEMENT_RANGE)
-                    then
-                        psc.protection_defeated_nearby = true
+                    if Templates.absorber_fell_nearby(payload, effect.unit_id) then
+                        if payload.source == "attack" and type(psc) == "table" then
+                            psc.protection_defeated_nearby = true
+                        end
+                        if type(payload.swing_note) == "table" then
+                            payload.swing_note.absorber_fell_nearby = true
+                        end
                     end
                     local sok, serr =
                         pcall(Combat.settle_absorber_defeat, effect.unit_id, payload.source_unit_id, finish)
@@ -4793,6 +4893,29 @@ local function _create_distract_handler(effect, def)
             -- queueing a continuation no one will run (mirrors Protection).
             return
         end
+        -- S292 fix round (ring A): Distract was already asked before a Knockback
+        -- push (Templates.distract_before_push). Its answer is on the attack
+        -- result: the converting carrier applies the conversion here, with no
+        -- second prompt (an earlier reduction to 0 is not resurrected, as
+        -- below); a carrier that declined, or any other carrier once the hit
+        -- was converted, is not asked again.
+        local pre_ctx = payload.source_context or {}
+        local pre = type(pre_ctx.attack) == "table" and pre_ctx.attack._distract_pre or nil
+        if type(pre) == "table" then
+            if pre.converted_by == effect.unit_id then
+                table.insert(payload.continuations, function(done)
+                    if payload.amount > 0 and not payload._distract_converted then
+                        payload._distract_converted = true
+                        payload.amount = Templates.distract_damage(pre_ctx.attack)
+                    end
+                    done()
+                end)
+                return
+            end
+            -- The moment "a hit would be scored" was before the push: a carrier
+            -- the push brought into range is not asked afterwards either.
+            return
+        end
         local holder = State.units[effect.unit_id]
         if not holder or holder.exhausted then
             return
@@ -4907,6 +5030,174 @@ local function _create_distract_handler(effect, def)
     end
 end
 
+---S292 second fix round (review A1): the damage figure the damage-step Distract prompt would show for the hit of
+---the on_attack_hit_pre_damage event `data` (its `revalidate` reads the pipeline's amount once the synchronous
+---handlers have run), read now, before the push, without consuming anything:
+---  * `amount` plus the attack's Devastate / Rend (Templates.peek_attack_riders; a retaliation's path reads none);
+---  * the defender's reductions (Templates.reduced_for: Resistance, Shielded, the Aegis aura) and its ARMED one-shot
+---    wards (Ward of Valcaris / Shield of Andravos: prevent_damage; Resonant Guard), left armed -- none of these
+---    against a Relentless attacker (S198);
+---  * Frailty (Writhing Pain: + its level when damage remains) and an armed health floor (Diehard).
+---Not known yet, as before the push: a swift cast later in the damage window, Swarm's +POW a push may still take off.
+---@param data table the on_attack_hit_pre_damage event
+---@param amount number the hit's damage as the event carries it
+---@return number
+function Templates.distract_figure(data, amount)
+    local result = data.result
+    local tid = data.target_id
+    local fig = tonumber(amount) or 0
+    if not data.retaliation then
+        fig = fig + Templates.peek_attack_riders(data.attacker_id, tid, data.attack_type, result)
+    end
+    local relentless = Combat and Combat.is_relentless and Combat.is_relentless(data.attacker_id, tid) or false
+    if not relentless then
+        fig = Templates.reduced_for(tid, fig)
+    end
+    local frailty, floor = 0, nil
+    for _, rec in ipairs(State.activation_spell_effects or {}) do
+        local d = type(rec) == "table" and rec.data
+        if type(d) == "table" and d.target_id == tid then
+            if not relentless and rec.kind == "prevent_damage" then
+                fig = math.max(0, fig - (tonumber(d.prevention) or 0))
+            elseif not relentless and rec.kind == "resonant_guard" then
+                fig = math.max(0, fig - (tonumber(d.spell_count) or 0))
+            elseif rec.kind == "apply_frailty" then
+                frailty = frailty + (tonumber(d.frailty_level) or 0)
+            elseif rec.kind == "floor_health" then
+                floor = math.max(floor or 0, tonumber(d.floor) or 1)
+            end
+        end
+    end
+    if fig > 0 then
+        fig = fig + frailty
+    end
+    local tu = State.units[tid]
+    if floor and tu then
+        fig = math.min(fig, math.max(0, (tonumber(tu.health) or 0) - floor))
+    end
+    return math.max(0, fig)
+end
+
+---S292 fix round (ring A, owner 2026-12-24): ask Distract BEFORE Knockback's
+---push. Distract: "Whenever a hit would be scored against this unit or a nearby
+---ally, you may exhaust this unit. If you do, that hit becomes a critical graze
+---instead." Knockback: "Whenever this unit scores a hit, it may push the
+---defender" -- so a hit Distract converts is no hit and is not pushed. Called by
+---the Knockback continuation (effects/registry.lua) only, so every other attack
+---asks Distract where it always did (the damage step). Each eligible carrier
+---(the damage step's own gates: refreshed, the defender itself or an ally of it
+---within the skill's range, the attack a hit or a critical hit, damage above 0)
+---is asked in turn until one converts; the answers ride on the attack result
+---(`_distract_pre`), so the damage step applies the conversion without asking
+---again and asks no carrier twice. `on_done(converted)`.
+---@param data table the on_attack_hit_pre_damage event
+---@param on_done fun(converted: boolean)
+function Templates.distract_before_push(data, on_done)
+    local result = type(data) == "table" and data.result or nil
+    local target = result and State.units[data.target_id]
+    local rt = result and result.result_type
+    local amount = tonumber(data.damage) or tonumber(result and result.damage) or 0
+    if not target or (rt ~= "hit" and rt ~= "crit_hit") or amount <= 0 or result.distracted then
+        on_done(false)
+        return
+    end
+    local def = Templates.DEFINITIONS and Templates.DEFINITIONS["Distract"]
+    local range = (def and def.range) or 1
+    local holders = {}
+    for uid, u in pairs(State.units) do
+        if
+            u.owner == target.owner
+            and not u.exhausted
+            and EffectRegistry
+            and EffectRegistry.has_skill
+            and EffectRegistry.has_skill(uid, "Distract")
+            and (uid == data.target_id or Movement.is_within(uid, data.target_id, range))
+        then
+            holders[#holders + 1] = uid
+        end
+    end
+    -- Marked even with no carrier: Distract's moment ("a hit would be scored")
+    -- is now, before the push, so the damage step asks no one afterwards.
+    local pre = result._distract_pre or { asked = {} }
+    result._distract_pre = pre
+    if #holders == 0 then
+        on_done(false)
+        return
+    end
+    table.sort(holders)
+    -- S292 second fix round (review A1): the figure the damage-step prompt would show (riders in, reductions out),
+    -- so the HUD and a bot's lethal read see the damage that lands, as before the reorder. Read once, before the
+    -- first carrier is asked; nothing in it is spent.
+    local shown = Templates.distract_figure(data, amount)
+    -- As the damage step: a hit its reductions already take to 0 has nothing to convert, so no one is asked.
+    if shown <= 0 then
+        on_done(false)
+        return
+    end
+    local i = 0
+    local function ask_next()
+        i = i + 1
+        local hid = holders[i]
+        if not hid then
+            on_done(false)
+            return
+        end
+        local holder = State.units[hid]
+        if not holder or holder.exhausted or pre.asked[hid] or not State.units[data.target_id] then
+            ask_next()
+            return
+        end
+        local answered = false
+        local function answer(yes)
+            if answered then
+                return
+            end
+            answered = true
+            pre.asked[hid] = true
+            if yes and State.units[hid] then
+                pre.converted_by = hid
+                holder.exhausted = true
+                -- As the damage step marks it (S75 F2): the attack result reports `distracted`.
+                result.distracted = true
+                local obj = holder.guid and getObjectFromGUID and getObjectFromGUID(holder.guid)
+                if obj then
+                    HudCompat.set_activated(obj, true)
+                end
+                on_done(true)
+                return
+            end
+            ask_next()
+        end
+        State.enqueue_decision({
+            type = "distract",
+            unit_id = hid,
+            player_key = holder.owner,
+            context = {
+                target_id = data.target_id,
+                damage = shown,
+                after_distract = Templates.distract_damage(result),
+                -- asked before the attacker's Knockback push
+                before_push = true,
+            },
+            revalidate = function()
+                local h = State.units[hid]
+                if not h or h.exhausted or not State.units[data.target_id] then
+                    answer(false)
+                    return false
+                end
+                return true
+            end,
+            on_refused = function()
+                answer(false)
+            end,
+            callback = function(choice)
+                answer(type(choice) == "table" and choice.distract == true)
+            end,
+        })
+    end
+    ask_next()
+end
+
 -- Spell Immunity has NO handler factory, deliberately -- see the
 -- "interactive_spell_immunity" branch of register_handlers below. There used
 -- to be a _create_spell_immunity_handler() here that returned nil and whose
@@ -4965,6 +5256,30 @@ local function _played_by_bearer_side(effect, payload)
     return owner == nil or caster == owner
 end
 
+---S292 (CD.md D21): one chat line for a spell-damage bonus a unit's skill adds
+---(Empower Spell, Witchcraft), which used to change the damage silently.
+---@param skill string
+---@param bearer_id string
+---@param target_id string|nil
+---@param amount number
+local function _say_spell_damage_bonus(skill, bearer_id, target_id, amount)
+    if not printToAll then
+        return
+    end
+    local bearer = State.units[bearer_id]
+    local target = target_id and State.units[target_id]
+    printToAll(
+        skill
+            .. " of "
+            .. tostring(bearer and bearer.card_name or bearer_id)
+            .. ": +"
+            .. tostring(amount)
+            .. " spell damage to "
+            .. tostring(target and target.card_name or target_id or "the target"),
+        { r = 0.85, g = 0.75, b = 1 }
+    )
+end
+
 local function _create_empower_damage_handler(effect)
     return function(payload)
         if payload.source ~= "spell" then
@@ -4990,6 +5305,8 @@ local function _create_empower_damage_handler(effect)
             return
         end
         payload.amount = payload.amount + effect.level
+        -- S292 (CD.md D21): said, so the spell's damage line adds up.
+        _say_spell_damage_bonus("Empower Spell", effect.unit_id, payload.target_id, effect.level)
     end
 end
 
@@ -5045,6 +5362,8 @@ local function _create_witchcraft_handler(effect)
             bonus = bonus + 1
         end
         payload.amount = payload.amount + bonus
+        -- S292 (CD.md D21 / C14): said, as Empower Spell's is.
+        _say_spell_damage_bonus("Witchcraft", effect.unit_id, payload.target_id, bonus)
     end
 end
 

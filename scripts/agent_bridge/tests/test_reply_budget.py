@@ -203,7 +203,9 @@ class TestDeployOverlapBudget(unittest.TestCase):
 
     def test_one_line_and_its_growth(self):
         full, base = self._reply(True), self._reply(False)
-        self.assertEqual(full.count("NOT TOGETHER"), 1)
+        # S292 fix round (C9): the deploy help block names the line (`NOT TOGETHER`) too; the pairs are ONE line
+        self.assertEqual(sum(1 for ln in full.splitlines() if ln.startswith("NOT TOGETHER (bases overlap): ")), 1)
+        self.assertEqual(full.count("NOT TOGETHER"), 2)
         self.assertNotIn("not with", full)
         budget = json.loads(rf.BUDGET.read_text(encoding="utf-8"))["types"]["deploy_place"]["full"]
         self.assertLessEqual(len(full), budget)

@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parents[1]
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core as _C  # noqa: E402
 from core import (  # noqa: E402
     HAND_GATED,
     HAND_GATED_FALLBACK,
@@ -688,7 +689,14 @@ class TestDocs(unittest.TestCase):
         self.assertIn("takes one card off your deck", hs)
 
     def test_handbook(self):
-        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        hb = (
+            (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join(
+                (_C.HELP_DEPLOY, _C.HELP_ITEMS, _C.HELP_END_ALL, _C.HELP_GRANT, _C.HELP_TARGETS, _C.HELP_ORDERS)
+            )
+        )  # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
+
         for s in ("when <unit | seeker | carrier | any> activates", "leaves an engagement", "made a new action legal",
                   "Every move costs 1 AP", "yaw N"):  # fmt: skip
             self.assertIn(s, hb)

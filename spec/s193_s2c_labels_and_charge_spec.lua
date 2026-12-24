@@ -269,6 +269,7 @@ describe("S193 S2C B: a summoned unit's standee is labelled once bound", functio
         card_unit("n", "player1", { 0, 1, 0 }, NARIEV)
         activate("n")
         State.players.player1.deck = { SPELLBOUND, DEAD }
+        State.players.player1.echo = 20 -- S292 (ring F28): playing the card costs its echo
         drive()
         local res = nil
         APSkills.use_skill("n", "Call Spellbound", { SPELLBOUND, "deploy" }, function(r)

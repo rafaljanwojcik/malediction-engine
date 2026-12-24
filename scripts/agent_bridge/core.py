@@ -42,6 +42,21 @@ DEFAULT_ROUTINE = (
 # target / slot prompts: answered from the plan's own target or shown to the agent, never auto-answered
 # (deploy_place too: a point anywhere legal is the agent's, even when one point is listed)
 TARGET_PROMPTS = re.compile(r"(target|slot|position|point|granted|deploy_place)", re.I)
+# S292 (A1): a spell's slot prompt that asks no unit (an item, a mode, a number, a card name)
+SLOT_PROMPT = re.compile(r"slot_(?:item|mode|number|card_name)", re.I)
+# S292 (A17): the option kinds a 'cast X' step may name by the start of a card name, and the prompts that pay a cast
+CAST_KINDS = ("spell", "swift", "legacy", "relic", "channel")
+PAYMENT_PROMPTS = ("optional_discard", "soul_sacrifice", "catalyst")
+# S292 (A19): skills that are a charge (lua/cards.lua Rushdown: "This unit performs a charge ..."), offered only as the
+# charge rows they tag
+CHARGE_SKILLS = ("rushdown",)
+# S292 (A16): the standing-order forms (Orders.__doc__), recognised when typed as a plan step
+ORDER_FORM = re.compile(
+    r"^(?:decline\s+\S+\s+always|decline swifts|swift\s+.+\s+(?:never|when\s.+|vs\s.+|if\s.+|at quiet points|only\s.+)"
+    r"|absorb\s+(?:never|always|if\s.+|with\s.+)|andravon\s+(?:never|always|if\s.+)|legacy\s+\S+\s+(?:never|always)"
+    r"|reserve\s+\d+|retaliate\s+(?:always|never)(?:\s+[me]\d+)?|push\s+(?:max|none)|claim\s+(?:first|second))$",
+    re.I,
+)
 MAX_WAIT = 50.0
 # S174 (the owner: "add this direction for the model in the decision tool ... so that this preference does not
 # get lost"): ONE fixed play-direction line, the deliberate exception to "no advice in replies" (GAINS and STANDOFF
@@ -61,6 +76,12 @@ PLAY_BEHIND = (
     "new card or an enemy mistake can turn it."
 )
 PLAY_AHEAD = "Do not sit on your lead: press it. Waiting the opponent out is not playing."
+# S292 (G22, owner's ruling 2026-12-24): the PLAY line for a seat the deck clock favours (the opponent comes up short
+# first) that is not behind on mastery
+PLAY_HOLD = (
+    "PLAY: the deck clock runs the enemy out first and you are not behind on mastery: holding your position and "
+    "denying the enemy's claims wins at {at}"
+)
 TWO_SEAT_WAIT = 100.0
 # efficiency pass: a two-seat act that passed the turn waits on for the seat's next decision, the whole act call within
 # this many seconds (the CLI's HTTP call allows 120)
@@ -510,6 +531,15 @@ def _kill_words(g: dict) -> str:
     return k
 
 
+def _draws_words(g: dict) -> str:
+    """S292 (C1-c): what the attack draws (the Lua row's `draws`: retaliation, free hits, the kill plan's DRAWS words),
+    with "LETHAL to the attacker" when the row's `draws_lethal` says so; "" when the row has none."""
+    d = g.get("draws") if isinstance(g, dict) else None
+    if not isinstance(d, str) or not d.strip():
+        return ""
+    return f"; DRAWS: {d.strip()}" + (" (LETHAL to the attacker)" if g.get("draws_lethal") else "")
+
+
 def _gains_kill_words(g: dict) -> str:
     """A GAINS row's kill words (_kill_words). Fix round 5: the view builder prices Rend in every figure and no longer
     sends `rend_left_out`; an older view's flag says nothing (the figures it labels are the old ones)."""
@@ -845,6 +875,98 @@ CAST_STEP = re.compile(
     re.I,
 )
 
+# S292 (H1: the handbook reply over 29,000 characters): syntax blocks moved out of HANDBOOK.md, each shown once, the
+# first time the prompt (or the reply) that needs it appears; the handbook keeps a one-line pointer to each
+HELP_DEPLOY = (
+    'Deploying: `"place X,Z"` or `"place near M3"` (a free legal point beside M3; `place near` fails when '
+    'there is none and names your units that have one); `"place <card> near M3"`, `"place <card> X,Z"`, '
+    '`"place <card>@(X,Z)"` place another staged unit (`"place Knight (staged 2) near M3"`). Listed points '
+    "are legal; a typed point says its facts and stops when they are flagged (`!`). `NOT TOGETHER` pairs listed"
+    " points whose bases overlap. `done` while placing returns every unplaced staged unit to hand (echo "
+    "refunded), then opens the item step when an item or a swap can be played. A "
+    'unit deployed within 1" of an enemy is engaged at once (rulebook p9); an Ambush unit may deploy wholly '
+    "inside Concealing terrain (FAQ p18). The initiative player picks who deploys first (`I deploy first`), "
+    "then the first activator (`I go first`): a unit you deploy can be attacked before it acts."
+)
+HELP_ITEMS = (
+    "Items: Deploy phase, on a unit deployed now or an unengaged one. Call to Arms also needs an unengaged "
+    "bearer; Barter may equip an engaged one. `swap attachments` (deploy prompt): two unengaged allies within"
+    ' 1" swap or hand over items and relics, each attachment once a deploy phase (1 item + 1 relic; Man-at-'
+    "Arms 2 items): move a relic off a wounded or exposed carrier."
+)
+HELP_END_ALL = (
+    '`"end all"` ends this and every remaining activation of yours this round. It stops when the enemy acts '
+    "against you, BEFORE a unit that can still attack, charge, or move and attack, at the deck alarm's kills "
+    "and at a unit whose one defeat takes the enemy to 40+ (`end!`); `end all!` ends every unit regardless. "
+    "It declines an optional prompt it opened (Necrophage); `end all!` declines those that score nothing. "
+    "`end all except M1` (or `except M1, M4`) leaves those units. In a two-agent game it waits through the "
+    "enemy's activations (`'end all' is waiting`: your next `wait_for_turn` goes on with it); `end all!` "
+    "stops only at a defeat, mastery, or damage to a carrier or your Seeker. A plan plays one activation: "
+    "steps after an `end` are dropped (listed), except that `end` directly followed by `end all` (or `end "
+    "all!`) ends this unit even with a legal attack, then the others."
+)
+HELP_GRANT = (
+    "A granted action (the prompt names it and its AP budget) takes attacks, moves and the listed skills: ONE"
+    ' action up to the budget; Entrap the Mind a balance across actions. A grant of "an action that costs up '
+    'to 2 AP" (Unstoppable Rush, Last Wail), and Entrap the Mind as its first action, may also charge '
+    '(`"charge E2"`) or shift (`"shift X,Z"`: within SPD on a clear straight line, no free hits) for the '
+    "whole 2 AP. The same refused answer a fourth time ends the grant."
+)
+HELP_TARGETS = (
+    'A position or granted-move prompt takes `"at X,Z"`, `"X,Z"` or a listed option; a multi-target prompt '
+    '`"targets E1, E2"` (fewer allowed). `"skill Onslaught on E6"` makes all three attacks at E6, `on E6, E7`'
+    ' one at each (repeat a target for more); `"skill Spirit Master on M5, E6"` and `"skill Sweep on E1, E2"`'
+    " take two units; a two-target card takes both in its order (the handbook's example). `\"cast <card> on "
+    'M2"` / `"skill Heal M9"` answer a target prompt; target prompts are never answered for you. A cast whose'
+    " grant its target cannot use, whose benefit needs an attack not legal now, or whose area hits your "
+    "carrier or Seeker stops (`!` casts). A COULD line is what a public effect in view would allow; a skill "
+    "step that would do nothing is refused unsent (`!`)."
+)
+HELP_ORDERS = (
+    "Standing orders (`orders`) answer reactions without waking you: `absorb never | always | if prevents "
+    "defeat | if saves N on cost M`, `absorb with M10` (that absorber absorbs), `absorb never except M10`, "
+    "`andravon never | if prevents defeat | if saves N` (discards your cheapest card), `swift <card> vs "
+    "seeker | carrier | any [M3]` (reaction windows; casts it for you), `swift <card> if lethal | carrier | "
+    "seeker | dmg>=N` (asks you only when one holds, else declines), `swift <card> when <unit | seeker | "
+    "carrier | any> activates [and can attack <M3 | seeker | carrier | any>]` (activation-start windows such "
+    'as Dreadheart\'s Presence; casts it for you; "can attack" includes after a move or charge), `swift <card>'
+    " at quiet points` (a quiet point is passed for you unless such an order names a card offered, an event "
+    "made one castable (TRIGGERED), your Seeker or a carrier lost health this activation, the unit activating"
+    " can attack one at half health or less or with a 10% kill chance, or a unit whose defeat takes the enemy"
+    " to 40 or a sole denier, or damage with no roll can defeat your Seeker or a carrier this round: a `QUIET"
+    " POINT` line, once an activation for those units; `QUIET POINTS` names the cards passed, once a round; "
+    "Somber Surrender, with no trigger, is offered ONLY at quiet points in the enemy's activation; in yours, on "
+    "your unit's menu), `reserve N` (echo a swift may not "
+    "go below), `retaliate always | never [M3]`, `push max | none`, `claim first | second`, `legacy <prompt> "
+    "never | always`, `decline <prompt> always` (any optional prompt by type, e.g. `decline necrophage "
+    "always`), `swift <card> never`, `decline swifts`, `swift <card> only after attacks` / `only when a unit "
+    "of mine is targeted`, `clear`. One text, one order per line (or `;` `,`); a new order replaces one of "
+    "the same kind; each `orders` reply lists them. A swift window is answered only when the orders name "
+    "every swift offered (or `decline swifts`). An uncovered prompt wakes you, and so does a lethal hit that "
+    "takes either side to 40 or changes who leads at 40. The GUARD: no order declines alone a window where "
+    "your carrier or Seeker is hit, targeted or attackable by the unit activating, or a lethal hit, nor "
+    "absorbs with a carrier, your Seeker or a unit the hit leaves at or under the same damage: you get an "
+    "`ORDER HELD` line (`!` on an order answers those too). Quiet-making: `decline soul_tethering always` (or"
+    " everkeep_reliquary, spell_immunity, calderas_fist). No orders: every choice wakes you but the quiet "
+    "points above."
+)
+# the prompt types whose first ASKED line carries one of them (Core._decision_text)
+PROMPT_HELP_MORE = {
+    # S292 fix round (C9: the first-activator sentence came after deploy_order had asked who deploys first): the
+    # first deploy prompt of any kind
+    "deploy_order": HELP_DEPLOY,
+    "deploy_select": HELP_DEPLOY,
+    "deploy_place": HELP_DEPLOY,
+    "deploy_equip_select": HELP_ITEMS,
+    "action_granted_ap_choose": HELP_GRANT,
+    "action_granted_choose": HELP_GRANT,
+    "action_select_spell_target": HELP_TARGETS,
+    "action_select_skill_target": HELP_TARGETS,
+    "action_select_spell_slot_position": HELP_TARGETS,
+    "action_select_skill_position": HELP_TARGETS,
+    "action_granted_move": HELP_TARGETS,
+}
+
 # one line per prompt: what is being asked (the card a prompt names is quoted from the card data below it)
 PROMPT_HELP = {
     "action_choose_action": "your unit's action: move / shift / attack / charge / cast / skill / end (AP cost shown)",
@@ -888,8 +1010,10 @@ PROMPT_HELP = {
     "round is exhausted and loses its activation), or do not distract",
     "call_the_fallen": "Call the Fallen: take a basic or elite Fallen unit from your deck (searched, revealed, added to "
     "your hand: one card off your deck), or decline",
+    # S292 (A3): the card's window is every attack ("performing attacks or being attacked"): the order that quiets it
     "calderas_fist": "Caldera's Fist: destroy the named item on your unit to make this attack deal 2 more or 2 fewer "
-    "damage (the attack and damage are shown), or decline",
+    "damage (the attack and damage are shown), or decline (it is asked at every attack your unit makes or takes; the "
+    "order 'decline calderas_fist always' stops it waking you)",
     # round 14 (review11d Q14): the discarded card's own text does not apply (a discarded Shield prevents 3, not 10)
     "andravons_protection": "Andravon's Protection (legacy): discard a card from your hand to prevent up to 3 of the "
     "damage about to hit your unit (any card prevents 3: a discarded swift gives up its own cast), or decline",
@@ -910,7 +1034,13 @@ PROMPT_HELP = {
     "setup_bid_choice": "you won the setup bid: take the deployment zone choice or the initiative",
     "deployment_zone_choice": "choose your deployment corner",
     "mulligan": "keep your opening hand or redraw it",
-    "damage_absorb": "a unit may absorb the damage aimed at an ally (Protection / Martyr): choose or decline",
+    # S292 (A39): two absorbers are asked in turn
+    "damage_absorb": "a unit may absorb the damage aimed at an ally (Protection / Martyr): choose or decline (with "
+    "two absorbers in reach, a decline asks the next one)",
+    # S292 (A27, 084_p2: raw JSON options and no ASKED line); lua/cards.lua SKILL_DB["Death's Whisper"]
+    "deaths_whisper": "Death's Whisper: 'Whenever a unit within 6 inches of this unit is defeated, look at the top card "
+    "of your deck. You may place it on the bottom of your deck.' (bottom: it goes under your deck; top: it stays "
+    "your next draw)",
     "knockback_decision": "push the target back (Knockback): choose the distance, up to the skill's level",
     # review9b N22: the text and its cost as facts (the old "Pays when ..." was advice)
     "relentless_surge": "Relentless Surge (legacy): 'Whenever you activate an ally you own, you may discard a card. If "
@@ -956,8 +1086,11 @@ PROMPT_HELP = {
     "runefold_pick": "Runefold Acquisition: pick a basic or elite spell from your discard to cast (its cost +1 echo, "
     "shown); it is banished after it resolves",
     "pull_decision": "your unit's Pull: choose the pull distance (each option says how far the target really moves)",
+    # S292 (A22): what the survivor is left with
     "persist": "Persist: exhaust your unit to survive this lethal damage (a refreshed unit only; not against a "
-    "defeat that is not damage), or do not persist",
+    "defeat that is not damage), or do not persist. It survives on 1 health: no attack misses, so almost any hit or "
+    "graze that is not reduced defeats it; a unit not yet activated this round loses its activation (Persist "
+    "exhausts it)",
     "demand_confession_discard": "Demand Confession: choose the enemy card it discards",
     # round 17 (review14b K13(3): the prompt came with no ASKED)
     "jinx_discard": "Jinx (an enemy unit with Jinx was defeated) or your Legacy's Feverish Study (the refresh): choose "
@@ -1262,12 +1395,33 @@ SEEKER_LEGACIES = {
 SEEKER_ALIASES = _seeker_aliases()
 
 
+LIVE_ONLY = "<!-- live-only -->"
+
+
+def _drop_live_only(hb: str, live: bool) -> str:
+    """S292 (H1): HANDBOOK.md's sections marked live-only (the marker on the line after the `## ` heading) are left
+    out for a headless game (`live` False); the marker line itself is never shown."""
+    out = []
+    for p in re.split(r"(?m)^(?=## )", hb):
+        lines = p.split("\n")
+        marked = len(lines) > 1 and lines[0].startswith("## ") and lines[1].strip() == LIVE_ONLY
+        if marked and not live:
+            continue
+        out.append("\n".join(x for x in lines if x.strip() != LIVE_ONLY))
+    return "".join(out)
+
+
 def handbook_text(
-    seeker: str | None = None, strategy: bool | None = None, plan: bool | None = None, lessons: bool | None = None
+    seeker: str | None = None,
+    strategy: bool | None = None,
+    plan: bool | None = None,
+    lessons: bool | None = None,
+    live: bool | None = None,
 ) -> str:
     """The handbook for a Seeker. `plan` / `lessons` (None: the host's switches, game_plan_on / lessons_on) are one
-    seat's own switches in a two-agent game with per-seat switches (seat_handbook_kw)."""
-    hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+    seat's own switches in a two-agent game with per-seat switches (seat_handbook_kw). S292 (H1): `live` False (a
+    headless two-seat game) leaves out the live-only sections; None or True keeps them."""
+    hb = _drop_live_only((HERE / "HANDBOOK.md").read_text(encoding="utf-8"), live is not False)
     decks = HERE / "DECKS.md"
     key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
     if key and decks.exists():
@@ -1292,9 +1446,11 @@ def handbook_text(
 def seat_handbook_kw(core) -> dict:
     """The handbook's switches for one seat: {} (the host's switches, as before) unless the seat's Core was given its
     own (Core.set_seat_switches: `serve --two-seats --game-plan-seat / --lessons-seat`), then that seat's."""
+    # S292 (H1): a headless two-seat game has no live TTS table: its handbook leaves the live-only sections out
+    live = {"live": False} if core is not None and getattr(core, "two_seat", False) is True else {}
     if core is None or not getattr(core, "seat_switched", False):
-        return {}
-    return {"plan": bool(core.plan_switch), "lessons": bool(core.lessons_switch)}
+        return live
+    return {"plan": bool(core.plan_switch), "lessons": bool(core.lessons_switch), **live}
 
 
 # ---------------------------------------------------------------------------------------------- the lookups
@@ -1859,12 +2015,16 @@ class Orders:
         andravon never | andravon if prevents defeat | andravon if saves N        (discards the cheapest card)
                                     (round 13: a decline of a LETHAL hit wakes the agent, and a 'never' one of a
                                     hit on a relic carrier or the Seeker too; 'never!' declines every one silently)
-        swift <card> vs seeker | carrier | any [unit]        (reaction windows only: an attack, damage, a spell)
-        swift <card> if lethal | carrier | seeker | dmg>=N [| ...]   (reaction windows only: that card's windows
-                                    wake the agent when one condition holds, else they are declined silently)
+        swift <card> vs seeker | carrier | any [unit]        (reaction windows only: an attack, damage, a spell;
+                                    casts the card for you)
+        swift <card> if lethal | carrier | seeker | dmg>=N [| ...]   (that card's windows wake the agent when one
+                                    condition holds, else they are declined silently; at an activation start
+                                    carrier / seeker = the activating enemy can attack it, lethal / dmg never holds
+                                    there, and your own unit's activation start is declined)
         swift <card> when <E5 | seeker | carrier | any> activates [and can attack <M3 | seeker | carrier | any>]
-                                    (activation-start windows only: the activating unit, and the reach check's
-                                    targets of it; that card's other activation starts are declined)
+                                    (activation-start windows only: casts the card for you as the unit activates;
+                                    "can attack" counts attacks after a move and charges; that card's other
+                                    activation starts are declined)
         swift <card> never | decline swifts                   (every window)
         swift <card> at quiet points    (wake me at a quiet point / swift step where that card is castable; with
                                     none, a quiet point is passed without waking you, unless a card offered there
@@ -1968,7 +2128,8 @@ class Orders:
         new: dict = {}
         cleared = False
         for raw in re.split(r"[\n;,]+", text or ""):
-            ln = " ".join(raw.strip().lower().split())
+            # S292 fix round (C3: "Dreadheart’s Presence" with a curly apostrophe was refused as no card name)
+            ln = " ".join(raw.strip().lower().replace("\u2019", "'").replace("\u2018", "'").split())
             if ln == "clear":
                 new, cleared = {}, True
             elif ln:
@@ -2000,12 +2161,29 @@ class Orders:
         self.__dict__.update(keep)
         return self._load([ln for lines in kinds.values() for ln in lines])
 
+    @staticmethod
+    def _unknown_card(card: str, raw: str) -> str | None:
+        """S292 (A8, 108_p2: two orders glued into one line were accepted with the card "lobotomy when any activates
+        and can attack any swift lobotomy"): a swift order's card that is no card name, nor words of one, is refused
+        (the reason, or None). No card data: nothing is refused."""
+        names = [n.lower().replace("'", "") for n in known_names()]
+        c = str(card).strip().lower().replace("'", "")
+        if not names or not c:
+            return None
+        rx = re.compile(r"(?<![\w])" + re.escape(c) + r"(?![\w])")
+        if any(rx.search(n) for n in names):
+            return None
+        return (
+            f"'{raw.strip()}': '{card}' is not a card name (no card of that name in the card data); send one order per "
+            "line or per argument"
+        )
+
     def _load(self, lines) -> str:
         bad = []
         refused = []  # understood, but can never act as meant (fix round 4): said with what works instead
         self.failed = set()  # fix round 5: the lines refused or not understood (normalized), read by set()
         for raw in lines:
-            ln0 = " ".join(raw.strip().lower().split())
+            ln0 = " ".join(str(raw).strip().lower().replace("\u2019", "'").replace("\u2018", "'").split())
             if not ln0:
                 continue
             # round 14: a final '!' keeps the order automatic where the guard would wake the agent
@@ -2016,6 +2194,27 @@ class Orders:
                 self.decline_swifts = True
                 self.lines.append(ln0)
                 continue
+            mk = re.match(r"^swift\s+(.+?)\s+(?:at\s+quiet\s+points|never|only\s.+|if\s.+|vs\s.+|when\s.+)$", ln)
+            if mk:
+                # the card as the branch below reads it (its own pattern: 'if' and 'vs' take the longest name)
+                for rx_ in (
+                    r"^swift\s+(.+?)\s+at\s+quiet\s+points$",
+                    r"^swift\s+(.+?)\s+never$",
+                    r"^swift\s+(.+?)\s+only\s+(?:after attacks|when a unit of mine is targeted)$",
+                    r"^swift\s+(.+?)\s+if\s+(.+)$",
+                    r"^swift\s+(.+?)\s+vs\s+(?:seeker|carrier|any)(?:\s+[me]\d+)?$",
+                    r"^swift\s+(.+?)\s+when\s+(?:the\s+)?(?:seeker|carrier|any|[me]\d+)\s+activates"
+                    r"(?:\s+and\s+can\s+attack\s+(?:your\s+)?(?:seeker|carrier|any|[me]\d+))?$",
+                ):
+                    mr = re.match(rx_, ln)
+                    if mr:
+                        why = self._unknown_card(mr.group(1), raw)
+                        if why:
+                            refused.append(why)
+                            self.failed.add(ln0)
+                        break
+                if ln0 in self.failed:
+                    continue
             m = re.match(r"^swift\s+(.+?)\s+at\s+quiet\s+points$", ln)
             if m:
                 self.swift_quiet.add(m.group(1))
@@ -2166,7 +2365,7 @@ class Orders:
                           for k, v in self.kinds.items()}  # fmt: skip
             self.kinds = {k: v for k, v in self.kinds.items() if v}
         if bad:
-            out += "\nNOT UNDERSTOOD: " + " | ".join(bad[:5]) + " (see the handbook, Standing orders)"
+            out += "\nNOT UNDERSTOOD: " + " | ".join(bad[:5]) + " (ORDER FORMS below)"
             # round 17 (review14a J9: 'swift Curse of Lethargy carrier' got only the handbook pointer): the nearest
             # forms of each line
             tips = [t for t in (self._suggest(x) for x in bad[:5]) if t]
@@ -2226,10 +2425,16 @@ class Orders:
         kind, not only the swift ones)."""
         s = ln.rstrip("!").rstrip()
         for rx, tag in (
-            (r"^swift\s+.+?\s+vs\s", "reaction windows"),
-            (r"^swift\s+.+?\s+when\s", "activation starts"),
+            # S292 (A2 / H12): the 'vs' and 'when' forms cast the card without waking you
+            (r"^swift\s+.+?\s+vs\s", "reaction windows] [casts it for you"),
+            (r"^swift\s+.+?\s+when\s", "activation starts] [casts it for you"),
             (r"^swift\s+.+?\s+at\s+quiet\s+points$", "quiet points"),
-            (r"^swift\s+.+?\s+if\s", "reaction windows: asks you when one holds, else declines"),
+            # S292 (A8): activation starts too (carrier / seeker: the activating enemy can attack it)
+            (
+                r"^swift\s+.+?\s+if\s",
+                "reaction windows: asks you when one holds, else declines] [activation starts too: carrier / seeker = "
+                "the activating enemy can attack it; your own unit's activation is declined",
+            ),
             (r"^swift\s+.+?\s+only\s", "its other reaction windows declined"),
             (r"^swift\s+.+?\s+never$|^decline swifts$", "every window"),
             (r"^absorb\s+with\s", "damage_absorb prompts of that absorber"),
@@ -2661,11 +2866,30 @@ class Orders:
                             continue
                     for o in d.get("options") or []:
                         if o.get("kind") == "swift" and str(o.get("card") or "").lower() == card and cost_ok(o):
-                            return o["code"], f"cast {o['card']} as {uid or 'a unit'} activates" + self._last_copy(
-                                o["card"]
-                            )
+                            # S292 (A9, 133_p1: "as E3 activates" read as the wrong unit): the unit's card is named
+                            ucard = flags.get("card") or (self.units.get(uid or "") or {}).get("card")
+                            who_txt = f"{uid} ({ucard})" if uid and ucard else (uid or "a unit")
+                            return o["code"], f"cast {o['card']} as {who_txt} activates" + self._last_copy(o["card"])
             cards = {str(o.get("card") or "").lower() for o in d.get("options") or [] if o.get("kind") == "swift"}
             if at_start:
+                # S292 (A8, 108_p2 / 109_p2 / 110_p1 / 121_p1: 'swift lobotomy if lethal | carrier | seeker' covered no
+                # Lobotomy window, so every activation start woke the pilot): at an activation start an 'if' order's
+                # carrier / seeker reads "the activating enemy can attack your carrier / Seeker" (its reach check);
+                # lethal / dmg>=N cannot be known before any attack; on your own unit's activation none holds. A card
+                # whose condition holds wakes you; otherwise its window is declined
+                if_cards = {c for c in cards if c in self.swift_if and c not in self.swift_never}
+                if_hold = (
+                    set()
+                    if own_start
+                    else {
+                        c
+                        for c in if_cards
+                        if any(
+                            cd[0] in ("carrier", "seeker") and flags.get("can_attack_" + cd[0])
+                            for cd in self.swift_if[c]
+                        )
+                    }
+                )
                 named = (
                     set(self.swift_never)
                     if own_start
@@ -2673,7 +2897,15 @@ class Orders:
                     | self.swift_never
                     | {c for c in cards if c in self.swift_only}
                 )
+                named |= if_cards - if_hold
                 named -= blind - self.swift_never  # no reach data for its condition: it wakes the agent
+                if not own_start:
+                    # S292 fix round (C7: with no reach data the 'if' order declined silently and the GUARD, reading
+                    # the same missing flags, could not wake you): a carrier / seeker 'if' card with no `can_attack`
+                    # list wakes you, as a 'when ... can attack' card does
+                    ca_ = flags.get("can_attack")
+                    if not isinstance(ca_, list) and not (isinstance(ca_, dict) and not ca_):
+                        named -= {c for c in if_cards if any(cd[0] in ("carrier", "seeker") for cd in self.swift_if[c])}
                 if self.decline_swifts or (cards and cards <= named):
                     # round 14 (review11c V2): the activating unit can attack the seat's carrier or Seeker: woken
                     if self._held_by(d, self._swift_keys(cards), self._stake_facts(d, st, at_start=True)):
@@ -2737,6 +2969,11 @@ class Orders:
                     or "no swift named"
                 )
                 on = f" on {st['unit']}" if st.get("unit") else ""
+                # S292 (A10, 096_p2: fourteen "declined a swift window (Arcane Mirroring)" lines, none saying after
+                # what): the enemy action that opened it (the Lua swift_window text)
+                ma_ = re.search(r"THE ENEMY'S 1-AP ACTION that opened it: ([^.]+)", str(sw.get("text") or ""))
+                if ma_:
+                    what = f"{what}: {ma_.group(1).strip()}"
                 note = f"declined a swift window{on} ({what})" + self._never_note(d, cards)
                 return (o["code"], note) if o else None
             return None
@@ -2885,6 +3122,7 @@ class Core:
         self.mastery_by_round: dict = {}
         self._extra_steps: list = []
         self._plan_after: list = []  # faults of runs 10-11 (item 14): the plan's steps after the one being matched
+        self._plan_rest: list | None = None  # S292 fix round (C4): the same, also mid-run, for the CLOSED IN stop
         self.orders = Orders()
         self.orders.quiet_risk = self._quiet_no_roll  # Griza run 4 (item 12)
         self._quiet_deck: tuple | None = None  # its own `deck enemy` read (the hints' _low_deck is left as it is)
@@ -3006,6 +3244,10 @@ class Core:
         self.no_target_said: set = set()  # faults7 #42: the cards whose NOT OFFERED condition was said this game
         self._repeat_stops: list = []  # faults7 #8: the repeat danger stops of the landing being judged (_stops)
         self.sums_left_said = False  # H3: the spell sums' left-out list was said this game
+        # S292 fix round (C8: a second game in the same session never showed them again): the ORDER FORMS and END ALL
+        # help blocks are said once a game
+        self.orders_help_said = False
+        self.end_all_help_said = False
         self.noattack_said = None  # H15: the round the 'end all' no-kill line was said in
         # S175 (anti-passivity round 2): the last view's BEST SHOTS (the Lua side's me.best_shots), the deck-end
         # standing (me.standing.result), the round of the seat's last attack (me.last_attack_round), the round an
@@ -3773,7 +4015,11 @@ class Core:
                 out += f" ({_num(x['opening_draw'])} drawn to the opening hand first)"
             if r:
                 out += f", short at the R{r} Refresh"
-                if k:
+                if k and _number(v.get("round")) and r - 1 <= v["round"]:
+                    # S292 (E3b, 003_p2: "enemy deck 0, short at the R11 Refresh (R10 after 1)" during R10): no earlier
+                    # Refresh is left; a draw beyond the deck's cards is a loss at once (phases.lua draw rule)
+                    out += f" (a draw beyond its {x.get('deck')} card{'s' if x.get('deck') != 1 else ''} loses at once)"
+                elif k:
                     out += (
                         f" (R{r - 1} after {k} extra draw{'s' if k != 1 else ''})"
                         if x is me
@@ -3936,7 +4182,7 @@ class Core:
             if g.get("carrier") and g.get("swing") is not None:
                 pen = (g.get("swing") or 0) - (g.get("worth") or 0)
                 s += f", swing {_num(g.get('swing'))} (+{_num(g.get('worth'))} you, -{_num(pen)} the enemy)"
-            s += _leaves_husk_words(g) + _doomed_words(g)
+            s += _leaves_husk_words(g) + _doomed_words(g) + _draws_words(g)
             rows.append(s)
         hparts = []
         for h in husks or []:
@@ -3985,7 +4231,7 @@ class Core:
             )
             if g.get("carrier") and g.get("swing") is not None:
                 s += f" (swing {_num(g.get('swing'))})"
-            s += f", kill x worth {_num(g.get('ev') or 0)}" + _doomed_words(g)
+            s += f", kill x worth {_num(g.get('ev') or 0)}" + _doomed_words(g) + _draws_words(g)
             out.append(s)
         return out
 
@@ -4371,6 +4617,12 @@ class Core:
             sk = [f"{x.get('name')}: {x.get('text')}" if isinstance(x, dict) else str(x) for x in lg["skills"] if x]
             L["legacy"] = f"LEGACY {lg.get('card') or ''}: " + " | ".join(sk)
         ci = me.get("closed_in")
+        # S292 (B13): the units CLOSED IN now (id -> text), for the 'activate' step's stop
+        self.closed_now = {
+            str(x.get("id")): str(x.get("text") or "no legal move now")
+            for x in (ci if isinstance(ci, list) else [])
+            if isinstance(x, dict) and x.get("id") and x.get("kind") != "hazard"
+        }
         if isinstance(ci, list) and ci:
             # round 16 (review13d H7): the Lua side's own units with no legal move, a view fact (shown when it changes)
             # round 17 (review14d M11, review14a / 14c: "closed in: ...; closed in: ..." named no unit): the id first
@@ -4695,6 +4947,10 @@ class Core:
         # (the RACE line has the totals and the claims allowed now)
         self.own_claim = {}
         self.husk_enemy_rim = {}  # round 17 (K9): husk id (lower case) -> the nearest enemy's rim distance
+        self.husk_enemy_within: set = set()  # S292 (E5): husk ids (lower case) an enemy stands nearby (engine check)
+        # S292 fix round (C1): husk ids whose reply carried `enemy_within` at all (true or false): for those the
+        # engine's answer is final, and the rounded rim is read only for an older view that sends no key
+        self.husk_enemy_known: set = set()
         self.husks_used = {}
         for h in v.get("husks") or []:
             if h.get("used"):
@@ -4716,6 +4972,12 @@ class Core:
             self.own_claim[str(h["id"]).lower()] = [str(x) for x in h.get("mine") or []]
             if _number(h.get("enemy_rim")):
                 self.husk_enemy_rim[str(h["id"]).lower()] = h["enemy_rim"]
+            # S292 (E5 cause A, 109_p2): the engine's own "an enemy stands nearby" (agent_view.lua `enemy_within`:
+            # within 1" and in line of effect), never the rim rounded to a tenth
+            if "enemy_within" in h:
+                self.husk_enemy_known.add(str(h["id"]).lower())
+            if h.get("enemy_within"):
+                self.husk_enemy_within.add(str(h["id"]).lower())
             if h.get("mine"):
                 s += f"; YOU CAN CLAIM with {', '.join(h['mine'])}"
             if h.get("theirs"):
@@ -5088,6 +5350,8 @@ class Core:
             else:
                 out.append("EVENTS:")
                 out += ["  " + you_words(str(e), self.seat) for e in self._event_lines(d)]
+            if getattr(self, "_ev_tap", None) is not None:
+                self._ev_tap += list(self.events)  # S292 (D2): a folded wait's events, for the AFTER line
             self.events = []
         pl = self._play_line(d, v, lines)
         if pl:
@@ -5782,9 +6046,18 @@ class Core:
         else:
             cover = None
         out = []
+        # S292 (C9, 034_p2: "1 still to come: Retribution" with the enemy's hand 0): where "still to come" can be
+        hs = (v.get("opp") or {}).get("hand_size", (v.get("opp") or {}).get("hand"))
+        where = ""
+        if any("still to come" in str(p) for p in parts) and _number(hs) and hs == 0:
+            # (said where it misleads: an empty hand; "still to come" is the deck and hand together)
+            where = "; still to come = in its deck or hand (enemy hand 0: none before its next draw)"
         for uid, who, hp, mx in low:
             if cover is None:
-                text = f"LOW HEALTH: {who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
+                text = (
+                    f"LOW HEALTH: {who}; the enemy can still deal damage without an attack roll ({'; '.join(parts)})"
+                    + where
+                )
             else:
                 counted = f"; counted: {'; '.join(parts)}" if parts else ""
                 text = (
@@ -6751,15 +7024,29 @@ class Core:
                 return self._play_text(v)
         return None
 
+    @staticmethod
+    def _clock_holds(v: dict | None) -> bool:
+        """S292 (G22, owner's ruling 2026-12-24): outside setup, the deck clock has the opponent come up short first
+        and this seat is not behind on mastery (holding and denying wins at that Refresh)."""
+        if not isinstance(v, dict) or v.get("phase") == "setup":
+            return False
+        ck = v.get("clock") if isinstance(v.get("clock"), dict) else {}
+        m, o = (v.get("me") or {}).get("mastery"), (v.get("opp") or {}).get("mastery")
+        return ck.get("first_short") == "opp" and _number(m) and _number(o) and m >= o
+
     def _play_text(self, v: dict) -> str:
         """S175: PLAY_LINE and the sentence of the deck-end standing: PLAY_AHEAD when the seat wins there as things
         stand (the Lua side's me.standing; without it, the mastery totals now), else PLAY_BEHIND."""
+        me, op = v.get("me") or {}, v.get("opp") or {}
+        m, o = me.get("mastery"), op.get("mastery")
+        if self._clock_holds(v):
+            # S292 (G22, owner's ruling 2026-12-24): the deck clock runs the OPPONENT out first and the seat is not
+            # behind: it is not told to take risks or never to wait; holding and denying wins at that Refresh
+            r = (v["clock"].get("opp") or {}).get("short_round")
+            return PLAY_HOLD.format(at=f"the R{r} Refresh" if r else "the Refresh it comes up short at")
         res = self.standing
-        if res is None:
-            me, op = v.get("me") or {}, v.get("opp") or {}
-            m, o = me.get("mastery"), op.get("mastery")
-            if isinstance(m, int | float) and isinstance(o, int | float):
-                res = "you win" if m > o else "a draw" if m == o else "you lose"
+        if res is None and isinstance(m, int | float) and isinstance(o, int | float):
+            res = "you win" if m > o else "a draw" if m == o else "you lose"
         return f"{PLAY_LINE}. {PLAY_AHEAD if res == 'you win' else PLAY_BEHIND}"
 
     def _attacked_this_round(self, rnd=None) -> bool:
@@ -6787,6 +7074,8 @@ class Core:
         rnd = d.get("round", self.round_now)
         if rnd is None or self.passive_stop_round == rnd or self._attacked_this_round(rnd) or self._won_now():
             return None
+        if self._clock_holds(getattr(self, "view_now", None)):
+            return None  # S292 (G22): "waiting turns nothing" is not said to a seat the deck clock favours
         if self.facts_dec != d.get("id"):
             # S178 round 6 (LIVE05 D43: after a plan's move, its 'end' quoted the BEST SHOTS of the view shown before
             # the move): the shots are facts of the decision they were read for; a later decision of the plan has not
@@ -7128,6 +7417,8 @@ class Core:
         if self.events:
             out.append("EVENTS:")
             out += ["  " + you_words(str(e), self.seat) for e in self._event_lines()]
+            if getattr(self, "_ev_tap", None) is not None:
+                self._ev_tap += list(self.events)  # S292 (D2): a folded wait's events, for the AFTER line
             self.events = []
         return "".join(x + "\n" for x in out)
 
@@ -7268,6 +7559,13 @@ class Core:
         head += f" ap left {d['ap']}" if d.get("ap") is not None else ""
         ty0 = prompt_key(d)
         help_line = PROMPT_HELP.get(ty0) or PROMPT_HELP.get(":".join(ty0.split(":")[:2]))
+        if PROMPT_HELP_MORE.get(ty0) and PROMPT_HELP_MORE[ty0] not in self.help_seen:
+            # S292 (H1): the syntax block moved out of the handbook, the first time its prompt appears
+            self.help_seen.add(PROMPT_HELP_MORE[ty0])
+            if help_line:
+                # S292 fix round (C6: the plain help line came back at the next prompt of the type): it is said here
+                self.help_seen.add(help_line)
+            help_line = ((help_line + ". ") if help_line else "") + PROMPT_HELP_MORE[ty0]
         if d.get("prompt") and ty0 in LUA_WORDED:
             help_line = None  # round 15: the Lua side's PROMPT_WORDS say it (one ASKED text, not two)
         if help_line and not full_steps and help_line in self.help_seen:
@@ -7352,8 +7650,8 @@ class Core:
                 self.notwin_said |= {(rnd, m) for m in miss}
                 lines.append(
                     f"NOT IN THIS WINDOW: {', '.join(dict.fromkeys(miss))} (in hand and affordable; the engine offers "
-                    "a swift only in windows its trigger matches, one with no trigger only at quiet points: 'swift "
-                    "<card> at quiet points' asks you there)"
+                    "a swift only in windows its trigger matches; one with no trigger in the enemy's activation only "
+                    "at quiet points ('swift <card> at quiet points' asks you there), in yours on your unit's menu)"
                 )
         held = self.orders.held.get(d.get("id")) if d.get("id") is not None else None
         if held:
@@ -7689,12 +7987,47 @@ class Core:
                 if stop:
                     return None, None, stop
                 flagged = False
+            if o and not force and d.get("type") == "action_select_unit" and len(d.get("options") or []) >= 2:
+                # S292 (B13, 025_p1 / 016_p1 / 134_p2: a CLOSED IN unit activated from a several-replies-old fact): the
+                # fact again before the activation commits it, once a round per unit
+                u_ = str(self._unit_of(o) or "")
+                ci_ = (getattr(self, "closed_now", None) or {}).get(u_)
+                key_ = (self.round_now, u_, "closed_in")
+                # S292 fix round (C4: 'activate M2', 'attack E3' stopped although a closed-in unit can still attack or
+                # cast): the stop is for a plan whose next step moves the unit (or that has no next step)
+                nx_ = (getattr(self, "_plan_rest", None) or [None])[0]
+                nx_s = " ".join(str(nx_).strip().lower().split()) if isinstance(nx_, str) else ""
+                moves_ = (
+                    nx_ is None
+                    or not isinstance(nx_, str)
+                    or bool(re.match(r"^(?:move|shift|charge|dash|at\s)|^-?[\d.]+\s*,\s*-?[\d.]+$|^\d+!?$", nx_s))
+                )
+                if ci_ and moves_ and key_ not in self.stops_said:
+                    self.stops_said.add(key_)
+                    return (
+                        None,
+                        None,
+                        f"{u_} is CLOSED IN: {ci_} (nothing was sent: {u_} is not activated; an activation commits it, "
+                        f"no undo; 'activate {u_}!' activates it anyway)",
+                    )
             is_end = bool(o) and (o.get("kind") == "end" or str(o.get("label") or "").lower().startswith("end"))
             # round 18: an 'end' stopped says the exact step that ends anyway ('end!'), not "end the step with '!'"
             tail = f" (nothing was sent: {d.get('unit')} keeps its AP; 'end!' ends it anyway)" if is_end else None
             stop = self._stops(o, d.get("unit"), force, tail=tail) if flagged else None
             if stop:
                 return None, None, stop
+            if o and not force and o.get("kind") == "attack":
+                # S292 (C11, 097_p2: ['attack E3', 'attack E3'] both sent; a Tempest Scepter path hit struck the seat's
+                # own Seeker): the option's own Tempest line names a unit of yours on the shot's line
+                mt = re.search(r"TEMPEST SCEPTER: .*?(?=; |\. |$)", str(o.get("text") or ""))
+                if mt and "(YOURS" in mt.group(0):
+                    t_ = str(o.get("target") or "")
+                    return (
+                        None,
+                        None,
+                        f"{o.get('label')}: {mt.group(0)} (nothing was sent; '{('attack ' + t_) if t_ else o['code']}!' "
+                        "attacks anyway)",
+                    )
             # round 12c: a spell or a target the bridge marks as doing nothing now (`useful = false`, `why_not`:
             # Duplicate with no copy in the deck) stops once with the fact; '!' sends it (skills: _skill_step_check)
             if o and not force and o.get("useful") is False and o.get("why_not") and o.get("kind") != "skill":
@@ -7927,7 +8260,9 @@ class Core:
                 return (
                     None,
                     None,
-                    f"option code {step} names a position in a menu you have not seen (this {ty} prompt, shown below); "
+                    # S292 (A14): the plan reached a prompt the last reply did not show
+                    f"option code {step} names a position in a menu you have not seen: a bare number answers only the "
+                    f"prompt your last reply showed, and the plan reached a new one (this {ty} prompt, shown below); "
                     f"name its option: {form}",
                 )
             code = str(int(step))
@@ -7987,7 +8322,11 @@ class Core:
                 rest = MENU_TAILS.sub(" ", mb.group(3))
                 for b in re.findall(r"\(([^()]*)\)", rest):
                     b = b.strip()
-                    if (not card or b != card.lower()) and not re.match(r'^(?:[\d.]+" left|gets there)$', b):
+                    if (not card or b != card.lower()) and not re.match(
+                        r'^(?:[\d.]+" left|gets there|ends in claim range: [\d.]+" rim to rim|ends [\d.]+" short of claim '
+                        r'range|ends [\d.]+" from [me]\d+, rim to rim)$',
+                        b,
+                    ):
                         named = next((m for m in re.findall(r"\(([^()]*)\)", s) if m.strip().lower() == b), b)
                         what = "a husk" if gid.startswith("husk_") else (card or "not on the board now")
                         return None, None, f"{gid} is {what}, not {named}: nothing was sent"
@@ -8075,6 +8414,12 @@ class Core:
             # (its progress, NO CLOSER, own-blocker, tiny-move and Hazardous checks), never the engine menu's option
             # of the same label ("move toward husk_2 (12.5" left)"), which skipped every one of them
             routed = d.get("type") == "action_choose_action" and bool(re.match(r"^move\s+(?:toward|to\s+reach)\b", low))
+            if d.get("type") == "spell_immunity" and low in ("immune", "ignore", "ignore it"):
+                # S292 (A7, 020_p1: the label flips between 'immune' and 'ignore'; the earlier word was refused): either
+                # word names the ignore row
+                o_im = next((o for o in opts if str(o.get("label")).strip().lower() in ("immune", "ignore")), None)
+                if o_im:
+                    return o_im["code"], None, None
             exact = [] if routed else [o for o in opts if str(o.get("label")).lower() == low]
             # the label as the menu prints it, with its point: 'place Umberland Shade@(9.9,-4.2)'; round 15
             # (review12b B10): the label less its bracket ("(its base overlaps option 1, 2: not both)") too
@@ -8191,7 +8536,7 @@ class Core:
                         # round 17 (review14b K2, review14c K2 / L13: 'place near M8' closed in M1, M2, then
                         # Muq'Tovor, with no word): the Lua side's closes-in fact on the chosen point
                         txt = q.get("closes_text") or (
-                            f"closes in your {', '.join(str(u) for u in ci)} (no legal move once placed there)"
+                            f"closes in your {', '.join(str(u) for u in ci)} (no legal move while this unit stands there; activate this unit first to free them)"
                         )
                         return (
                             None,
@@ -8248,6 +8593,22 @@ class Core:
                 for o in opts:
                     if o.get("x") is not None and abs(o["x"] - x) < 0.15 and abs(o["z"] - z) < 0.15:
                         return o["code"], None, None
+                if str(d.get("type")) == "action_granted_choose":
+                    # S292 (A20, 027_p2: 'at 0.5,14' at Dreadful Command's grant -> "no option named"): at a grant's
+                    # choice a point is the granted move there (the 'move X,Z' step below)
+                    low = f"move {mpt.group(1)},{mpt.group(2)}"
+                    mpt = None
+                elif str(d.get("type")) == "action_choose_action":
+                    # S292 fix round (C5: a point written for a position prompt that never opened, after a cancelled
+                    # cast, became a paid move): at the action menu a bare point is not sent
+                    return (
+                        None,
+                        None,
+                        f"'{s}' is a point, and this is {d.get('unit')}'s action menu, not a position prompt (nothing "
+                        f"was sent; 'move {mpt.group(1)},{mpt.group(2)}' moves there and pays the move's AP)",
+                    )
+            if mpt:
+                x, z = float(mpt.group(1)), float(mpt.group(2))
                 if re.search(r"(position|point|granted_move)", str(d.get("type"))):
                     if str(d.get("type")).startswith("action_granted") and d.get("unit"):
                         # round 15 (review12c C2 / C12): a granted destination the move check judges not legal;
@@ -8406,6 +8767,15 @@ class Core:
                         )
                         if mh:
                             return None, None, f"{mh.group(1)!r} is its own command (a helper), not a plan step"
+                        if ORDER_FORM.match(low):
+                            # S292 (A16, 048_p1: 'decline everkeep_reliquary always' inside an act -> "no option
+                            # named ..."): an order form is a standing order, sent with its own command
+                            return (
+                                None,
+                                None,
+                                f"{s.rstrip('!').strip()!r} is a standing order, not a plan step: send it with "
+                                f"'orders {s.rstrip('!').strip()}' (nothing was sent)",
+                            )
                         ma = re.match(r"^activate\s+([me]\d+)$", low)
                         if ma and d.get("type") == "action_choose_action" and d.get("unit"):
                             return (
@@ -8424,6 +8794,17 @@ class Core:
                                     None,
                                     f"{g['label']} is not offered now: {g.get('reason')} (nothing was sent)",
                                 )
+                        if low in ("pass", "skip", "wait", "pass turn") and d.get("type") in (
+                            "action_choose_action",
+                            "action_select_unit",
+                        ):
+                            # S292 (A18): every unit activates once a round; an activation ends with 'end'
+                            return (
+                                None,
+                                None,
+                                f"no option named {s!r} at this prompt: there is no pass in this game (every unit "
+                                "activates once a round); 'end' ends the activation",
+                            )
                         return None, None, f"no option named {s!r} at this prompt"
         if not isinstance(step, dict):
             return None, None, f"cannot read step {step!r}"
@@ -8521,6 +8902,17 @@ class Core:
                     lab0 = next((str(o.get("label")) for o in opts), "")
                     return None, None, f"a {ty_} prompt is open: answer it first ('{lab0}'); nothing was sent"
                 x, z = step[k][0], step[k][1]
+                # S292 (B7a, 133_p1: 'shift 8.4,-5.3', the menu's own "shift@(8.4,-5.3)", stopped "exceeds speed" as the
+                # rounded point): a typed point equal to a listed option is checked at the option's exact point
+                for o in opts:
+                    if (
+                        o.get("kind") == k
+                        and o.get("x") is not None
+                        and abs(o["x"] - x) < 0.051
+                        and abs(o["z"] - z) < 0.051
+                    ):
+                        x, z = float(o["x"]), float(o["z"])
+                        break
                 err = self._hazard_check(d, x, z, bool(step.get("force")), shift=(k == "shift"))
                 if isinstance(err, tuple):
                     x, z = err
@@ -8564,6 +8956,19 @@ class Core:
                         f"{unit} can already claim {goal} from where it stands (the HUSKS line: YOU CAN CLAIM); nothing was "
                         f"sent: {unit} keeps its AP (end the step with '!' to send it as written)"
                     ),
+                )
+            if (
+                "move_reach" in step
+                and not step.get("force")
+                and "single minded" in str((self.units_now.get(str(unit)) or {}).get("skills") or "").lower()
+            ):
+                # S292 (FAQ, Single Minded): its unit performs only moves or only attacks in an activation: never a
+                # move and then an attack (no charge, no shift either)
+                return (
+                    None,
+                    None,
+                    f"'move to reach {str(step['move_reach']).upper()}' is a move and then an attack: {unit} has Single "
+                    "Minded (only moves or only attacks in one activation; no charge, no shift); nothing was sent",
                 )
             if "move_reach" in step:
                 q = self._step_query(
@@ -8637,7 +9042,9 @@ class Core:
                     # then this point
                     # (PR #35 board, seed 3) the step's '!' holds for its second leg too: a plain leg stopped on the
                     # EXPOSURE stop the agent had overridden
-                    leg = ReachLeg(f"move {_num(float(q['x']))},{_num(float(q['z']))}" + ("!" if force_r else ""))
+                    # S292 (B9, 099_p1 / 111_p2: the second leg rounded to a tenth ended out of melee reach): the point
+                    # to the hundredth, as the Lua side checked it
+                    leg = ReachLeg(f"move {_pt(float(q['x']))},{_pt(float(q['z']))}" + ("!" if force_r else ""))
                     if str(q.get("attack_type") or q.get("kind") or "") == "melee":
                         # faults7 review P2 (['move to reach E4', 'end']: the free leg sent, then "STOPPED at step 2:
                         # M1 ends engaged with E4"): the landing's engagement with the melee target was judged with
@@ -8661,8 +9068,54 @@ class Core:
                     all=step.get("all"),
                 )
             if q.get("no_closer"):
-                # never spend AP on a point no nearer the goal (the bridge found none)
-                return None, None, f"no closer point: {q.get('error')} (nothing was spent)"
+                # never spend AP on a point no nearer the goal (the bridge found none); S292 (B2, 023_p1: "no route
+                # reaches it from here" with no cause): the route search's own reason (`route`: "none (no path |
+                # search limit ...)") beside it
+                rr = str(q.get("route") or "")
+                rr = f" (route search: {rr})" if rr and rr not in str(q.get("error") or "") else ""
+                return None, None, f"no closer point: {q.get('error')}{rr} (nothing was spent)"
+            pf = q.get("plan_first") if "move_toward" in step and not step.get("force") else None
+            if isinstance(pf, dict) and pf.get("x") is not None and pf.get("z") is not None and not q.get("legs"):
+                # S292 (B1a / B2, 031_p2 / 098_p2: 'move toward husk_4' walked one move its own way, ended short, and the
+                # note on the husks line's other route came only after the AP was spent): the husks line's own first
+                # move (agent_view.lua `plan_first`) is this step's landing, judged by the typed move's checks
+                px, pz = float(pf["x"]), float(pf["z"])
+                # S292 fix round (V6): the planned point's OWN stops (agent_view.lua `plan_first.stops`, `.overwatch`,
+                # `.denier_stop`, `.warning` with a husk left, `.exposure`), never the straight-line landing's (the
+                # toward reply's own); then the typed move's check at that point (legality, Hazardous, its stops)
+                pq = {k: pf[k] for k in ("stops", "overwatch", "denier_stop", "warning", "exposure") if pf.get(k)}
+                bad = (
+                    self._stops(pq, unit, bool(step.get("force")), extra=self._husk_leave(pq)) if pq else None
+                ) or self._hazard_check(d, px, pz, bool(step.get("force")))
+                if isinstance(bad, tuple):
+                    px, pz = bad
+                elif bad:
+                    return (
+                        None,
+                        None,
+                        f"'move toward {goal}' by the husks line's route (first move to ({_pt(px)},{_pt(pz)})): {bad}",
+                    )
+                self.events.append(
+                    f"(move plan: to ({_pt(px)},{_pt(pz)}), the husks line's route to {goal}"
+                    + (f" (first of {_num(pf['moves'])} moves)" if _number(pf.get("moves")) else "")
+                    + "; the one-move walk's landing "
+                    + (f"({_pt(q['x'])},{_pt(q['z'])}) " if q.get("x") is not None else "")
+                    + "takes another way)"
+                )
+                return None, {"action": "move", "destination": [px, 1.1, pz]}, None
+            if (
+                "move_toward" in step
+                and not step.get("force")
+                and "this landing takes another way" in str(q.get("warning") or "")
+                and q.get("x") is not None
+            ):
+                # S292 (B2): an older game side's note on the other route (no `plan_first`): a stop before the AP
+                return (
+                    None,
+                    None,
+                    f"this step would land at ({_pt(q['x'])},{_pt(q['z'])}): {clean_nudge(q['warning'])} (nothing was "
+                    f"sent: {unit} keeps its AP; end the step with '!' to send this landing)",
+                )
             legs = q.get("legs") or []
             if len(legs) > 1:
                 # 'move toward X all': this step goes to the first leg, the rest follow as their own moves
@@ -8709,7 +9162,7 @@ class Core:
                         if "(nothing was sent" in stop
                         else stop + f"; {via}"
                     )
-                land = f"this step would land at ({_num(q['x'])},{_num(q['z'])})"
+                land = f"this step would land at ({_pt(q['x'])},{_pt(q['z'])})"  # S292 (B7c): to the hundredth
                 if prog and prog in stop:
                     prog = ""  # faults8 F17b (b7p_s10 s10:1854): the Lua stop already says it
                 if f"ends at ({_num(q['x'])},{_num(q['z'])})" in stop and not prog:
@@ -8740,7 +9193,14 @@ class Core:
             # stood had no line of effect): a 'move to reach' point is chosen for the attack, not for distance, so
             # only the half-inch rule stops it
             slow = gain is not None and gain < bar and left_far and "move_reach" not in step
-            if paid and (tiny or slow) and not step.get("force"):
+            # S292 (B3, 121_p2 / 035_p2: a 0.5" move that entered claim range, and a 0.4" 'move to reach' whose attack
+            # was the point, both stopped): a landing in claim range, at the goal, or a 'move to reach' spot is no tiny move
+            reaches = (
+                "move_reach" in step
+                or (_number(q.get("claim_rim")) and q["claim_rim"] <= 1.001)
+                or (_number(q.get("left")) and q["left"] <= 0.05)
+            )
+            if paid and (tiny or slow) and not step.get("force") and not reaches:
                 # round 14 (review11d / v22 p2: 0.1" for 1 AP): a 'move toward' that barely advances stops like the
                 # bridge's other tiny moves
                 goal = step.get("move_reach") or step.get("move_toward")
@@ -8748,7 +9208,7 @@ class Core:
                 return (
                     None,
                     None,
-                    f"this step moves {unit} only {_num(moved)}\" for 1 AP (to ({_num(q['x'])},{_num(q['z'])})"
+                    f"this step moves {unit} only {_num(moved)}\" for 1 AP (to ({_pt(q['x'])},{_pt(q['z'])})"
                     + (f', {_num(q["left"])}" short of {goal}' if q.get("left") else f", toward {goal}")
                     + (f'; it ends {_num(round(gain, 1))}" nearer the goal' if gain is not None else "")
                     + (f"; your own {', '.join(q['own_blockers'])} close the way" if q.get("own_blockers") else "")
@@ -8766,7 +9226,7 @@ class Core:
                 return (
                     None,
                     None,
-                    f"this step would land at ({_num(q['x'])},{_num(q['z'])}): {q['stopped']} (nothing was sent: "
+                    f"this step would land at ({_pt(q['x'])},{_pt(q['z'])}): {q['stopped']} (nothing was sent: "
                     f"{unit} keeps its AP; end the step with '!' to send it as written)",
                 )
             if q.get("hazard"):
@@ -8903,10 +9363,53 @@ class Core:
                     ):
                         err = self._skill_step_check(o, tgt, force) if k == "skill" else None
                         return (None, None, err) if err else (o["code"], None, None)
+                # S292 (A17, 120_p2: 'cast Warana on M2' answered the Harvest discard "discard Warana (2)" that paid an
+                # earlier cast): the start of a name matches only an option of the step's own kind (a cast: a spell,
+                # swift, legacy, relic or channel row; a skill: a skill row), never a discard / equip / relic-claim row
+                kinds_ok = CAST_KINDS if k == "cast" else ("skill",)
                 for o in opts:
-                    if str(o.get(field) or "").lower().startswith(name):
+                    if (not o.get("kind") or o.get("kind") in kinds_ok) and str(o.get(field) or "").lower().startswith(
+                        name
+                    ):
                         err = self._skill_step_check(o, tgt, force) if k == "skill" else None
                         return (None, None, err) if err else (o["code"], None, None)
+                if str(d.get("type") or "") in PAYMENT_PROMPTS:
+                    # S292 (A17): an earlier cast's payment prompt is open: the next cast waits for it
+                    lab0 = next((str(o.get("label")) for o in opts if not self._is_no_row(o)), "")
+                    no0 = next((str(o.get("label")) for o in opts if self._is_no_row(o)), "")
+                    return (
+                        None,
+                        None,
+                        f"{d.get('about') or 'the earlier cast'}'s payment prompt is open ({d.get('type')}): answer it "
+                        f"first ('{lab0}'" + (f" or '{no0}'" if no0 else "") + "); nothing was sent",
+                    )
+                if k == "skill":
+                    # S292 (A19, 134_p2: 'skill Rushdown on E6' refused while the menu offered "charge E6 (...)
+                    # [Rushdown]"): a charge skill is offered on the charge rows it tags (agent_view.lua S201)
+                    tagged = [
+                        o
+                        for o in opts
+                        if o.get("kind") == "charge" and f"[{name}]" in str(o.get("label") or "").lower()
+                    ]
+                    if tagged:
+                        hit = [o for o in tagged if not tgt or str(o.get("target") or "").upper() == tgt]
+                        if len(hit) == 1 or (tgt and hit):
+                            return hit[0]["code"], None, None
+                        rows = ", ".join(f"'charge {o.get('target')}'" for o in tagged)
+                        return (
+                            None,
+                            None,
+                            f"{step[k]} is a charge: "
+                            + (f"no charge on {tgt} is offered now; " if tgt else "name its target: ")
+                            + f"the charges with it: {rows} (nothing was sent)",
+                        )
+                    if name in CHARGE_SKILLS:
+                        return (
+                            None,
+                            None,
+                            f"{step[k]} is a charge: this menu offers no charge now (nothing was sent; 'reach "
+                            f"{d.get('unit') or 'M1'}' says why for each enemy)",
+                        )
                 if k == "skill" and name == "dash":
                     # round 14 (review11a Y13): Dash is no skill action: it is the free move
                     free = [str(o.get("code")) for o in opts if o.get("kind") == "move" and o.get("ap") == 0]
@@ -9175,6 +9678,19 @@ class Core:
             q = {k: x for k, x in q.items() if k not in ("exposed", "exposure")}
             if isinstance(q.get("stops"), list):
                 q["stops"] = [e for e in q["stops"] if self._stop_kind(e) != "exposure"]
+        ex_ = q.get("exposure") if isinstance(q.get("exposure"), dict) else {}
+        if ex_.get("no_next_round") and isinstance(q.get("stops"), list):
+            # S292 (E3a): the landing's EXPOSURE says no next round is played (the deciding Refresh comes first): an
+            # exposure stop that only the next round's part makes is dropped
+            q = dict(q)
+            q["stops"] = [
+                e
+                for e in q["stops"]
+                if not (
+                    self._stop_kind(e) == "exposure"
+                    and _max_kill(e.get("text") if isinstance(e, dict) else e) < EXPOSURE_STOP_KILL
+                )
+            ]
         self._repeat_stops = []
         st = self._stop_texts(q.get("stops"), unit, force)
         rep, self._repeat_stops = self._repeat_stops, []
@@ -9260,6 +9776,20 @@ class Core:
             if not txt:
                 continue
             k = self._stop_kind(e)
+            if (
+                isinstance(e, dict)
+                and k == "exposure"
+                and e.get("no_next_round")
+                and _max_kill(txt) < EXPOSURE_STOP_KILL
+            ):
+                # S292 (E3a, 001_p1: "next round" kill chances in the last round before the deciding Refresh): with
+                # no next round, a stop that only the next round's part makes is no stop
+                continue
+            if k == "deck":
+                # S292 (E1, 034_p1: a second Hunter's Sense moved the short Refresh): each card off the deck moves the
+                # clock again, so a DECK stop is never "stopped once this round already"
+                out.append(txt)
+                continue
             if k and k in self.DANGER_KINDS or (k and isinstance(e, dict)):
                 # (live_setup_g2 R5: 'charge E1' sent as "stopped once this round already" after a stop of 'move to
                 # reach E3' at another landing) once per unit, round, kind AND landing (the stop's own "at (x,z)"):
@@ -9480,7 +10010,7 @@ class Core:
             st = [
                 str(
                     q.get("closes_text")
-                    or f"closes in your {', '.join(str(u) for u in ci or [])} (no legal move once placed here)"
+                    or f"closes in your {', '.join(str(u) for u in ci or [])} (no legal move while this unit stands here; activate this unit first to free them)"
                 )
             ]
         if st:
@@ -9637,6 +10167,19 @@ class Core:
             return None, None
         if len(ts) > 1:
             rows = [o for o in opts if o.get("target")]
+            if not rows and SLOT_PROMPT.search(str(d.get("type") or "")):
+                # S292 (A1, 000_p2: 'cast Rebounding Throw on M1, E7' sent {"targets": [M1, E7]} to the item slot; the
+                # engine read no card_name and cancelled the cast, "plan done"): a slot (item, mode, number, card name)
+                # never takes the step's units: its one answer is taken, else the plan stops there and asks
+                pick = [o for o in opts if not self._is_no_row(o)]
+                if len(pick) == 1:
+                    return pick[0]["code"], None
+                ask = str(d.get("prompt") or "").strip()
+                self._sub_stop = (
+                    f"the cast now asks {ask or 'its ' + str(d.get('type'))} and the step's units ({', '.join(ts)}) do "
+                    "not answer it (nothing was sent to it; the prompt is open: answer one of its options, or cancel)"
+                )
+                return None, None
             if not rows:
                 return None, {"targets": ts}
             # faults7 review P13 ('cast Rebounding Throw on M2, E1' sent {"targets": ["M2", "E1"]} to each of its two
@@ -9644,11 +10187,23 @@ class Core:
             taken = {u for u, _ in used or []}
             nxt_t = next((t1 for t1 in ts if t1 not in taken), None)
             o = next((o for o in rows if str(o["target"]).upper() == nxt_t), None)
+            if o is None and nxt_t is not None:
+                # S292 (A1 second path, 002_p1 / 011_p1: "M1, E5 does not answer it" while E5 was simply not offered)
+                self._sub_stop = (
+                    f"{nxt_t} is not among this prompt's targets: {' | '.join(str(x.get('label')) for x in rows)} "
+                    "(the target prompt is open: answer one of them, or cancel)"
+                )
             return (o["code"], None) if o else (None, None)
         for o in opts:
             if str(o.get("target") or "").upper() == str(t).upper():
                 return o["code"], None
         return None, None
+
+    @staticmethod
+    def _is_no_row(o: dict) -> bool:
+        """S292: a decline / cancel / pass row (the way out of a prompt, not one of its answers)."""
+        lab = str(o.get("label") or "").strip().lower()
+        return o.get("kind") in ("decline", "cancel", "pass") or lab in ("decline", "cancel", "pass")
 
     PLAN_LINES = ("(move plan:", "(move toward all:", "(move to reach ")
 
@@ -10141,8 +10696,10 @@ class Core:
             n_m = len(self.events)  # (round 5, L4) the step's own plan lines start here
             self._plan_sent = sent  # faults7 review P4: the last view's echo and hand may be stale after a sent step
             self._plan_after = [x for x in plan[i + 1 :]]  # faults of runs 10-11 (item 14): the steps after this one
+            self._plan_rest = self._plan_after  # S292 fix round (C4): read by the CLOSED IN stop only
             code, value, err = self._match(step, d, first=(i == 0 and d is self.cur) or chain)
             self._plan_after = []
+            self._plan_rest = None
             self._melee_next, self._melee_cost = None, None
             if not err and d.get("type") == "deploy_place":
                 err = self._excluded(step, d, code, value, excl)
@@ -10429,7 +10986,13 @@ class Core:
                         break
                     continue
                 if TARGET_PROMPTS.search(str(nxt.get("type"))) and not again:
+                    self._sub_stop = None
                     c2, v2 = self._subprompt(step, nxt, point_ok=not point_used, used=used_t)
+                    sub_stop, self._sub_stop = self._sub_stop, None
+                    if sub_stop:
+                        stop = f"STOPPED at step {i + 1}'s {nxt.get('type')} ({step!r}): {sub_stop}"
+                        carried = True
+                        break
                     if isinstance(v2, dict) and "destination" in v2:
                         point_used = True
                     want = None
@@ -10599,7 +11162,20 @@ class Core:
                 continue  # the next step is this unit's activation, already made
             if not (d.get("type") == "action_choose_action" and d.get("unit") == start_unit):
                 # a new prompt: go on only when the next step answers it by name
+                w_ = plan[i].strip().lower() if isinstance(plan[i], str) else ""
+                if d.get("type") == "deploy_equip_select" and prev_type == "deploy_place" and w_ in ("done", "end"):
+                    # S292 (F22, 020_p1: ['1', 'done'] placed the last staged unit, which raised the item step, and the
+                    # 'done' written ahead answered it: Ring of Vitality stayed in hand): a 'done' never answers an item
+                    # step the plan has not seen ('done!' does)
+                    stop = (
+                        f"STOPPED before step {i + 1} ({plan[i]!r}): the deploy step before it opened the item step "
+                        "(deploy_equip_select), which your plan had not seen; 'done' there ends your deploy with no "
+                        "item: answer it (an item, or 'done!')"
+                    )
+                    break
+                self._plan_rest = list(plan[i + 1 :])  # S292 fix round (C4): the steps after this one
                 c3, v3, e3 = self._match(plan[i], d, first=self._chain_ok(plan, i, d, prev_type))
+                self._plan_rest = None
                 takes_value = d.get("type") == "deploy_place" or TARGET_PROMPTS.search(str(d.get("type")))
                 if e3 or (c3 is None and not (v3 is not None and takes_value)):
                     nn = self._not_needed(plan[i], d) if e3 else None
@@ -10775,13 +11351,18 @@ class Core:
             folded = None
             budget = min(self.max_wait, self.act_fold_s, min(self.call_s, ACT_CALL_S) - (time.monotonic() - t_act))
             if self.two_seat and budget >= 1.0:
-                folded = self._wait_for_turn(budget, fold=True)
+                # S292 (D2 / D15): the events the wait renders are kept for the AFTER line read again after it
+                self._ev_tap = []
+                try:
+                    folded = self._wait_for_turn(budget, fold=True)
+                finally:
+                    waited_evs, self._ev_tap = list(self._ev_tap or []), None
             if folded is None:
                 rendered += self._decision_text(d)
             else:
                 cur = self.cur or {}
                 if cur.get("status") in ("decision", "over"):
-                    rendered += FOLD_LINE + "\n" + folded
+                    rendered = self._before_wait_stats(rendered, folded) + FOLD_LINE + "\n" + folded
                     stop = folded_words(stop) if stop else stop
                     log = [folded_words(x) for x in log]
                     if not stop and cur.get("status") == "decision":
@@ -10790,8 +11371,13 @@ class Core:
                         )
                     d = cur
                     if react:
-                        # S260 (fault 2): the fold read the board again at this seat's next decision: the hp now
-                        after = self._reaction_after(react, cur, settled=True)
+                        # S260 (fault 2): the fold read the board again at this seat's next decision: the hp now.
+                        # S292 (D2 / D15, 087_p2: "M7 hp 2 -> defeated" for a Persist that left it on 1 before the next
+                        # attack; 007_p2: a declined absorb read "the absorber took the whole hit"): the answer's own
+                        # events and those the wait saw, and the decline, as in the line before the wait
+                        after = self._reaction_after(
+                            react, cur, settled=True, evs=evs + waited_evs, declined=self._declines(d_react, plan)
+                        )
                 else:
                     # an 'end all' went on meanwhile and is waiting again: its lines, and the wait's own STATUS
                     rendered += "WAITED (this act waited through the opponent's play):\n" + folded
@@ -10811,6 +11397,19 @@ class Core:
         text += ("\n" + after if after else "") + outcome + "\n" + rendered
         self.sizes["act"].append(tokens(text))
         return text
+
+    @staticmethod
+    def _before_wait_stats(rendered: str, folded: str) -> str:
+        """S292 (D20, 000_p1 entry 116: one unit's STATS printed twice, read as a duplicate): a STATS line before the
+        wait of a unit the waited part prints again is marked "(before the wait)"."""
+        again = set(re.findall(r"(?m)^STATS ([ME]\d+)\b", folded or ""))
+        if not again:
+            return rendered
+        return re.sub(
+            r"(?m)^(STATS ([ME]\d+)\b.*)$",
+            lambda m: m.group(1) + (" (before the wait)" if m.group(2) in again else ""),
+            rendered,
+        )
 
     # round 13 (review10a T10, review10b U10, review10c W14): a cast's or a skill's own prompts still open (its
     # echo is paid when it resolves)
@@ -10884,15 +11483,10 @@ class Core:
     PLAYS_FREE = re.compile(r"^\[[^\]]+\] (\S+) plays (.+?) without spending echo\.?$")
     PRICE = re.compile(r"^(\S+) casts (.+?)(?: on .*?)? \(.*?\bprice (\d+)\b[^)]*\)\.?$")
 
-    def _echo_across_refresh(self, echo0, e1, round0: int, evs: list | None) -> str | None:
-        """Fix round 4 (h3a_s8 L87: "ECHO 4 -> 12 (gained 8)" after a Pact of Demise cast that ended the round: the
-        R5 Refresh's echo was folded into the cast's line): the plan's own casts apart from the change after them,
-        which the round change (its Refresh) is in. Fix round 5 (review s4 D1): this seat's cast lines as the game
-        sends them ("[spell] Red casts Pact of Demise (channel) on ..."; "(you)" is added only when a reply is
-        rendered); review s4 F7: each cast's cost is what the events say it paid: none for a cost paid with health
-        ("[Soul Sacrifice] ... instead of N echo for <card>") or a free cast (REVEAL_FREE / PLAYS_FREE), the price on its
-        line when Disruptor raised it, else the printed cost (a reduction the events do not show is not counted).
-        None when a cost is not known or the figures cannot be (the echo before less the casts below 0)."""
+    def _cast_costs(self, evs: list | None) -> tuple[list, list]:
+        """This seat's casts in `evs` and what each paid by the events (fix round 5, review s4 F7: none for a cost paid
+        with health or a free cast, the raised price on its line, else the printed cost; None where not known), as
+        (costs, labels). S292: shared by _echo_across_refresh and the plain ECHO line's items (D4)."""
         mine = SEAT_WORDS.get(self.seat or "", (None, None))
         words = {w for w in mine if w}
         cards = []
@@ -10919,7 +11513,7 @@ class Core:
             if r and r.group(1) in words:
                 price[r.group(2).strip().lower()] = int(r.group(3))
         if not cards:
-            return None
+            return [], []
         health = {
             mm.group(1).strip().lower()
             for e in evs or []
@@ -10944,6 +11538,56 @@ class Core:
             else:
                 costs.append(card_cost(c))
                 names.append(c)
+        return costs, names
+
+    # S292 fix round (X4: Echoing, Cursed Resolve and Hammerhaft's Heritage print "gains N Echo"): any case of "echo"
+    ECHO_GAIN = re.compile(r"\b(Red|Blue|player[12])(?: \((?:you|enemy)\))? gains (\d+) [Ee]cho\b")
+
+    def _echo_items(self, echo0, e1, evs: list | None) -> str | None:
+        """S292 (D4, 019_p2 / 000_p2: "ECHO 11 -> 11 (net 0 ...)" with nothing itemised): the ECHO line's parts the events
+        tell: each cast of this seat with what it paid (_cast_costs), each "<seat> gains N echo" line of this seat with
+        its source (Essence Binder, Echoing), and the rest the events do not itemise (Pray, a refund, a cut price), as
+        "-2 Rebounding Throw, +2 not itemised by the events". Only for a net 0 after a cast or a named gain line (a plain spend
+        keeps "spent N"); None when a cast's cost is not known or nothing is told."""
+        if not (_number(echo0) and _number(e1)):
+            return None
+        costs, names = self._cast_costs(evs)
+        if any(x is None for x in costs):
+            return None
+        words = {w for w in SEAT_WORDS.get(self.seat or "", (None, None)) if w}
+        parts = [f"-{_num(c)} {n}" for c, n in zip(costs, names, strict=True)]
+        gained = 0
+        for e in evs or []:
+            line = WALK_MARK.sub("", str(e))
+            mg = self.ECHO_GAIN.search(line)
+            if mg and mg.group(1) in words:
+                src = re.sub(r"\s*\([^()]*\)", "", line.split(":", 1)[0]).strip() if ":" in line else "a gain"
+                parts.append(f"+{mg.group(2)} {src}")
+                gained += int(mg.group(2))
+        if not parts:
+            return None
+        rest = (e1 - echo0) - (gained - sum(costs))
+        if not gained and e1 != echo0:
+            return None  # a plain spend or gain: "spent N" / "gained N" as before; only a named gain or a net 0 is itemised
+        if rest:
+            parts.append(
+                f"{'+' if rest > 0 else ''}{_num(rest)} not itemised by the events (Pray, a refund, a cut price)"
+            )
+        return ", ".join(parts)
+
+    def _echo_across_refresh(self, echo0, e1, round0: int, evs: list | None) -> str | None:
+        """Fix round 4 (h3a_s8 L87: "ECHO 4 -> 12 (gained 8)" after a Pact of Demise cast that ended the round: the
+        R5 Refresh's echo was folded into the cast's line): the plan's own casts apart from the change after them,
+        which the round change (its Refresh) is in. Fix round 5 (review s4 D1): this seat's cast lines as the game
+        sends them ("[spell] Red casts Pact of Demise (channel) on ..."; "(you)" is added only when a reply is
+        rendered); review s4 F7: each cast's cost is what the events say it paid: none for a cost paid with health
+        ("[Soul Sacrifice] ... instead of N echo for <card>") or a free cast (REVEAL_FREE / PLAYS_FREE), the price on its
+        line when Disruptor raised it, else the printed cost (a reduction the events do not show is not counted).
+        None when a cost is not known or the figures cannot be (the echo before less the casts below 0)."""
+        cc = self._cast_costs(evs)
+        if not cc or not cc[0]:
+            return None
+        costs, names = cc
         if any(x is None for x in costs) or not (_number(echo0) and _number(e1)):
             return None
         paid = sum(costs)
@@ -11049,9 +11693,17 @@ class Core:
                 if cast and not cancel
                 else "nothing spent"
             )
+            items = self._echo_items(echo0, e1, evs)
             line = (
                 f"ECHO {_num(echo0)} -> {_num(e1)} ("
-                + (zero if spent == 0 else f"spent {_num(spent)}" if spent > 0 else f"gained {_num(-spent)}")
+                + (
+                    ("net 0" if items and cast and not cancel else zero)
+                    if spent == 0
+                    else f"spent {_num(spent)}"
+                    if spent > 0
+                    else f"gained {_num(-spent)}"
+                )
+                + (f": {items}" if items else "")
                 + ")"
             )
             if isinstance(round0, int) and isinstance(self.round_now, int) and self.round_now != round0:
@@ -11191,7 +11843,8 @@ class Core:
         if u is None:
             # Griza run 4 (item 2, b4p s1 L93: "M3 hp 5 -> defeated" after a preview of "survives at 4"): a defeated
             # unit's later hits are said apart too
-            split = self._after_split(ty, unit, hp0, None, evs, st, declined) if not settled else ""
+            # S292 (D2): settled too (the caller passes the answer's events and the wait's)
+            split = self._after_split(ty, unit, hp0, None, evs, st, declined)
             return (
                 f"AFTER YOUR {ty} ANSWER: {unit} hp {_num(hp0)} -> defeated (gone from the board"
                 + (f"; {split}" if split else "")
@@ -11259,7 +11912,7 @@ class Core:
             and ty != "calderas_fist"  # faults7 #44: the Fist's own answer
         ):
             what = (what + "; " if what else "") + "Caldera's Fist may still be used on this attack's damage left"
-        split = self._after_split(ty, unit, hp0, hp1, evs, st, declined, d_now) if not settled else ""
+        split = self._after_split(ty, unit, hp0, hp1, evs, st, declined, d_now)  # S292 (D2): settled too
         if split:
             what = split
         return (
@@ -11624,8 +12277,15 @@ class Core:
                 ]
                 if others:
                     continue
-                er = getattr(self, "husk_enemy_rim", {}).get(str(e.get("husk")).lower())
-                if _number(er) and er <= 1.0:
+                hk = str(e.get("husk")).lower()
+                er = getattr(self, "husk_enemy_rim", {}).get(hk)
+                # S292 (E5 cause A, 109_p2: an enemy at 1.04" rounded to 1.0 said "within 1"" against the husk line):
+                # the engine's predicate when the view sends it; a rounded rim only when it is clearly inside (an older
+                # view: 0.95" or less), never at the 1.0" edge the rounding blurs
+                # S292 fix round (C1: an enemy at 0.9" with no line of effect does not stand nearby, and the rim
+                # said it did): when the view sent the key (true or false) its answer is final
+                known = hk in getattr(self, "husk_enemy_known", set())
+                if hk in getattr(self, "husk_enemy_within", set()) or (not known and _number(er) and er <= 0.95):
                     # round 17 (review14b K9: the stop fired for a husk two enemies stood beside): an enemy within 1"
                     # stops the claim, so the fact is said with that, and no stop is made on it
                     if not stop:
@@ -11670,6 +12330,10 @@ class Core:
             if hit:
                 log.append(f"(meanwhile the enemy: {'; '.join(hit)}; 'end all!' goes on)")
         d2, stop = self._end_all_run(d, log, force, end_this)
+        if stop and not getattr(self, "end_all_help_said", False):
+            # S292 (H1): the 'end all' forms and stops, moved out of the handbook: with its first stop
+            self.end_all_help_said = True
+            stop += "\n'END ALL' (once a game): " + HELP_END_ALL
         if self._end_all_paused:
             # it goes on at this seat's next decision of the same round (wait_for_turn)
             self.end_all_round, self.end_all_force = round0, force
@@ -12161,6 +12825,10 @@ class Core:
 
     def set_orders(self, text) -> str:
         out = self.orders.set(text)
+        if not getattr(self, "orders_help_said", False) or "\nNOT UNDERSTOOD: " in out:
+            # S292 (H1): every order form and the GUARD, moved out of the handbook: with the first `orders` reply
+            self.orders_help_said = True
+            out += "\nORDER FORMS (with your first `orders` reply and any order not understood): " + HELP_ORDERS
         self.adapter.query("orders", proactive=any(c == "proactive" for c, _, _ in self.orders.swift))
         return out
 

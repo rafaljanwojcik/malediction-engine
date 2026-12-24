@@ -49,6 +49,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from core import Orders  # noqa: E402
 from http_adapter import HANDLER_TIMEOUT_S, ExclusiveHTTPServer, local_host  # noqa: E402
 from session import (  # noqa: E402
     CLIENT_TIMEOUT_S,
@@ -58,6 +59,18 @@ from session import (  # noqa: E402
     two_seat_sessions,
 )
 from two_seats import SEAT_CHOICES, apply_seat_switches, seat_switches, switches_line  # noqa: E402
+
+# S292 (H12): the helpers' --help lines (the handbook has the full forms)
+HELPER_HELP = {
+    "threats": "threats [unit]: who can attack each unit this round and how, with the odds of one attack",
+    "odds": "odds <attacker> <target> [with <skill>]: hit / graze / crit, damage, the chance this attack defeats it, "
+    "retaliation, mastery at stake",
+    "combos": "combos [unit]: spells, skills, relic and legacy verbs usable now",
+    "husks": "husks: who claims at the end phase as things stand, who can get there this round and next",
+    "kill-plan": "kill-plan <enemy> | all: your units that can still attack it this round and the chance to defeat it",
+    "plan": "plan ...: your game plan, when your seat has it (the handbook's game-plan part has the forms)",
+    "lessons": "lessons ...: notes from earlier games, when your seat has them (the handbook has the forms)",
+}
 
 DEFAULT_PORT = 8765
 TOKEN_FILE = Path(os.environ.get("AGENT_BRIDGE_TOKEN_FILE") or (Path.home() / ".malediction_agent_bridge" / "token"))
@@ -339,6 +352,16 @@ def timeout_line(fn: str, _err=None) -> str:
     )
 
 
+def orders_text(parts: list) -> str:
+    """The `orders` arguments as one order text. S292 (A8, 108_p2: two quoted orders glued into one bogus order):
+    quoted arguments (any with a space inside) are one order line each; S292 fix round (C2: an unquoted
+    `orders absorb never` became two refused lines): plain words are one order, joined with spaces."""
+    parts = [str(p) for p in parts]
+    if any(" " in p.strip() for p in parts):
+        return "\n".join(parts)
+    return " ".join(parts)
+
+
 def clean_steps(steps: list) -> list:
     """The act command's steps: one argument per step, or one JSON list. Round 16 (v27 p2 report 4: a shell kept a
     step's own quotes, '"move 3.4,5"'): quotes around a whole step are dropped."""
@@ -431,10 +454,16 @@ def main(argv=None) -> int:
     # with the game plan. The seat without them reads what a host without the switches gives. Not in the help text.
     s.add_argument("--game-plan-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
     s.add_argument("--lessons-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
-    o = sub.add_parser("orders")
-    o.add_argument("text", nargs="*")
+    # S292 (H12: `orders --help` printed only the usage line): each helper's --help says what it takes
+    o = sub.add_parser(
+        "orders",
+        description="Standing orders (one per argument or per line; bare 'orders' lists them):\n\n"
+        + Orders.__doc__.split("\n\n")[1].rstrip(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    o.add_argument("text", nargs="*", help="the orders; each argument is one order line")
     for h in ("threats", "odds", "combos", "husks", "kill-plan", "plan", "lessons"):
-        hp = sub.add_parser(h)
+        hp = sub.add_parser(h, description=HELPER_HELP[h])
         hp.add_argument("args", nargs="*")
     # offline: lesson texts written outside a game added to the lessons file, with the checks a game's
     # `lessons write` makes (docs/dev/agent_game_plan.md)
@@ -492,7 +521,7 @@ def main(argv=None) -> int:
     elif args.cmd == "reach":
         out = call(args.port, "reach", {"unit": args.unit}, tf)
     elif args.cmd == "orders":
-        out = call(args.port, "orders", {"text": " ".join(args.text)}, tf)
+        out = call(args.port, "orders", {"text": orders_text(args.text)}, tf)
     elif args.cmd in ("threats", "odds", "combos", "husks", "kill-plan", "plan", "lessons"):
         out = call(args.port, args.cmd.replace("-", "_"), {"args": " ".join(args.args)}, tf)
     elif args.cmd == "rules":

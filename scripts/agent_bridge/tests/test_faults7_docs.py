@@ -96,7 +96,7 @@ class TestHandbook(unittest.TestCase):
         self.assertIn(
             "Items: Deploy phase, on a unit deployed now or an unengaged one. Call to Arms also needs an unengaged "
             "bearer; Barter may equip an engaged one.",
-            flat(HANDBOOK),
+            flat(C.HELP_ITEMS),  # S292 (H1): shown with the first deploy_equip_select prompt
         )
 
     def test_gap34_decaying(self):

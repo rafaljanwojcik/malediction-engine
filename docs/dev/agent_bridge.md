@@ -4143,3 +4143,40 @@ ruling (Warding Insight, below); nothing changes how the built-in bot plays.
 Tests: `scripts/agent_bridge/tests/test_faults9.py` (the recorded shapes in `tests/fixtures/faults9_real.json`),
 `spec/s287_faults8_view_spec.lua`, `spec/s286_warding_insight_after_arks_vision_spec.lua`; the review's fix round:
 `scripts/agent_bridge/tests/test_faults9_review.py`, `spec/s291_faults9_review_spec.lua`.
+
+## The faults of the 72-game ring (S292, 2026-12-24)
+
+Seventy-two Hard-against-Hard games (plan seat against control seat, twelve pairings) gave 144 pilot reports with
+215 distinct entries. Six verifiers checked each against the code: about a third were real faults, a third text
+gaps, a third correct behaviour. What changed, by place:
+
+- **The handbook is smaller and part of it moved.** `HANDBOOK.md` is about 23 KB (was 28 KB). Six blocks of command
+  syntax are constants in `core.py` (`HELP_ORDERS`, `HELP_DEPLOY`, `HELP_ITEMS`, `HELP_GRANT`, `HELP_TARGETS`,
+  `HELP_END_ALL`), each shown once at the first prompt that needs it (the deploy block at the first deploy prompt
+  of any kind) and again in a new game. Sections whose heading is followed by `<!-- live-only -->` are left out of
+  the handbook of a headless two-seat game (`handbook_text(live=False)`, set in `session.py` for `TwoSeatGame`
+  only); a live game and the MCP resource keep them, with the marker lines stripped. The assembled reply stays
+  under 29,000 characters for every Seeker (`tests/test_s292_handbook.py`): a Claude Code pilot's shell shows at
+  most 30,000 characters of one command's output, and every handbook reply of the ring was longer.
+- **Plan steps.** A step's units never go to a slot prompt (an item, a mode, a number); a card name falls back only
+  to cast rows; `swift X if ...` orders are read at activation starts too; `orders` arguments are joined with
+  newlines only when one holds a space; a bare point at the action menu is refused with the `move X,Z` form; a
+  `done` written ahead stops at an item step raised by the placing; `immune` and `ignore` answer either Spell
+  Immunity label.
+- **Moves.** `move toward husk_N` sends the first move of the route the HUSKS line counted (`plan_first` in the
+  view's reply, with that point's own stops and exposure), so the two cannot disagree; the half-inch stop is
+  skipped for a move that enters claim range or reaches its goal; a typed point within 0.05 inch of a listed option
+  is checked at the option's exact point; "no route" and "no attack spot" give their cause; the Hazardous check
+  uses the real base radius; a boxed-in check tries the unit's speed, 6, 2 and a third of its speed.
+- **Odds and facts.** Martyr's Vexillum is an absorber in the odds (no limit, 3 inches; a unit with Protection too
+  is one pool); a Single Minded unit is never planned a charge, a shift or an attack after a move; effects that end
+  with the current activation are set aside for a later attacker and for the "next" exposure; shot rows carry the
+  reprisals they draw (`DRAWS:`); cast, draw and discard rows carry the deck fact and stop a plan when the seat
+  would run short alone or loses at once; the win-by-defeats list has a 5% floor; the after-roll swift step shows
+  the roll.
+- **Records.** `mine_games.py` keeps the events of the game-over decision and orders a late claim before the view
+  that already shows it, so the mastery ledger reconciles. `bridge.lua` matches a standard deck by its Seeker, so
+  the Morrida and Liena lists are no longer shown as imported.
+- **Rulings** made on the way are in `docs/decisions.md` ("Owner rulings of 2026-12-24").
+- **Left out, with the reason:** the own Seeker's last hit sometimes has no damage line (cause not found); a
+  Relentless Surge discard with no legal move gets no warning (a 0-inch move is legal).

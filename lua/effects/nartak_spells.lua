@@ -354,6 +354,11 @@ end
 ---The ally slot's narrowing: an ally that can attack an enemy now (the base mode, Valorous Command's
 ---requires_attack_target), or -- with the second mode -- charge the active enemy.
 local function _hates_sake_candidate(uid, _answers, _per_slot, pk)
+    -- S292 fix round (ring E1): both modes are an attack (a charge ends in one); the active unit under Dreadheart's
+    -- Presence ("cannot perform attacks") performs neither, so it is no candidate.
+    if Actions and Actions.attack_banned and Actions.attack_banned(uid) then
+        return false
+    end
     if #Phases._get_valid_attack_targets(uid) > 0 then
         return true
     end
@@ -368,6 +373,10 @@ Spells.DEFINITIONS[NartakSpells.HATES_SAKE] = {
     target_filter = "allies",
     quicken = { condition = "opponent_channel_played" },
     candidate_filter = _hates_sake_candidate,
+    -- S292 fix round (ring E1): Dreadheart's Presence, refused before payment on the scripted door too.
+    refuse_targets = function(targets)
+        return Spells.refuse_banned_attacker(targets)
+    end,
 }
 
 Spells._resolvers["for_hates_sake"] = function(_def, targets, player_key, resolver_done)

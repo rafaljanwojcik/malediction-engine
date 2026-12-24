@@ -1819,6 +1819,60 @@ The owner's answers to the questions left open above. Spec: `spec/s259_rulings_1
   failed" line, what the cast holds is released, and the game goes on (`_spell_attack_guard`,
   `lua/effects/spells.lua`). Spec: `spec/s260_trial_of_stone_guard_spec.lua`.
 
+Owner rulings of 2026-12-24 (S292; from the 72 Hard-against-Hard games' pilot reports; spec
+`spec/s292_engine_ringfix_spec.lua`). Each was asked with the card and FAQ text in front of the owner:
+- **Distract is asked before Knockback's push; the final result counts.** When a Knockback attacker scores a hit on
+  a unit a Distract carrier can answer for, Distract is asked first. If it turns the hit into a critical graze there
+  is no push ("a graze is not a hit"). Knockback still pushes before the damage (FAQ KNOCKBACK) and the attacker
+  loses Swarm's bonus after the push (FAQ KNOCKBACK + SWARM). The prompt shows the damage that would land (Devastate
+  and Rend added without spending them, Resistance, Shielded, Aegis and an armed ward taken off), so a scripted bot
+  answers as it did when Distract was asked in the damage step. Attackers without Knockback are unchanged.
+  `Templates.distract_before_push`, `Templates.distract_figure`. Was: the push happened, then Distract was asked.
+- **Thunderous Devastation's push is always the damage the attack actually dealt** ("X is equal to the damage
+  dealt by that attack"), Distract or not: a fully prevented hit pushes 0, a reduced hit pushes by what landed; the
+  share an absorber took for the defender counts. Was: the scored damage.
+- **Divine Retribution is offered after a fully prevented attack made by a spell** (Trial of Stone, Rebounding
+  Throw): "any attack is an attack" (owner, 2026-12-16). A spell's own damage does not open it; a partial prevention
+  does not.
+- **Cleave fires on a kill by any melee attack of the unit, whatever granted it**: a granted attack in another
+  unit's activation (Battle Cry, Valorous Command, Adrenaline Rush, Arcane Mirroring, Dreadful Command, Last Wail:
+  FAQ IHRENIV + CLEAVE), a melee Overwatch, Spellbreaker, Bloodboil or reactive-charge attack, a Trial of Stone
+  swing. Card: "Whenever this unit defeats a nearby enemy with a melee attack". Once per kill. Not on Divine
+  Retribution's attack (owner, 2026-12-17). Rebounding Throw's attack is ranged, so never.
+  After a Trial of Stone swing, the swinger's Cleave and the attacked unit's Counterattack or Riposte trigger
+  together: the initiative player chooses the order (FAQ CLEAVE + PROTECTION + COUNTERATTACK), through the usual
+  "which side resolves first" prompt; the card's "Then the defender performs a melee attack" stays after both. A
+  nearby Protection absorber that dies to the swing gives Cleave, one that is not nearby gives none (FAQ CLEAVE +
+  PROTECTION; `Templates.absorber_fell_nearby`, one rule for both attack paths). A Martyr's Vexillum bearer that dies absorbing
+  counts the same way (owner, 2026-12-24).
+- **Dreadheart's Presence bars every attack by the chosen unit during that activation.** Card: "During this
+  activation that enemy cannot perform attacks"; the FAQ has no entry on what counts. So: no attack or charge, no
+  attack skill, no Fang of the Damned, no granted attack, no attack a spell would make it perform (it cannot be
+  chosen; a refused cast costs nothing), no retaliation, no free hit, no Divine Retribution attack, no Cleave. The
+  ban follows the banned unit's activation, also while another unit's Last Wail action runs inside it. Other units
+  are unaffected. A Frenzied unit under it is not forced to charge. Was: only the plain attack was refused, after
+  the unit had moved and taken free hits.
+- **Call Spellbound's deploy costs the unit's printed echo** ("if it doesn't say for free then you pay"). Deploy is
+  offered only when the seat can pay; if the echo is gone at resolution the card's "Otherwise" applies (to hand).
+- **A skill with no stated cost costs 1 AP** (Swap Spellbound: the card data's 0 was a scrape error).
+- **Kept as they were:** a unit that defeats itself with a spell ends its activation at once (no last swift or
+  Quicken window); Speak no Evil does not stop Single Minded's extra attack (an attack action, not an ability);
+  Rites of Might's and Break the Striga's X is counted when the spell resolves; a lone unactivated unit must
+  activate even with Overwatch (there is no pass).
+- **Hold when the deck clock is yours.** A seat whose opponent's deck runs out first, and which is not behind on
+  mastery, is told that holding position and denying claims wins at that Refresh (`PLAY_HOLD`, core.py); every
+  other seat keeps "never wait the opponent out".
+
+Faults fixed in the same round (not rulings): Price of Devotion is not offered when no other ally is within 6
+inches of the dying ally (`offer_check` on the card, read by `SwiftSpells.is_reaction_live`); `done` while placing
+deploy models returns the unplaced units and still opens the item step (rules 4.2); a second Martyr's Vexillum
+bearer is asked when the first is out of reach; Reforge lists only items an ally can bear; the Runefold cancel line
+says the echo was spent. **Scripted bots**, as a result of these rules: a Frenzied unit under Dreadheart's Presence
+no longer charges; the banned unit does not retaliate; the `done` fallback while placing reaches the item step;
+Call Spellbound's deploy is taken only when affordable; a Cleave prompt follows melee kills by free and granted
+attacks; Divine Retribution is offered after a prevented spell-made attack; Price of Devotion and Reforge offer
+less.
+
 ## Design calls
 
 At the table:

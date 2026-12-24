@@ -2014,6 +2014,11 @@ function Phases._prompt_action(opts)
     end
 
     local targets = Phases._get_valid_attack_targets(uid)
+    -- S292 (ring C4): Dreadheart's Presence -- no attack is offered (the door
+    -- refuses it: Phases.action_gate_refusal), so no Target button is painted.
+    if act.cannot_attack then
+        targets = {}
+    end
     Phases.paint_action_targets(uid, targets)
 
     -- Compute the unit's currently-usable AP-skills. Surfaced via the
@@ -2069,6 +2074,9 @@ function Phases._prompt_action(opts)
         available_active_relics = available_active_relics,
         available_legacies = available_legacies,
         single_minded = act.single_minded or nil,
+        -- S292 (ring C4): Dreadheart's Presence, for the HUD's banner and its
+        -- Charge toggle.
+        cannot_attack = act.cannot_attack and true or nil,
         sm_choice = act.sm_choice,
         sm_free_available = sm_free_available or nil,
         -- S208: Speak no Evil's ban, for the HUD's banner: "spells" when no
@@ -2228,6 +2236,18 @@ function Phases._prompt_action(opts)
     end
 end
 
+---S292 (ring C4): the line a refused attack / charge prints under Dreadheart's
+---Presence (State.current_activation.cannot_attack).
+Phases.CANNOT_ATTACK_REASON = "Dreadheart's Presence: this unit cannot attack this activation"
+
+---S292 fix round (ring E1): Actions.attack_banned, nil-safe for a partly loaded
+---spec (Actions is concatenated before this file in the build).
+---@param uid string|nil
+---@return boolean
+local function _attack_banned(uid)
+    return Actions ~= nil and Actions.attack_banned ~= nil and Actions.attack_banned(uid) or false
+end
+
 ---S97 (review MAJOR 1): THE activation gates of the action menu, as one
 ---predicate -- the Frenzied charge compulsion and the Single Minded lock.
 ---Phases._action_execute refuses through it (and keeps its own prints, snaps
@@ -2240,6 +2260,14 @@ end
 ---@return string|nil kind "frenzied" | "sm_forbidden" | "sm_locked"
 function Phases.action_gate_refusal(unit_id, action)
     local act = State.current_activation
+    -- S292 (ring C4): Dreadheart's Presence -- "During this activation that
+    -- enemy cannot perform attacks." An attack, and a charge (its attack half
+    -- is refused by Actions.perform_attack), are refused HERE, before the
+    -- charge moves the unit and draws free hits. The agent view and the
+    -- charge lane read this gate too.
+    if (action == "attack" or action == "charge") and act and act.unit_id == unit_id and act.cannot_attack then
+        return Phases.CANNOT_ATTACK_REASON, "cannot_attack"
+    end
     -- Frenzied charge compulsion (SKILL_DB["Frenzied"] clause 2): a compelled
     -- unit's first action must be the charge, so block every other AP action
     -- until it has charged. charge/undo/end fall through — charge satisfies the
@@ -2421,6 +2449,23 @@ function Phases._action_execute(choice)
         gate_action = "charge"
     end
     local gate_reason, gate_kind = Phases.action_gate_refusal(act.unit_id, gate_action)
+    -- S292 (ring C4): Dreadheart's Presence. Nothing is spent; a charge's
+    -- dragged standee goes back to the unit's logical position.
+    if gate_kind == "cannot_attack" then
+        if printToAll then
+            printToAll(gate_reason, { r = 1, g = 0.4, b = 0.4 })
+        end
+        if action == "charge" or gate_action == "charge" then
+            local unit = State.units[act.unit_id]
+            if unit and unit.guid and unit.position and getObjectFromGUID then
+                Phases._snap_standee_to(getObjectFromGUID(unit.guid), unit.position)
+            end
+            Phases._charge_skill_armed = nil
+            Phases._action_mode = nil
+        end
+        Phases._prompt_action()
+        return
+    end
     if gate_kind == "frenzied" then
         if printToAll then
             printToAll(gate_reason, { r = 1, g = 0.4, b = 0.4 })
@@ -3977,6 +4022,26 @@ end
 ---@param opts table|nil { skill_name = string }
 function Phases._action_charge_execute(uid, target_id, dest, opts)
     local charge_skill = opts and opts.skill_name or nil
+    -- S292 (ring C4): Dreadheart's Presence, re-checked at the door every
+    -- charge path ends in (the pick's callback, a charge skill's drag), before
+    -- anything is spent or moved.
+    local banned = Phases.action_gate_refusal(uid, "charge")
+    if banned and State.current_activation and State.current_activation.cannot_attack then
+        if printToAll then
+            printToAll(banned, { r = 1, g = 0.4, b = 0.4 })
+        end
+        local unit = State.units[uid]
+        if unit and unit.guid and unit.position and getObjectFromGUID then
+            Phases._snap_standee_to(getObjectFromGUID(unit.guid), unit.position)
+        end
+        -- S292 fix round (ring E4): out of charge mode (and a charge skill
+        -- disarmed), as Phases._action_execute's refusal does, so the menu
+        -- comes back in its plain mode.
+        Phases._charge_skill_armed = nil
+        Phases._action_mode = nil
+        Phases._prompt_action()
+        return
+    end
     local land = Phases._charge_landing(uid, target_id, dest)
     if not land.valid then
         if printToAll then
@@ -4861,7 +4926,7 @@ function Phases.reactive_charge(uid, target_id, on_done, opts)
             then
                 Phases._drain_retaliation_cleave(uid, function()
                     finish(result)
-                end)
+                end, { not_retaliation = true })
                 return
             end
             finish(result)
@@ -6740,6 +6805,39 @@ function Phases._prompt_skill_reforge_item(uid, skill_name, def)
     local unit = State.units[uid]
     local owner = unit and unit.owner or State.active_player
     local entries = Phases._valid_discard_attachments(owner)
+    -- S292 fix round (A36): Reforge -- "Choose an item of this unit's rank or
+    -- lower from your discard pile. Play and equip it to an ally you own within
+    -- 6 inches". An item no ally can bear (Phases._get_reforge_targets: range,
+    -- the caster's rank, the equip rules) is not offered; the target step's
+    -- "choose a different item" loop stays as the backstop.
+    local all_count = #entries
+    do
+        local range = (def and def.range)
+            or (APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[skill_name] or {}).range
+            or 6
+        local bearable = {}
+        for _, e in ipairs(entries) do
+            local ok_t, ts = pcall(Phases._get_reforge_targets, uid, e.name, range)
+            if not ok_t or (type(ts) == "table" and #ts > 0) then
+                bearable[#bearable + 1] = e
+            end
+        end
+        entries = bearable
+    end
+    if #entries == 0 and all_count > 0 then
+        if printToAll then
+            printToAll(
+                "No item in the discard can be equipped by "
+                    .. skill_name
+                    .. ": none is of "
+                    .. tostring(unit and unit.card_name or uid)
+                    .. "'s rank or lower with an ally within range that can bear it.",
+                REFUSAL_AMBER
+            )
+        end
+        Phases._prompt_action()
+        return
+    end
     if #entries == 0 then
         if printToAll then
             -- S56 / CA-38 (G24): the picker prunes DEAD attachments, so an
@@ -7390,6 +7488,14 @@ function Phases._prompt_skill_call_spellbound_mode(uid, skill_name, card_name)
     -- UX. All 5 real Spellbound cards are units, so this is a guard, not a
     -- branch players will meet.
     local deployable = (card and (card.card_type == "unit" or card.card_type == "seeker")) and true or false
+    -- S292 (ring F28; owner 2026-12-24: "if it doesn't say for free then yes you pay"): "You may PLAY it and
+    -- deploy it" -- playing it costs its echo (the resolver charges it), so Deploy is offered only when the seat
+    -- can pay; otherwise only the card's "Otherwise ... add it to your hand".
+    local deploy_cost = (card and card.echo_cost) or 0
+    local echo = (State.players[owner] and State.players[owner].echo) or 0
+    if deployable and echo < deploy_cost then
+        deployable = false
+    end
 
     Phases._action_mode = "skill_pick_call_spellbound_mode"
     Phases._pending_call_spellbound_skill = { unit_id = uid, skill_name = skill_name, card_name = card_name }
@@ -7402,6 +7508,7 @@ function Phases._prompt_skill_call_spellbound_mode(uid, skill_name, card_name)
             skill_name = skill_name,
             card_name = card_name,
             deployable = deployable,
+            deploy_cost = deploy_cost,
         },
         callback = function(choice)
             Phases._action_mode = nil
@@ -12049,7 +12156,11 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
             if source then
                 printToAll(label .. ": no enemy in melee reach — no extra attack.", { r = 1, g = 0.8, b = 0.4 })
             else
-                printToAll("Cleave: no enemy in melee range — free attack lost.", { r = 1, g = 0.8, b = 0.4 })
+                -- S292 (F.md F13): the kill DID trigger Cleave; there is no one to hit.
+                printToAll(
+                    "Cleave triggered by the kill, but no other enemy is within melee reach: no free attack.",
+                    { r = 1, g = 0.8, b = 0.4 }
+                )
             end
         end
         after_fn()
@@ -12196,10 +12307,16 @@ end
 ---the `State.units[retaliator_id]` check below); a kill re-drains to chain. No
 ---reachable melee enemy → the free attack is lost. Decline → hand back
 ---(no grant flag to clear). after_fn runs once the chain is done.
+---S292 fix round (ring E2): `opts.not_retaliation` -- the kill was not a
+---retaliation's (a GRANTED attack's, F14 in templates.lua; a reactive charge's
+---attack, Phases' charge pick), so the line says "Cleave", never
+---"Cleave (retaliation)". Carried through the chain's re-drain.
 ---@param retaliator_id string
 ---@param after_fn function|nil
-function Phases._drain_retaliation_cleave(retaliator_id, after_fn)
+---@param opts table|nil { not_retaliation = true }
+function Phases._drain_retaliation_cleave(retaliator_id, after_fn, opts)
     after_fn = after_fn or function() end
+    local plain = type(opts) == "table" and opts.not_retaliation == true
     local retaliator = State.units[retaliator_id]
     if not retaliator then
         after_fn()
@@ -12222,7 +12339,8 @@ function Phases._drain_retaliation_cleave(retaliator_id, after_fn)
         -- attack is lost rather than banked for a later action.
         if printToAll then
             printToAll(
-                "Cleave (retaliation): no enemy in melee range — free attack lost.",
+                (plain and "Cleave" or "Cleave (retaliation)")
+                    .. " triggered by the kill, but no other enemy is within melee reach: no free attack.",
                 { r = 1, g = 0.8, b = 0.4 }
             )
         end
@@ -12286,7 +12404,7 @@ function Phases._drain_retaliation_cleave(retaliator_id, after_fn)
                         -- flag, so chain off the kill: a defeated melee enemy
                         -- re-grants Cleave → re-drain. Otherwise hand back.
                         if result and result.defeated and State.units[retaliator_id] then
-                            Phases._drain_retaliation_cleave(retaliator_id, after_fn)
+                            Phases._drain_retaliation_cleave(retaliator_id, after_fn, opts)
                         else
                             after_fn()
                         end
@@ -12707,6 +12825,22 @@ function Phases._prompt_granted_attack(entry, continue)
         continue()
         return
     end
+    -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active unit
+    -- cannot perform this granted attack (Actions.execute_granted_attack refuses
+    -- it too). Skipped like a grant with no target, with the reason said.
+    if _attack_banned(uid) then
+        if printToAll then
+            printToAll(
+                "Granted attack: "
+                    .. tostring(unit.card_name or uid)
+                    .. " cannot attack this activation (Dreadheart's Presence) — skipped.",
+                { r = 1, g = 0.8, b = 0.4 }
+            )
+        end
+        entry.skipped = true
+        continue()
+        return
+    end
     -- Guarded-terminal rule: _get_valid_attack_targets walks State.units +
     -- Engagement + Combat.validate_ranged_attack (LoS/standee reads), and
     -- show_attack_target_buttons does a bare getObjectFromGUID + createButton
@@ -13063,6 +13197,21 @@ function Phases._prompt_granted_choice(entry, continue, track)
     if not ok_targets or type(targets) ~= "table" then
         targets = {}
     end
+    -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active unit
+    -- is offered the move half only (the attack door refuses it). Said once
+    -- per grant, not on every re-raise.
+    if _attack_banned(uid) then
+        targets = {}
+        if not track.ban_said and printToAll then
+            track.ban_said = true
+            printToAll(
+                "Granted action: "
+                    .. tostring(unit.card_name or uid)
+                    .. " cannot attack this activation (Dreadheart's Presence) — it may only move.",
+                { r = 1, g = 0.8, b = 0.4 }
+            )
+        end
+    end
     if Bridge and Bridge.show_attack_target_buttons and #targets > 0 then
         pcall(Bridge.show_attack_target_buttons, Phases._paint_targets(targets), "attack")
     end
@@ -13273,6 +13422,9 @@ function Phases._run_granted_ap_action(entry, continue)
     -- streak) bounds it, so a human's occasional identical pair never adds up.
     local dest_track = {}
 
+    -- S292 fix round (ring E1): the Dreadheart's Presence line is said once per grant.
+    local ban_said = false
+
     ---Close the grant as the FLOW (S50 V13): `closed` is what the Actions door
     ---filters on, so a grant closed here cannot be spent by a direct door
     ---call. `skipped` keeps the drain off it. One call = one continue().
@@ -13320,6 +13472,29 @@ function Phases._run_granted_ap_action(entry, continue)
             charge_targets = type(offer_ct) == "table" and offer_ct or {}
             can_shift = offer_cs == true
         end
+        -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active
+        -- unit (or its own Last Wail action) is offered no attack and no charge
+        -- (Actions.execute_granted_ap_action refuses both; its attack skills are
+        -- dropped by APSkills.get_grantable_skills). Said once per grant. A grant
+        -- that is an attack or a charge only (For Hate's Sake) has nothing left:
+        -- it closes, so no prompt is left open.
+        local banned = _attack_banned(uid)
+        if banned then
+            charge_targets = {}
+            if not ban_said and printToAll then
+                ban_said = true
+                printToAll(
+                    tostring(ally.card_name or uid)
+                        .. " cannot attack this activation (Dreadheart's Presence): no attack or charge is offered"
+                        .. (entry.attack_or_charge and "; the granted action is lost." or "."),
+                    { r = 1, g = 0.8, b = 0.4 }
+                )
+            end
+            if entry.attack_or_charge then
+                close_grant()
+                return
+            end
+        end
         if (mode == "charge" and #charge_targets == 0) or (mode == "shift" and not can_shift) then
             mode = nil
         end
@@ -13350,7 +13525,7 @@ function Phases._run_granted_ap_action(entry, continue)
         -- skills painted) rather than stranding the whole drain.
         -- S135 (round 7 T-E1): every legal pair, ranged at an adjacent enemy too.
         local ok_targets, targets = pcall(Phases._get_granted_attack_targets, uid)
-        if not ok_targets or type(targets) ~= "table" then
+        if not ok_targets or type(targets) ~= "table" or banned then
             targets = {}
         end
         if mode == "charge" then
@@ -14259,8 +14434,11 @@ function Phases._get_valid_spell_targets(pk, def, trigger_context, opts)
         -- auto-skip and waste the spell. Require ≥1 valid attack target (melee
         -- engagement or an enemy in ranged range). Not applied to grant_move /
         -- attack-or-move grants, where a non-attacking ally can still move.
+        -- S292 fix round (ring E1): nor the active unit under Dreadheart's
+        -- Presence ("cannot perform attacks"): the attack would be refused, so
+        -- the spell is refused before it is paid (no other ally: no cast).
         if ok and def.requires_attack_target then
-            ok = #Phases._get_valid_attack_targets(uid) > 0
+            ok = not _attack_banned(uid) and #Phases._get_valid_attack_targets(uid) > 0
         end
         -- S31: candidate_filter -- an arbitrary predicate for the narrowing the
         -- four-string filter vocabulary cannot express ("an ally OTHER than the
@@ -14524,9 +14702,24 @@ function Phases._prompt_deploy_place(pk)
         callback = function(choice)
             if choice == "done" then
                 -- Force-finish placement. S103: any unplaced staged card is
-                -- unstaged by _deploy_player_done (back to the hand / Seeker
-                -- zone, echo refunded) -- it used to stay paid-for but invisible.
-                Phases._deploy_player_done(pk)
+                -- unstaged (back to the hand / Seeker zone, echo refunded) -- it
+                -- used to stay paid-for but invisible.
+                -- S292 (ring F22): then the item-equip step, as the staging
+                -- "pass" and the last placement already reach it
+                -- (docs/architecture/game_sequence.md steps 21-23; rules 4.2:
+                -- "That player deploys ALL their units and items"). It used to
+                -- end the seat's deploy here, so items in hand could not be
+                -- played on the units already placed. The equip step still
+                -- hands off by itself when nothing can be equipped or swapped.
+                local unplaced = State.deploy_state and State.deploy_state.staged and State.deploy_state.staged[pk]
+                if type(unplaced) == "table" and Bridge and Bridge.unstage_unit then
+                    while #unplaced > 0 do
+                        if not Bridge.unstage_unit(pk, 1) then
+                            break
+                        end
+                    end
+                end
+                Phases._prompt_deploy_equip(pk)
             elseif type(choice) == "table" and choice.staged_idx then
                 Phases._deploy_place_execute(pk, choice.staged_idx, choice.position, choice.standee_obj)
             else

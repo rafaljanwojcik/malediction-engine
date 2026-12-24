@@ -73,11 +73,19 @@ class TestComboCostsMatchCardData(unittest.TestCase):
         checked, _, skipped = checked_notes({"jonru": decks.COMBOS["jonru"]})
         self.assertEqual(skipped, [])
         names = {c for _, c, *_ in checked}
+        # S292 fix round (the 3,500-character section): the notes' filler "Lobotomy (3, swift), Chimer Improvement (3,
+        # swift) and Body Harvest (2, swift) are above" went; those three are the guide's Key cards, whose cost and
+        # type are printed from the card data itself
+        dk = (Path(decks.__file__).parent / "DECKS.md").read_text(encoding="utf-8")
+        jonru = dk.split("## jonru\n", 1)[1].split("\n## ", 1)[0]
+        for card in ("Lobotomy", "Body Harvest", "Chimer Improvement"):
+            c = decks.DB[card]
+            self.assertIn(f"- {card} (x", jonru)
+            self.assertIn(
+                f", {c['card_type']}, cost {c['echo_cost']}): ", jonru.split(f"- {card} (x", 1)[1].split("\n")[0]
+            )
         for card in (
-            "Lobotomy",
             "Expropriate",
-            "Body Harvest",
-            "Chimer Improvement",
             "Whispers from the Epitaph",
             "Jonru's Mastercraft",
             "Preserved Atrocity",

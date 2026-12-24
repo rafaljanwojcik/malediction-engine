@@ -712,7 +712,8 @@ describe("S189 agent facts (Lua)", function()
             card_unit("SK", "player2", { 20, 1, 0 }, SIGRITH) -- worth 10: 31 + 10 = 41 > 38
             card_unit("C", "player2", { 1.6, 1, 0 }, MAULER, 2) -- worth 4, carrier: enemy -10
             assert.is_true(EffectRegistry.equip_attachment("C", "Spelleater Mask") ~= false, "PRECONDITION: equip")
-            card_unit("R", "player2", { -1.6, 1, 0 }, RAIDER) -- worth 6
+            -- S292: 1 health, so its kill this round is above the 5% floor a listed pair needs.
+            card_unit("R", "player2", { -1.6, 1, 0 }, RAIDER, 1) -- worth 6
             State.players.player1.mastery = 31
             State.players.player2.mastery = 38
             local AV = board("player1")
