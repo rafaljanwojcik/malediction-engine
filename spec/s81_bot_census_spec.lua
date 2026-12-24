@@ -69,10 +69,10 @@ local CONTEXT = {
 
 describe("S81 bot census -- every Flow.CLASS type has an answer path", function()
     it(
-        "the census is the full engine list (99 types; S151 action_granted_charge_pick, S200 ability_choice,"
-            .. " S204 optional_discard, 2026-12-23 agent_plan)",
+        "the census is the full engine list (100 types; S151 action_granted_charge_pick, S200 ability_choice,"
+            .. " S204 optional_discard, S290 defeat_effect_order, 2026-12-23 agent_plan)",
         function()
-            assert.are.equal(99, #census())
+            assert.are.equal(100, #census())
         end
     )
 

@@ -868,7 +868,9 @@ describe("S55 Rush of Salvation absorbs the damage (R-S55-1)", function()
             ranged_board({ stats = SHOOTER, skills = { { name = "Devastate", level = 2 } } })
             local result = rush_attack("ranged", RANGED_DEST)
             assert.are.equal("crit_hit", result.result_type)
-            assert.are.equal(3, result.damage)
+            -- S289 (December 2026 FAQ, ATTACK p12): Devastate is part of the attack's damage
+            assert.are.equal(5, result.damage)
+            assert.are.equal(2, result.rider_damage)
             assert.are.equal(15, State.units.B.health, "3 base + 2 Devastate, all absorbed")
             assert.are.equal(20, State.units.D.health)
         end)
@@ -907,7 +909,9 @@ describe("S55 Rush of Salvation absorbs the damage (R-S55-1)", function()
         -- S126: the "defender dead, absorber alive" arm is unreachable through
         -- Rush now (FAQ p22: the absorber takes the whole figure, nothing reaches
         -- the defender). Rewritten: the absorber takes the crit AND the extra.
-        it("F4e. S126: the absorber takes the whole crit and falls; Devastate's extra then lands on D", function()
+        -- S289 (December 2026 FAQ, ATTACK p12; owner): Devastate is part of the attack's damage, so the absorber takes
+        -- it with the crit and nothing is left for D (was: the extra landed on D after the absorber fell).
+        it("F4e. the absorber takes the whole crit with Devastate's extra and falls; nothing lands on D", function()
             -- Crit 7 (pow 7/0): B (HP 5, Resistance 2) absorbs 5 and takes 3, D (HP 2)
             -- takes the 2 overflow and dies. Devastate's +3 then has no defender to be
             -- dealt to -- the same skip a plain kill has always had -- so B stays at 2.
@@ -933,10 +937,8 @@ describe("S55 Rush of Salvation absorbs the damage (R-S55-1)", function()
             local _, attack_event = rush_attack("ranged", RANGED_DEST)
             assert.is_true(attack_event.absorber_defeated, "7 - 2 = 5 on a 5-health absorber")
             assert.is_false(attack_event.defender_defeated, "the attack's own damage never reached D")
-            -- R-S55-1d unchanged: an absorber already gone leaves the extra on the
-            -- defender -- Devastate 3 on D at 2.
-            assert.is_nil(State.units.D, "Devastate's extra, with no absorber left, defeated D")
-            assert.are.equal(0, extra_applies, "B was gone before the extra could reach it")
+            assert.are.equal(2, State.units.D.health, "the extra rode the absorbed crit")
+            assert.are.equal(0, extra_applies, "no separate extra apply")
         end)
 
         it("F4c. Rend's extra damage, same route; its trigger stays keyed to the DEFENDER", function()

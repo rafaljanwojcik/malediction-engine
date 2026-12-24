@@ -992,20 +992,22 @@ describe("S62 CA-17 C: the forced-move emitters", function()
     )
 
     it(
-        "C10. Amblis Transposition refuses a swap when a base would not fit at the other's spot (both layers)",
+        -- S289 (December 2026 FAQ p18, owner): was "refused"; the base that does not fit lands at the nearest point
+        -- where it does (Movement.swap_points).
+        "C10. Amblis Transposition: a base that would not fit at the other's spot lands at the nearest fitting point",
         function()
             local lines = capture_prints()
             local caster = unit("caster", "player1", { -5, 1, -5 })
             unit("wide", "player1", { 6, 1, 0 }, { base_radius = 1.5 }) -- rim 6.15" from "narrow": within 10
             unit("narrow", "player2", { MAX - 0.8, 1, 0 }) -- legal for its 0.75 base (rim 14.95), not for 1.5
             local slot = Spells.DEFINITIONS["Amblis Transposition"].target_slots[2]
-            assert.is_false((slot.candidate_filter("narrow", { "wide" })))
+            assert.is_true((slot.candidate_filter("narrow", { "wide" })))
             open_activation(caster)
             give_spell("player1", "Amblis Transposition", 10)
             Spells.play_spell("player1", "Amblis Transposition", { "wide", "narrow" })
-            assert.is_near(6, px("wide"), TOL)
-            assert.is_near(MAX - 0.8, px("narrow"), TOL)
-            assert.are.equal(1, count_lines(lines, "would not fit"))
+            assert.is_near(MAX - 1.5, px("wide"), 0.06)
+            assert.is_near(6, px("narrow"), TOL)
+            assert.are.equal(1, count_lines(lines, "placed at the nearest point its base fits"))
         end
     )
 
@@ -1068,7 +1070,8 @@ describe("S62 CA-17 C: the forced-move emitters", function()
         end
     )
 
-    it("C13. Swap Spellbound refuses a swap with no room (AP refunded) and still swaps a fitting pair", function()
+    -- S289 (December 2026 FAQ p18, owner: Swap Spellbound as Amblis Transposition): was "refused, AP refunded".
+    it("C13. Swap Spellbound: no room at the ally's spot -- the nearest fitting point; a fitting pair swaps", function()
         -- verifier round: the unfit ally must be WITHIN the skill's 10" so the
         -- fit clause, not the range gate, is what refuses it
         local uid = unit("nariev", "player1", { 12, 1, 0 }, {
@@ -1079,37 +1082,37 @@ describe("S62 CA-17 C: the forced-move emitters", function()
         unit("sb_far", "player1", { 8, 1, 0 }, { card_name = "Arcane Sentinel" }) -- rim 1.75" away
         open_activation(uid)
         assert.is_true((Movement.is_within(uid, "sb_edge", 10)), "fixture: within the skill's range")
-        assert.is_false((APSkills.is_valid_target(uid, "Swap Spellbound", "sb_edge")), "the picker must not offer it")
+        assert.is_true((APSkills.is_valid_target(uid, "Swap Spellbound", "sb_edge")), "offered: a point fits nearby")
         assert.is_true((APSkills.is_valid_target(uid, "Swap Spellbound", "sb_far")))
         local result
         APSkills.use_skill(uid, "Swap Spellbound", { "sb_edge" }, function(r)
             result = r
         end)
-        assert.is_false(result.valid)
-        assert.truthy(result.reason:find("would not fit", 1, true), result.reason)
-        assert.are.equal(2, Actions.get_current_ap())
-        assert.is_near(12, px("nariev"), TOL)
+        assert.is_true(result.valid, tostring(result.reason))
+        assert.is_near(MAX - 1.5, px("nariev"), 0.06)
+        assert.is_near(12, px("sb_edge"), TOL)
+        assert.is_true((Movement.place_point_ok(uid, State.units[uid].position)))
         APSkills.use_skill(uid, "Swap Spellbound", { "sb_far" }, function(r)
             result = r
         end)
         assert.is_true(result.valid, tostring(result.reason))
         assert.is_near(8, px("nariev"), TOL)
-        assert.is_near(12, px("sb_far"), TOL)
     end)
 
     it(
-        "C13b. the swap is judged BOTH ways: the narrow unit named first, the wide one second, is refused too",
+        -- S289: was "refused too"; the wide one lands at the nearest fitting point whichever is named first.
+        "C13b. the swap is judged BOTH ways: the narrow unit named first, the wide one second, lands the same",
         function()
             local caster = unit("caster", "player1", { -5, 1, -5 })
             unit("wide", "player1", { 6, 1, 0 }, { base_radius = 1.5 })
             unit("narrow", "player2", { MAX - 0.8, 1, 0 })
             local slot = Spells.DEFINITIONS["Amblis Transposition"].target_slots[2]
-            assert.is_false((slot.candidate_filter("wide", { "narrow" })))
+            assert.is_true((slot.candidate_filter("wide", { "narrow" })))
             open_activation(caster)
             give_spell("player1", "Amblis Transposition", 10)
             Spells.play_spell("player1", "Amblis Transposition", { "narrow", "wide" })
-            assert.is_near(6, px("wide"), TOL)
-            assert.is_near(MAX - 0.8, px("narrow"), TOL)
+            assert.is_near(MAX - 1.5, px("wide"), 0.06)
+            assert.is_near(6, px("narrow"), TOL)
         end
     )
 
@@ -1331,7 +1334,7 @@ describe("S62 CA-17 F: source fences", function()
                 assert.is_not_nil(s, name)
                 return src:sub(s, s + 3000)
             end
-            assert.truthy(resolver_body("amblis_transposition"):find("Spells._amblis_fit_ok", 1, true))
+            assert.truthy(resolver_body("amblis_transposition"):find("Movement.swap_points", 1, true))
             assert.truthy(resolver_body("dimension_breach"):find("Movement.base_in_bounds", 1, true))
             assert.truthy(resolver_body("mind_harvest"):find("Movement.base_in_bounds", 1, true))
         end

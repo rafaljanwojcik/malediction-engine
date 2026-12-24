@@ -585,22 +585,19 @@ describe("S198 R1 -- each mitigator: control reduces, Relentless lands in full",
         assert.are.equal(7, State.units.D.health, "the defender takes all 5")
     end)
 
-    it("the Rend / Devastate extra damage's own gate: a Rush absorber on the event is ignored", function()
-        -- The bonus_damage handler (effects/templates.lua) reads the event's damage_absorber_id. Every
-        -- attack emitter already drops a Relentless attacker's absorber before stamping it, so the event
-        -- is fired directly to pin this gate on its own.
+    -- S289 (December 2026 FAQ, ATTACK p12; owner): Devastate and Rend are part of the attack's damage
+    -- (Templates.attack_riders), so the attack's own absorber gate covers them. Was: "the Rend / Devastate extra
+    -- damage's own gate: a Rush absorber on the event is ignored" (their own on_attack_resolved apply is gone).
+    it("Devastate rides no on_attack_resolved event any more (no damage of its own)", function()
         card_unit("M", "player1", { 0, 1, 0 }, "Rogarth, the Breaker", nil, { { name = "Relentless", level = 1 } })
         card_unit("D", "player2", { 1.6, 1, 0 }, GUARDIAN)
-        card_unit("B", "player2", { 3.2, 1, 0 }, RAIDER, 3)
         Events.fire("on_attack_resolved", {
             attacker_id = "M",
             target_id = "D",
             attack_type = "melee",
             result = { result_type = "crit_hit", is_critical = true, damage = 8 },
-            damage_absorber_id = "B",
         })
-        assert.are.equal(3, State.units.B and State.units.B.health, "the absorber is ignored")
-        assert.are.equal(16 - 2, State.units.D.health, "Devastate 2, unreduced, on the defender")
+        assert.are.equal(16, State.units.D.health)
     end)
 
     it("Devastate's extra damage is the Relentless unit's damage (vs Resistance)", function()
@@ -615,7 +612,8 @@ describe("S198 R1 -- each mitigator: control reduces, Relentless lands in full",
             Actions.perform_attack("M", "G", "melee", function() end)
             return State.units.G.health
         end
-        assert.are.equal(16 - 7 - 1, crit(false), "control: 8 - 1 and 2 - 1: " .. chat())
+        -- S289: one instance with the attack (was 8 - 1 and 2 - 1)
+        assert.are.equal(16 - 9, crit(false), "control: (8 + 2) - 1: " .. chat())
         reset_all()
         assert.are.equal(16 - 8 - 2, crit(true), "Relentless: 8 and 2 unreduced: " .. chat())
     end)
@@ -711,10 +709,11 @@ describe("S198 R5 -- Rend's extra damage is the Relentless unit's damage", funct
         Actions.perform_attack(attacker, "G", "melee", function() end)
     end
 
-    it("control: Muq'Tovor without Fangs -- Resistance takes 1 off each of the three", function()
+    -- S289: Rend is part of the second hit's damage (was: a third instance, reduced on its own)
+    it("control: Muq'Tovor without Fangs -- Resistance takes 1 off each of the two hits", function()
         card_unit("M", "player1", { 0, 1, 0 }, MUQ)
         two_swings("M")
-        assert.are.equal(4, State.units.G.health, "16 - 4 - 4 - 4: " .. chat())
+        assert.are.equal(3, State.units.G.health, "16 - 4 - (10 - 1): " .. chat())
     end)
 
     it("Muq'Tovor with Fangs: both hits and Rend 5 land unreduced", function()
@@ -742,7 +741,8 @@ describe("S198 R5 -- Rend's extra damage is the Relentless unit's damage", funct
         end, { source_id = "s198_probe", priority = 1 })
         fangs("M")
         two_swings("M")
-        assert.are.same({ "M:true", "M:true", "M:true" }, sources)
+        -- S289: two applies, Rend inside the second (was three)
+        assert.are.same({ "M:true", "M:true" }, sources)
     end)
 end)
 
@@ -803,6 +803,9 @@ describe("S198 R7 -- census of the damage pipeline's handlers", function()
             { "Andravon's Protection", "beaten" },
             { "Caldera's Fist (its -2 option; +2 and the destroyed-item recompute kept)", "beaten" },
             { "Martyr's Vexillum", "beaten" },
+            -- S289 (December 2026 FAQ p26): a Spirit acting through Last Wail is not defeated again by a retaliation
+            -- (health floored at 1, as Diehard): not a prevention
+            { "Last Wail's retaliation floor", "kept" },
         },
         ["effects/spells.lua"] = {
             { "apply_frailty (Writhing Pain)", "increase" },

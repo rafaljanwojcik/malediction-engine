@@ -1126,7 +1126,7 @@ describe("S223 FA -- the reply's own counters' window", function()
                 end
             end
             assert.is_table(nested, chat())
-            assert.are.same({ Spells.HIDDEN_CARD }, nested.targets)
+            assert.is_nil(nested.targets, "S289 (December 2026 FAQ pp27-29): no targets in the counter window")
             assert.are.equal(1, count(State.players.player2.banish, LEECH), "the resolver still had its pick")
         end
     )

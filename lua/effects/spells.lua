@@ -1713,10 +1713,10 @@ Spells.DEFINITIONS = {
                     if not Movement.is_within_distance(anchor, unit_id, 10) then
                         return false
                     end
-                    -- S62 (CA-17), §14.5 Swap: room for EACH base at the
-                    -- other's point (a wide base cannot take a narrow one's
-                    -- spot at the edge, against a block or beside a model).
-                    -- The resolver makes the same read and says why.
+                    -- S62 (CA-17), §14.5 Swap; S289 (December 2026 FAQ p18):
+                    -- a base that does not fit at the other's point lands at
+                    -- the nearest point it fits; refused only when there is
+                    -- none (Movement.swap_points). The resolver reads the same.
                     return (Spells._amblis_fit_ok(anchor, unit_id))
                 end,
             },
@@ -4694,6 +4694,11 @@ Spells._effect_builders["apply_frailty"] = function(rec)
             return
         end
         payload.amount = payload.amount + d.frailty_level
+        -- S288 (December 2026 FAQ p19, ANDRAVON): the extra is recorded, so a prevention that drains after this
+        -- pipeline (Andravon's Protection's continuation) judges the damage "before applying Frailty" and, when it
+        -- prevents all of it, takes the extra away too ("If the damage is fully prevented, does the unit still
+        -- suffer the extra damage from Frailty? A: No.").
+        payload.frailty_extra = (payload.frailty_extra or 0) + d.frailty_level
     end, {
         source_id = rec.sid,
         priority = 4, -- after prevention, before floor
@@ -5509,9 +5514,22 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
     -- S207: `dealt_for` books each swing's damage to its attack (Stone's Dominance).
     -- S284: `attack_swing` -- each swing is an attack, so a swinger defeated
     -- before its damage is dealt deals none (Combat.attacker_fallen).
-    local ally_ctx = { source = _spell_ctx.source, tally = ally_tally, source_unit_id = ally_id, attack_swing = true }
-    local defender_ctx =
-        { source = _spell_ctx.source, tally = defender_tally, source_unit_id = defender_id, attack_swing = true }
+    -- S288: `spell_attack` -- an attack the spell makes a unit perform, not the spell's own damage (December 2026
+    -- FAQ p36 EMPOWER SPELL / p42 WITCHCRAFT: no extra damage on it).
+    local ally_ctx = {
+        source = _spell_ctx.source,
+        tally = ally_tally,
+        source_unit_id = ally_id,
+        attack_swing = true,
+        spell_attack = true,
+    }
+    local defender_ctx = {
+        source = _spell_ctx.source,
+        tally = defender_tally,
+        source_unit_id = defender_id,
+        attack_swing = true,
+        spell_attack = true,
+    }
     -- The two swings' results (nil for a swing that never rolled).
     local result1 = nil
     local result2 = nil
@@ -5836,10 +5854,12 @@ _resolvers["rebounding_throw"] = function(_def, targets, player_key, resolver_do
             -- REBOUNDING THROW: "can I destroy the item with the Caldera's Fist
             -- ability? A: Yes."). Still `source = "spell"`: no other reader of
             -- attack damage changes.
+            -- S288: `spell_attack` (December 2026 FAQ p36 EMPOWER SPELL / p42 WITCHCRAFT), as Trial of Stone's swings.
             local throw_ctx = {
                 source = _spell_ctx.source,
                 source_unit_id = ally_id,
                 source_context = { rebounding_throw = true, attack = result, attack_type = "ranged" },
+                spell_attack = true,
             }
             _spell_attack_damage(
                 ally_id,
@@ -5925,19 +5945,47 @@ _resolvers["telekinesis"] = function(_def, targets, player_key, resolver_done)
 end
 
 ---S62 (CA-17) -- §14.5 Swap: "use the model's centremost point; if no room for
----the base, the owner places it at the nearest valid point". Here the swap is
----REFUSED instead (owner's choice: the seat re-picks). Room for `unit_a`'s
----base at `unit_b`'s point and for `unit_b`'s at `unit_a`'s, each judged with
----BOTH swappers excluded (they vacate) -- Movement.place_point_ok's three
----clauses. The one read of slot 2's candidate_filter and the resolver.
+---the base, the owner places it at the nearest valid point". S289 (December
+---2026 FAQ p18, owner: the engine computes that point): true when both swappers
+---have a landing point (Movement.swap_points). The read of slot 2's
+---candidate_filter; the resolver reads Movement.swap_points itself.
 ---@param unit_a string
 ---@param unit_b string
 ---@return boolean ok
----@return string|nil why "<a> would not fit at <b>'s position (<reason>)"
+---@return string|nil why
 function Spells._amblis_fit_ok(unit_a, unit_b)
     -- Movement.swap_fit_ok is the one Swap read (S62 review, lens B: Swap
     -- Spellbound is the same §14.5 Swap and reads it too).
     return Movement.swap_fit_ok(unit_a, unit_b)
+end
+
+---S289 (December 2026 FAQ p18): the chat line for a swapper that did not fit at the other's point and landed at the
+---nearest point its base fits; nothing when it landed on the point.
+---@param source string the card or skill
+---@param uid string
+---@param wanted table the other swapper's position
+---@param dest table where it lands
+function Spells._note_swap_shift(source, uid, wanted, dest)
+    local wx, _, wz = Movement.xyz(wanted)
+    local dx, _, dz = Movement.xyz(dest)
+    if not (wx and dx) then
+        return
+    end
+    local off = Movement.from_tts(math.sqrt((wx - dx) ^ 2 + (wz - dz) ^ 2))
+    if off < 0.001 or not printToAll then
+        return
+    end
+    local u = State.units[uid]
+    printToAll(
+        string.format(
+            "%s: %s does not fit at the other unit's position -- placed at the nearest point its base fits "
+                .. '(%.1f" away).',
+            source,
+            tostring(u and u.card_name or uid),
+            off
+        ),
+        { r = 0.85, g = 0.85, b = 0.85 }
+    )
 end
 
 ---S205 fix round (review F2): the reason a seat hears for an enemy Heavy unit
@@ -6001,11 +6049,11 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
         return
     end
 
-    -- S62 (CA-17), §14.5 Swap: each base needs room at the other's point.
-    -- Mirrors slot 2's candidate_filter (which refused the seat before the
-    -- echo); a scripted pair lands here and is told why.
-    local fit, why = Spells._amblis_fit_ok(unit_a, unit_b)
-    if not fit then
+    -- S62 (CA-17), §14.5 Swap; S289 (December 2026 FAQ p18): each unit lands at
+    -- the other's point, or at the nearest point its base fits
+    -- (Movement.swap_points). Refused only when no such point exists.
+    local dest_a, dest_b, why = Movement.swap_points(unit_a, unit_b)
+    if not dest_a then
         if printToAll then
             printToAll("Amblis Transposition: " .. tostring(why), _REFUSE_COLOR)
         end
@@ -6020,17 +6068,19 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
 
     local pos_a = State.units[unit_a].position
     local pos_b = State.units[unit_b].position
+    Spells._note_swap_shift("Amblis Transposition", unit_a, pos_b, dest_a)
+    Spells._note_swap_shift("Amblis Transposition", unit_b, pos_a, dest_b)
 
-    State.units[unit_a].position = pos_b
-    State.units[unit_b].position = pos_a
+    State.units[unit_a].position = dest_a
+    State.units[unit_b].position = dest_b
 
     local obj_a = getObjectFromGUID(State.units[unit_a].guid)
     if obj_a then
-        obj_a.setPositionSmooth(pos_b)
+        obj_a.setPositionSmooth(dest_a)
     end
     local obj_b = getObjectFromGUID(State.units[unit_b].guid)
     if obj_b then
-        obj_b.setPositionSmooth(pos_a)
+        obj_b.setPositionSmooth(dest_b)
     end
 
     if Engagement and Engagement.update then
@@ -6045,7 +6095,7 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
     -- `conts`, drained before the spell's tail, so that defeat (Last Wail's
     -- offer included) completes first; async (true) only when queued.
     local conts = {}
-    Movement.fire_swap_moves(unit_a, pos_a, pos_b, unit_b, pos_b, pos_a, conts)
+    Movement.fire_swap_moves(unit_a, pos_a, dest_a, unit_b, pos_b, dest_b, conts)
     if #conts == 0 or not resolver_done then
         Events.drain_continuations(conts, nil, "on_move_resolved")
         return
@@ -6054,39 +6104,47 @@ _resolvers["amblis_transposition"] = function(_def, targets, player_key, resolve
     return true
 end
 
----S166 G2 (review13c): the units Trample Through's shift from `origin` to `dest` passes over -- every unit but the
----ally whose centre projects onto the segment within half an inch of the line (the resolver's own enumeration, in
----the State.units pairs order the damage sequence uses). Pure: no state is read but positions.
+---S166 G2 (review13c): the units Trample Through's shift from `origin` to `dest` passes over (the resolver's own
+---enumeration). S288 (December 2026 FAQ p32, TRAMPLE THROUGH: "When determining which units are passed over during
+---the shift granted by Trample Through, do I consider the entire base of the shifting unit rather than only the
+---traced LoS? A: Yes."): every unit but the ally whose base the shifting ally's base crosses on the way -- its centre
+---closer to the origin-destination segment than the two radii added (Overrun's swept-base test, skills.lua
+---_overrun_passed) -- nearest along the path first. Before S288 only a centre within half an inch of the line
+---counted. Pure: no state is read but positions and base radii.
 ---@param ally_id string
 ---@param origin table position
 ---@param dest table position
 ---@return string[]
 function Spells.trample_victims(ally_id, origin, dest)
-    -- Find units on the line between origin and dest (perpendicular distance <= margin)
     local ox, oz = origin[1] or origin.x, origin[3] or origin.z
     local dx_val, dz_val = (dest[1] or dest.x) - ox, (dest[3] or dest.z) - oz
     local line_len = math.sqrt(dx_val * dx_val + dz_val * dz_val)
 
-    local trampled = {}
+    local found = {}
     if line_len > 0.001 then
-        local margin = Movement.to_tts(0.5) -- half base width margin
+        local a = { ox, 0, oz }
+        local b = { ox + dx_val, 0, oz + dz_val }
+        local radius = Movement.base_radius_of(ally_id)
         for uid, u in pairs(State.units) do
-            if uid ~= ally_id then
-                local ux, uz = u.position[1] or u.position.x, u.position[3] or u.position.z
-                -- Project unit onto line, check perpendicular distance
-                local t = ((ux - ox) * dx_val + (uz - oz) * dz_val) / (line_len * line_len)
-                if t >= 0 and t <= 1 then
-                    local proj_x = ox + t * dx_val
-                    local proj_z = oz + t * dz_val
-                    local perp_dx = ux - proj_x
-                    local perp_dz = uz - proj_z
-                    local perp_dist = math.sqrt(perp_dx * perp_dx + perp_dz * perp_dz)
-                    if perp_dist <= margin then
-                        table.insert(trampled, uid)
-                    end
+            if uid ~= ally_id and u.position then
+                local reach = radius + Movement.base_radius_of(u) - 0.001
+                if Movement.segment_point_distance_inches(a, b, u.position) < reach then
+                    local ux, uz = u.position[1] or u.position.x, u.position[3] or u.position.z
+                    local t = ((ux - ox) * dx_val + (uz - oz) * dz_val) / (line_len * line_len)
+                    table.insert(found, { id = uid, along = t })
                 end
             end
         end
+    end
+    table.sort(found, function(p, q)
+        if p.along ~= q.along then
+            return p.along < q.along
+        end
+        return p.id < q.id
+    end)
+    local trampled = {}
+    for i, p in ipairs(found) do
+        trampled[i] = p.id
     end
     return trampled
 end
@@ -12603,13 +12661,16 @@ end
 
 ---Push a freshly claimed standee's activation tint into line with the engine.
 ---
----A spell summon enters play exhausted by default (`_deploy_unit` sets
----`exhausted = opts.exhausted ~= false`), and every other exhaust path pairs
----that flag with HudCompat.set_activated — Actions.begin_activation does it,
----Combat.process_defeat clears it. Without this the raised model renders READY
----while the engine holds exhausted = true: the player clicks it to activate,
----is refused, and nothing on the table explains why. It self-corrects only at
----the end-of-round refresh.
+---A spell summon enters play REFRESHED unless something says otherwise
+---(`_deploy_unit` sets `exhausted = (opts.exhausted == true) or
+---Bridge.deploys_exhausted(card_name)`: a card that says "exhausted", such as
+---Mind Harvest, or a unit printed Drained; December 2026 FAQ p14, DEPLOY:
+---units deployed by abilities or spells enter refreshed unless specified).
+---Every other exhaust path pairs the flag with HudCompat.set_activated —
+---Actions.begin_activation does it, Combat.process_defeat clears it. Without
+---this an exhausted summon's raised model renders READY while the engine holds
+---exhausted = true: the player clicks it to activate, is refused, and nothing
+---on the table explains why. It self-corrects only at the end-of-round refresh.
 ---
 ---Twin of the identically-named file-local in skills.lua. It is a TABLE
 ---function here on purpose: the build concatenates every module into one
@@ -13418,36 +13479,6 @@ local function _copy_targets(t)
     return out
 end
 Spells._copy_targets = _copy_targets
-
----What a card-name entry reads as in Spells.public_targets.
-Spells.HIDDEN_CARD = "(a card)"
-
----S224 second fix pass (F-A): the PUBLIC copy of a cast's flat target list, for the context the counters' window
----(`spell_play`) carries. That context becomes the `trigger_context` of the OTHER seat's decisions (its
----swift_reaction, the slot prompts of its reply) and the `trigger` of a reply's resolution frame, and both reach
----that seat's view whole (AgentSnapshot ships a seat's own decision and the stack). A card name in the list is a card
----picked out of a pile -- a deck (Mastercraft, Convoke, Barter, Rippling Potential, Body Harvest), a hand (Triumph
----Over Weakness, Dimension Breach, Decree of Valcaris, Answer the Call, Deadly Bargain, Chaotic Bargain), a peek
----(Hunter's Sense, Choice of Brutality) -- and may be hidden, so every card name is replaced by Spells.HIDDEN_CARD,
----a discard pick (public) too: no reader of the window reads one (the spell's own name is the context's
----`card_name`), and telling the piles apart would need the slot walk over a list whose unit slots have variable
----length. Unit ids, mode words, positions and numbers stay, at their indices. A copy: the cast keeps its own list.
----@param targets table|nil
----@return table
-function Spells.public_targets(targets)
-    local out = {}
-    if type(targets) ~= "table" then
-        return out
-    end
-    for k, v in pairs(targets) do
-        if type(v) == "string" and not (State.units and State.units[v]) and CARD_DB and CARD_DB[v] ~= nil then
-            out[k] = Spells.HIDDEN_CARD
-        else
-            out[k] = v
-        end
-    end
-    return out
-end
 
 -- =========================================================
 -- The open cast tails (S73 fix round: the reload hole)
@@ -15892,6 +15923,28 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
         Spells.gate_channel_immunity(def, card_name, targets, dispatch, resolver_done)
     end
 
+    -- S289 (December 2026 FAQ p25, FOR HATE'S SAKE: "Can I play and resolve For
+    -- Hate's Sake before resolving the enemy Channel spell that triggered it?
+    -- A: Yes."): an uncancelled CHANNEL, past its counter window, offers the
+    -- caster's opponent the `enemy_channel` step (SpellsSwift.STEP_SWIFTS: For
+    -- Hate's Sake only, while its Quicken holds) before it resolves. Nothing is
+    -- offered (and the resolution goes on at once) for anything else.
+    local function resolve_after_step()
+        if card.card_type ~= "channel" or not (SpellsSwift and SpellsSwift.offer_step_swifts) then
+            finish(false)
+            return
+        end
+        SpellsSwift.offer_step_swifts({
+            step = "enemy_channel",
+            seats = { (player_key == "player1") and "player2" or "player1" },
+            names = SpellsSwift.STEP_SWIFTS.enemy_channel,
+            context = { card_name = card_name, caster = player_key },
+            while_spell_resolves = true,
+        }, function()
+            finish(false)
+        end)
+    end
+
     local function counter_done(counter_result)
         if fired then
             return
@@ -15914,13 +15967,17 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                         card_type = card.card_type,
                         targets = targets,
                     })
-                    finish(false)
+                    resolve_after_step()
                 end)
             then
                 return
             end
         end
-        finish(cancelled)
+        if cancelled then
+            finish(true)
+            return
+        end
+        resolve_after_step()
     end
 
     local function open_counter_window()
@@ -15930,8 +15987,9 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 player_key = player_key,
                 card_name = card_name,
                 card_type = card.card_type,
-                -- S224 F-A: the other seat's decisions carry this context; no hidden card rides it.
-                targets = Spells.public_targets(targets),
+                -- S289 (December 2026 FAQ pp27-29, owner's ruling): no targets. "Can I play this spell after my
+                -- opponent has declared the target for an effect of a spell? No." The counter window is about the
+                -- spell, not its targets; nothing in it may read them (the bots, the agent's view, the prompt).
             }
             if callback then
                 SpellsSwift.check_timing_window("spell_play", counter_ctx, counter_done)

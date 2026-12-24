@@ -650,7 +650,7 @@ class TestHandbookAndDecks(unittest.TestCase):
         # its fix round's corrections (Disruptor, Relentless, Triumph, Spotter, rng 0) to 33229. The cap keeps the
         # old slack of 569 bytes. Mad Jonru stage 13 (2026-12-09): the twelfth guide (jonru, every card of the deck,
         # 5696 bytes) took it to 38956; the same slack.
-        self.assertLessEqual(len(dk.encode("utf-8")), 39525)
+        self.assertLessEqual(len(dk.encode("utf-8")), 39557)  # S288: +32 for the December 2026 errata card texts
         for s in (
             "`wait_for_turn` is `wait`",
             "Entrap the",

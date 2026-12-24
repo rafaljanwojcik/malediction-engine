@@ -4339,56 +4339,20 @@ do
         return out
     end
 
-    ---S278 (faults7 #2): the Rend the attack now in flight of `att` on `tgt` pays after its damage (SKILL_DB Rend N:
-    ---"Whenever this unit scores a second melee hit against the same enemy during an activation, it deals N extra
-    ---damage"; the engine pays it after the hit's damage, as its own damage: effects/templates.lua second_melee_hit,
-    ---on_attack_resolved, Actions.note_hit counting the hit after the damage). Due when: a live Rend, one melee hit of
-    ---`att` on `tgt` already in this activation (Actions.melee_hits_by), none paid yet (rend_paid), and the attack in
-    ---flight is a melee hit by the damage's own record (AB._dsrc: its result and attack type; else AB._pending_dmg's
-    ---result for an attacker with no ranged attack). { level, net (after the target's reductions), steps } or nil.
-    function AB.rend_due(att, tgt)
-        local lv = tonumber(AB.live_level(att, "Rend")) or 0
-        local act = State.current_activation
-        if lv <= 0 or not act or not (Actions and Actions.melee_hits_by) or not State.units[tgt] then
-            return nil
-        end
-        if (tonumber(Actions.melee_hits_by(att, tgt)) or 0) ~= 1 then
-            return nil
-        end
-        if type(act.rend_paid) == "table" and type(act.rend_paid[att]) == "table" and act.rend_paid[att][tgt] then
-            return nil
-        end
-        local rt, at = nil, nil
+    ---S289: no Rend is paid AFTER a hit's damage any more (December 2026 FAQ, ATTACK p12; owner: Devastate and
+    ---Rend are part of the attack's damage); S278's AB.rend_due (the Rend due after the hit) and its readers
+    ---(the Persist line, a hit's stakes, the Fist's note) are gone (fix round). The Rend inside the damage of the
+    ---attack in flight of `att` on `tgt` (the damage's own record, AB._dsrc: its attack result's `riders`,
+    ---Templates.attack_riders). { level, net } (net = level: it is reduced with the hit) or nil.
+    function AB.rend_in_hit(att, tgt)
         local rec = type(AB._dsrc) == "table" and AB._dsrc[tgt] or nil
-        if rec and rec.unit == att and rec.source == "attack" and type(rec.attack) == "table" then
-            -- S278 review L4: Rend is paid on on_attack_resolved, which a retaliation / free hit (Counterattack,
-            -- Riposte) never fires (combat.lua: source_context.retaliation)
-            if rec.retaliation then
-                return nil
-            end
-            rt, at = rec.attack.result_type, rec.attack_type
-        end
-        if not rt then
-            local pd = type(AB._pending_dmg) == "table" and AB._pending_dmg[tgt] or nil
-            if type(pd) == "table" and pd.attacker == att and pd.source == "attack" and pd.round == State.round then
-                if pd.retaliation then
-                    return nil
-                end
-                rt = pd.result_type
-                local okr, r = pcall(Bot._PP.reach, att)
-                if okr and type(r) == "table" and not r.can_shoot then
-                    at = "melee"
-                end
+        local atk = rec and rec.unit == att and type(rec.attack) == "table" and rec.attack or nil
+        for _, part in ipairs(atk and type(atk.riders) == "table" and atk.riders or {}) do
+            if part.name == "Rend" and (tonumber(part.amount) or 0) > 0 then
+                return { level = part.amount, net = part.amount }
             end
         end
-        if not ((rt == "hit" or rt == "crit_hit") and at == "melee") then
-            return nil
-        end
-        local okn, net, steps = pcall(AB.pending_net, tgt, lv)
-        if not (okn and tonumber(net)) then
-            net, steps = lv, {}
-        end
-        return { level = lv, net = tonumber(net), steps = steps or {} }
+        return nil
     end
 
     function AB.plan_swings(a, t, plan, pr)
@@ -9044,11 +9008,11 @@ do
         -- round 14 (review11b Z2): a defeated Spirit acting once through Last Wail
         if AB.last_wail_unit() == uid then
             -- S272 (triage3 #7): an enemy's retaliation on its attack still resolves (h3a_s4: Auric retaliated) but
-            -- costs it nothing more
+            -- costs it nothing more. S289 (December 2026 FAQ p26; owner): a free hit before it does not defeat it again
             out[#out + 1] = "DEFEATED (acting once through Last Wail; removed right after that action: it cannot claim, "
-                .. "deny or retaliate after it; a retaliation on its attack still resolves but costs it nothing more; a "
-                .. "free hit BEFORE its action (a ranged attack while engaged, a move or charge away) that defeats it "
-                .. "ends it with no action)"
+                .. "deny or retaliate after it; a retaliation never defeats it again: a free hit BEFORE its action (a "
+                .. "ranged attack while engaged, a move or charge away) leaves it at 1 health and it finishes the "
+                .. "action and its attack)"
         end
         local okm, m = pcall(Combat.melee_eligibility, uid)
         local okr, r = pcall(Combat.ranged_eligibility, uid)
@@ -11639,11 +11603,17 @@ do
         local ctx = d.context or {}
         local out = {}
         local seen = {}
+        -- S290 fix round: under Frailty, the figures the HUD prompt and the outcome line say (AB.andravon_figures)
+        local what = tostring(ctx.prevent)
+        local fig = AB.andravon_figures(ctx)
+        if fig and fig.extra > 0 then
+            what = fig.prevented .. " of " .. fig.base .. fig.note
+        end
         for _, c in ipairs(type(ctx.hand) == "table" and ctx.hand or hand_of(d.player_key)) do
             if not seen[c] then
                 seen[c] = true
                 out[#out + 1] = {
-                    label = "discard " .. c .. " (" .. cost_of(c) .. ") to prevent " .. tostring(ctx.prevent),
+                    label = "discard " .. c .. " (" .. cost_of(c) .. ") to prevent " .. what,
                     send = { card_name = c },
                     kind = "discard",
                     card = c,
@@ -11881,7 +11851,12 @@ do
                     -- S235: Swap Spellbound ignores obstacles (`range_ignores_loe`), so this arm is for none today
                     why = "no line of effect (the engine's range check needs it)"
                 elseif Movement.swap_fit_ok and not Movement.swap_fit_ok(uid, tid) then
-                    why = "no room to swap"
+                    -- S289 (December 2026 FAQ p18): a base that does not fit lands at the nearest point that does;
+                    -- refused only when no point within 12 inches fits (Movement.swap_points)
+                    why = string.format(
+                        'no room to swap (no point within %g" fits)',
+                        (Movement.NEAREST_FIT and Movement.NEAREST_FIT.MAX) or 12
+                    )
                 else
                     why = "the engine's target check refuses it"
                 end
@@ -14041,7 +14016,6 @@ do
         end
         -- S272 fix round 5 (review F2): the free hits resolve BEFORE the attack (actions.lua: an attacker they defeat
         -- has its attack cancelled, "attacker defeated by retaliation"); the retaliation skills answer after it
-        local before_total = total
         if #fh > 0 then
             parts[#parts + 1] = "draws a free hit first from "
                 .. table.concat(codes, ", ")
@@ -14075,19 +14049,14 @@ do
         local wail_txt = ""
         if AB.last_wail_of(a) then
             -- S272 (triage3 #7): a unit acting through its Last Wail is already defeated (lifted to 1 health for this
-            -- action, then removed whatever happens; its defeat is already counted): what it draws AFTER its attack
-            -- costs nothing more. S272 fix round 5 (review F2): a free hit BEFORE the attack that defeats it cancels the
-            -- attack (actions.lua "attacker defeated by retaliation"): that part stays LETHAL. A Spirit asked at 0
-            -- health (a damage kill) acts at 1 (effects/legacies.lua _last_wail_run)
-            if hp <= 0 then
-                hp = 1
-            end
-            lethal = before_total >= hp
+            -- action, then removed whatever happens; its defeat is already counted). S289 (December 2026 FAQ p26,
+            -- IHRENIV; owner: the action continues): a retaliation never defeats it again, before its attack or after
+            -- (effects/legacies.lua _last_wail_run's floor): nothing it draws is lethal.
+            lethal = false
             if #fh > 0 then
                 wail_txt = string.format(
-                    " (%s acts through its Last Wail: the free hit%s come%s BEFORE its attack, and one that defeats it "
-                        .. "cancels the attack and the action is lost; a retaliation after the attack costs it nothing "
-                        .. "more, it is removed after this action anyway)",
+                    " (%s acts through its Last Wail: the free hit%s come%s BEFORE its attack but cannot defeat it "
+                        .. "again; it finishes this action and its attack, and is removed after it)",
                     AB.code(a),
                     (#fh == 1) and "" or "s",
                     (#fh == 1) and "s" or ""
@@ -16519,6 +16488,10 @@ do
         action_use_spelleater = true,
         soul_tethering = true,
         liastrum_transmuter = true,
+        -- S290 (December 2026 FAQ p51): the order of two players' effects on one defeat is asked only when the
+        -- initiative seat's own effect is available -- Back for More in hand (with a Fallen unit to bring back and
+        -- the echo), or a spell Liastrum Transmuter's discount makes castable; its existence tells that hand
+        defeat_effect_order = true,
         -- round 12c (review9b N3): the deploy phase's equip step opens only while the seat holds an attachment in hand
         -- or has a swap (phases.lua Phases._prompt_deploy_equip: "Auto-skip when the player holds zero attachments AND
         -- has no swap"); its opening, a cancel and a "done" would tell the other seat an attachment is in that hand
@@ -16848,6 +16821,7 @@ do
         action_use_spelleater = "gated",
         soul_tethering = "gated",
         liastrum_transmuter = "gated",
+        defeat_effect_order = "gated", -- S290 (AB.HAND_GATED)
         optional_discard = "gated", -- S204: Syphon / Harvest (AB.HAND_GATED)
         deploy_equip_select = "gated",
         deploy_equip_target = "gated",
@@ -16955,6 +16929,12 @@ do
         end
         local dmg = tonumber(ctx.damage) or 0
         local prev = math.min(3, tonumber(ctx.prevent) or dmg)
+        local note = ""
+        -- S290 fix round: under Frailty, the figures the HUD prompt and the outcome line say
+        local fig = AB.andravon_figures(ctx)
+        if fig and fig.extra > 0 then
+            dmg, prev, note = fig.base, fig.prevented, fig.note
+        end
         local tid = ctx.target_id
         return "discards "
             .. card
@@ -16963,8 +16943,28 @@ do
             .. " of "
             .. dmg
             .. " damage"
+            .. note
             .. ((type(tid) == "string" and State.units[tid]) and (" to " .. unit_mark(tid)) or "")
             .. "  [revealed]"
+    end
+
+    ---S290 fix round: an Andravon's Protection prompt's figures (its context's `base` = the damage before Frailty,
+    ---`prevented` = what is prevented of it, `frailty_extra` = Frailty's extra: Legacies._andravon_figures) and the
+    ---note the HUD prompt and the outcome line add -- " (fully prevented: Frailty adds no damage)" or " (Frailty adds
+    ---N)" -- or nil when the context does not carry them.
+    ---@return table|nil { base, prevented, extra, note }
+    function AB.andravon_figures(ctx)
+        local base, prevented = tonumber(ctx and ctx.base), tonumber(ctx and ctx.prevented)
+        if not (base and prevented) then
+            return nil
+        end
+        local extra = tonumber(ctx.frailty_extra) or 0
+        local note = ""
+        if extra > 0 then
+            note = (prevented >= base) and " (fully prevented: Frailty adds no damage)"
+                or (" (Frailty adds " .. tostring(extra) .. ")")
+        end
+        return { base = base, prevented = prevented, extra = extra, note = note }
     end
 
     ---Round 13 (review10a N5 / B2, N21 (8)): a used Caldera's Fist is public: "you may destroy an item equipped to it.
@@ -17201,25 +17201,7 @@ do
             if type(t) == "string" and State.units[t] then
                 local who = AB.code(t) .. " (" .. tostring(State.units[t].card_name) .. ")"
                 if type(value) == "table" and value.persist then
-                    -- review L7: a Rend due after this hit (AB.rend_due, the hit's own damage record) is its own
-                    -- damage, and Persist cannot exhaust an exhausted unit (game_rules.md Persist)
-                    local ds = type(AB._dsrc) == "table" and AB._dsrc[t] or nil
-                    local pd = type(AB._pending_dmg) == "table" and AB._pending_dmg[t] or nil
-                    local att = (type(ds) == "table" and ds.unit) or (type(pd) == "table" and pd.attacker) or nil
-                    local okr, rd = false, nil
-                    if type(att) == "string" and State.units[att] then
-                        okr, rd = pcall(AB.rend_due, att, t)
-                    end
-                    local rend = (okr and type(rd) == "table" and (tonumber(rd.net) or 0) > 0) and rd or nil
-                    local tail = ""
-                    if rend then
-                        tail = "; then the Rend "
-                            .. rend.net
-                            .. " of "
-                            .. AB.code(att)
-                            .. " (its own damage, after the hit) defeats it: Persist cannot exhaust an exhausted unit"
-                    end
-                    return who .. " uses Persist: it survives this hit on 1 health and is exhausted" .. tail
+                    return who .. " uses Persist: it survives this hit on 1 health and is exhausted"
                 end
                 return who .. " does not use Persist"
             end
@@ -18715,6 +18697,11 @@ do
     function AB.attack_window_result(win, tc, att, tgt, st)
         local res = type(tc.result) == "table" and tc.result or nil
         if win == "attack_declared" then
+            -- S289 (December 2026 FAQ p30): the declaration of a redirected attack's new target
+            if tc.redirected then
+                return ", REDIRECTED onto this target by Shifting Winds (not rolled yet: its damage is not known; "
+                    .. "a Shifting Winds of yours may redirect it again, 6 inches from this target)"
+            end
             return ", declared (not rolled yet: its damage is not known)"
         elseif win == "after_attack_roll" then
             -- S257: the die that stands and a Brewing Fate's ACC change already made
@@ -19025,35 +19012,6 @@ do
             local fb = (fist_n > 0) and AB.fist_attack_best(att, tgt, amount) or nil
             return fb and fb.after or nil, fb
         end
-        -- S278 (faults7 #2, p2p_s6 #46): the Rend this melee hit pays after its damage (its own damage), counted in
-        -- the stakes: the hit's prompt said "damage 3 (LETHAL if Caldera's Fist is used)" while 3 + Rend 3 killed
-        local rend = nil
-        if att and State.units[att] and not st.post_damage and tonumber(st.damage) then
-            local okr, r = pcall(AB.rend_due, att, tgt)
-            rend = okr and type(r) == "table" and r.net > 0 and r or nil
-        end
-        if rend then
-            local hp = tonumber(State.units[tgt].health) or 0
-            local base = tonumber(st.damage) or 0
-            local after = math.max(0, hp - base - rend.net)
-            -- review L11: `lethal` stays the hit's own (the "damage N (LETHAL)" reading); `rend` (number: the Rend's
-            -- damage after the target's reductions) and `rend_lethal` (true when this hit plus the Rend defeat the
-            -- target and the hit alone does not, else nil) carry the Rend
-            st.rend = rend.net
-            if hp > 0 and after <= 0 and not st.lethal then
-                st.rend_lethal = true
-            end
-            notes[#notes + 1] = "then Rend "
-                .. rend.net
-                .. ((rend.net ~= rend.level) and (" (" .. rend.level .. " before its reductions)") or "")
-                .. " (dealt after this hit, as its own damage): "
-                .. AB.code(tgt)
-                .. " hp "
-                .. hp
-                .. " -> "
-                .. after
-                .. ((after <= 0 and hp > 0) and " (LETHAL with the Rend)" or "")
-        end
         if fist_n > 0 then
             local base = tonumber(st.damage)
             local hp = tonumber(State.units[tgt].health) or 0
@@ -19062,18 +19020,8 @@ do
             if base and base > 0 then
                 local fa, fb = fist_up(base)
                 fa = fa or (base + 2)
-                -- S278: the Rend still comes after the Fist's hit, unless the item destroyed is its only source
-                local rend_kept = 0
-                local rend_lost = nil
-                if rend then
-                    local srcs = AB.rend_sources(att)
-                    if fb and fb.item and #srcs == 1 and srcs[1] == fb.item then
-                        rend_lost = fb.item
-                    else
-                        rend_kept = rend.net
-                    end
-                end
-                local after = math.max(0, hp - fa - rend_kept)
+                -- (S289 fix round: no Rend after the Fist's hit any more -- a Rend is inside the hit's damage)
+                local after = math.max(0, hp - fa)
                 st.fist_lethal = (after <= 0 and hp > 0) or nil
                 tail = ": "
                     .. AB.code(tgt)
@@ -19081,10 +19029,8 @@ do
                     .. hp
                     .. " -> "
                     .. after
-                    .. ((rend_kept > 0) and " (with the Rend)" or "")
                     .. (st.fist_lethal and " (LETHAL with it)" or "")
                     .. ((fb and fb.words) and (" (" .. fb.words .. ")") or "")
-                    .. (rend_lost and ("; destroying " .. rend_lost .. " loses the Rend (its only source)") or "")
             end
             -- S278 (faults7 #1, 18 reports): the note is built for the ATTACKER's side's legacy; the attacker may be
             -- the seat's own unit
@@ -21167,11 +21113,12 @@ do
                 end
             end
             -- S278 (faults7 #2, p2p_s6 #46: the Gauntlets were destroyed for a kill the Rend gave anyway): an option that
-            -- destroys the attacker's only source of the Rend this hit pays after it loses that Rend
+            -- destroys the attacker's only source of Rend loses that Rend. S289: the Rend is inside this hit's damage
+            -- (AB.rend_in_hit), and the destroyed item's share comes off it (Legacies._attack_damage_now)
             local tid0 = type(ctx) == "table" and ctx.target_id or nil
             local okr, rd = false, nil
             if type(aid) == "string" and type(tid0) == "string" and State.units[aid] then
-                okr, rd = pcall(AB.rend_due, aid, tid0)
+                okr, rd = pcall(AB.rend_in_hit, aid, tid0)
             end
             local srcs = (okr and type(rd) == "table") and AB.rend_sources(aid) or {}
             if #srcs == 1 then
@@ -21184,7 +21131,7 @@ do
                             .. AB.code(aid)
                             .. "'s only source of Rend: the Rend "
                             .. rd.net
-                            .. " due after this hit is lost"
+                            .. " in this hit's damage is lost with it"
                     end
                 end
             end
@@ -21256,6 +21203,11 @@ do
                         tg[#tg + 1] = AB.code(tid)
                     end
                 end
+                -- S289 (December 2026 FAQ pp27-29): a counter window's context carries no declared targets
+                local on_what = (#tg > 0) and (" on " .. table.concat(tg, ", ")) or ""
+                if ctx.window_type == "spell_play" then
+                    on_what = "; its targets are not shown in this window"
+                end
                 out[#out + 1] = who
                     .. " "
                     .. sp
@@ -21264,7 +21216,7 @@ do
                     .. ", "
                     .. cost_of(sp)
                     .. ")"
-                    .. ((#tg > 0) and (" on " .. table.concat(tg, ", ")) or "")
+                    .. on_what
                     .. ': "'
                     .. AB.card_text(sp, 200)
                     .. '"'
@@ -21722,6 +21674,39 @@ do
         return 'RULES 14.4: abilities of both players trigger at the same time; "different owners -> the initiative '
             .. 'player chooses WHICH PLAYER resolves all theirs first". You hold initiative. Then each side orders its '
             .. "own"
+    end
+
+    ---S290 (December 2026 FAQ p51): one defeat triggered your effect and the enemy's; you hold the initiative and
+    ---name the seat whose effect resolves first (combat.lua Combat.ask_defeat_effect_order: the asking seat, else the
+    ---enemy's first -- the order before the ruling).
+    FULL.defeat_effect_order = function(d)
+        local ctx = d.context or {}
+        local mine = d.player_key
+        local other = ctx.other_player or ((mine == "player1") and "player2" or "player1")
+        local own = tostring(ctx.own_effect or "your effect")
+        local theirs = tostring(ctx.other_effect or "the enemy's effect")
+        local what = {
+            ["Back for More"] = "your Back for More window opens first (the unit you bring back stands in the "
+                .. "defeated unit's place when the enemy's Death Throes then deals its damage)",
+            ["Liastrum Transmuter"] = "your Liastrum Transmuter spell first, before the enemy's Spirit acts through "
+                .. "Last Wail",
+        }
+        local their_what = {
+            ["Death Throes"] = "the enemy's Death Throes deals its damage first, then your Back for More window opens",
+            ["Last Wail"] = "the enemy's Spirit acts through Last Wail first, then your Liastrum Transmuter is offered",
+        }
+        return {
+            { kind = "side", label = own .. " first: " .. (what[own] or ("your " .. own .. " first")), send = mine },
+            {
+                kind = "side",
+                label = theirs .. " first: " .. (their_what[theirs] or ("the enemy's " .. theirs .. " first")),
+                send = other,
+            },
+        }
+    end
+    AB.CHOICE_INFO.defeat_effect_order = function()
+        return "FAQ p51: one defeat triggered an effect of each player; the player with initiative (you) decides "
+            .. "which player's effect resolves first"
     end
 
     ---Essence Burst (effects/legacies.lua): the enemy engaged with the healed ally that suffers the spell's cost as
@@ -22431,9 +22416,9 @@ do
             .. ". Before removal it may take ONE action costing up to "
             .. tostring(ctx.ap or 2)
             .. " AP (attack, move, charge, shift or skill); it is "
-            .. "removed right after it: it cannot claim, deny or retaliate after it (a retaliation on its own attack still "
-            .. "resolves but costs it nothing more; a free hit BEFORE its action (a ranged attack while engaged, a move "
-            .. "or charge away) that defeats it ends it with no action)"
+            .. "removed right after it: it cannot claim, deny or retaliate after it (a retaliation never defeats it again: "
+            .. "a free hit BEFORE its action (a ranged attack while engaged, a move or charge away) leaves it at 1 health "
+            .. "and it finishes the action and its attack)"
     end
 
     ---The quiet-point / step window (effects/spells_swift.lua offer_proactive_window, offer_step_swifts):
@@ -22469,6 +22454,9 @@ do
         after_attack_roll = "your attack roll is known, before the result is scored",
         martyrs_blessing = "a unit was defeated, before Martyr's Blessing heals",
         necromancy = "Necromancy picked a unit card, before it is deployed",
+        -- S289 (December 2026 FAQ p25, For Hate's Sake)
+        enemy_channel = "the enemy's channel is paid and past its counter window, before it resolves",
+        charge_declared = "an enemy declared a charge, before it moves; a charge you make impossible ends",
     }
     AB.CHOICE_INFO.proactive_swift_window = function(item, _d, ctx)
         local uid = ctx.unit_id
@@ -23910,9 +23898,9 @@ do
     ---target loses the item's health), `opt.per` / `opt.pool` / `opt.now` (Protection, as AB.swings_kill_absorbed:
     ---`per` absorbs per step, the absorbers' pooled health, the step now with only its absorbs left). The engine's
     ---order for one damage: an absorb, then Caldera's Fist (priority 2) on the damage left above 0, then Persist
-    ---(priority 4) (decisions.md; effects/legacies.lua, templates.lua). Rend's extra (AB.plan_swings) is its own damage
-    ---after the hit's: an absorb and Persist may take it, the Fist may not (only an attack's own damage). A swing marked
-    ---`relentless` is never absorbed or reduced.
+    ---(priority 4) (decisions.md; effects/legacies.lua, templates.lua). Rend's extra (AB.plan_swings) is part of the
+    ---hit's own damage (S289, December 2026 FAQ ATTACK p12: one instance -- an absorb, the Fist and Persist meet the
+    ---total). A swing marked `relentless` is never absorbed or reduced.
     function AB.swings_kill_defended(swings, hp, opt)
         hp = tonumber(hp) or 0
         if hp <= 0 then
@@ -24018,16 +24006,10 @@ do
                     local add, h2 = rend_step(s, cls, h)
                     local best = nil
                     local st0 = { total = total, pu = pu, fu = fu, au = au, ab = ab }
-                    for _, x in ipairs(instance(st0, s.dmg[cls] or 0, true, s.relentless)) do
-                        local outs = { x }
-                        if not x.dead and add > 0 then
-                            outs = instance(x, add, false, s.relentless)
-                        end
-                        for _, y in ipairs(outs) do
-                            local v = y.dead and 1 or value(i + 1, y.total, y.pu, y.fu, y.au, y.ab, h2)
-                            if not best or v < best then
-                                best = v
-                            end
+                    for _, y in ipairs(instance(st0, (s.dmg[cls] or 0) + add, true, s.relentless)) do
+                        local v = y.dead and 1 or value(i + 1, y.total, y.pu, y.fu, y.au, y.ab, h2)
+                        if not best or v < best then
+                            best = v
                         end
                     end
                     p = p + q * (best or 1)
@@ -30013,7 +29995,8 @@ do
                 .. r1(spd)
                 .. " passes over "
                 .. table.concat(none, ", ")
-                .. " (points just past each, by the prompt's own check and the resolver's 0.5\" line)"
+                .. " (points just past each, by the prompt's own check and the resolver's swept-base test: a unit"
+                .. " counts when the shifting base crosses any part of its base)"
             out[1].text = t .. (out[1].text and ("; " .. out[1].text) or "")
             out[1].trample_none = none
         end

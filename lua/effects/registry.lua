@@ -3277,6 +3277,65 @@ end
 ---game_rules.md:522. The continuation entry on the event suspends the
 ---attack flow until the prompt resolves; `_decision_auto_resolver` in
 ---tests skips the UI and resolves with the configured distance.
+---S288: the attacker's Swarm modifier on this attack, as Combat.resolve_attack reads POW (its context), or 0.
+---@param data table the on_attack_hit_pre_damage event
+---@return number
+function EffectRegistry._swarm_pow_now(data)
+    if not (StatMods and StatMods.effective_named and State.units[data.attacker_id]) then
+        return 0
+    end
+    if Engagement and Engagement.update then
+        Engagement.update()
+    end
+    local ok, _, named = pcall(StatMods.effective_named, data.attacker_id, "pow_mod", {
+        attack_type = data.attack_type,
+        attacker_id = data.attacker_id,
+        defender_id = data.target_id,
+        retaliation = (data.retaliation == true) or nil,
+    })
+    local slot = ok and type(named) == "table" and named["Swarm"] or nil
+    return slot and slot.pos or 0
+end
+
+---S288 (December 2026 FAQ p51, KNOCKBACK + SWARM): "Q: If a unit with Knockback and Swarm pushes the defender out
+---of engagement with all other allies before dealing damage, does the attacker still gain the [POW] bonus from
+---Swarm? A: No." The attack's damage was fixed at the roll, with Swarm's +POW in it; after the push, the Swarm
+---modifier is read again and what it lost comes off the damage about to be dealt (`result.damage`, and the
+---event's `damage` -- a skill attack's figure, which its emitter applies after this drain). Only Swarm: no other
+---conditional POW is re-read here.
+---@param data table the on_attack_hit_pre_damage event
+---@param swarm_before number EffectRegistry._swarm_pow_now(data) before the push
+function EffectRegistry._knockback_swarm_recheck(data, swarm_before)
+    if (swarm_before or 0) <= 0 or not State.units[data.target_id] then
+        return
+    end
+    local lost = swarm_before - EffectRegistry._swarm_pow_now(data)
+    if lost <= 0 then
+        return
+    end
+    local before = data.result.damage
+    data.result.damage = math.max(0, (tonumber(data.result.damage) or 0) - lost)
+    if tonumber(data.damage) then
+        before = data.damage
+        data.damage = math.max(0, data.damage - lost)
+    end
+    if printToAll then
+        local d_now = State.units[data.target_id]
+        printToAll(
+            "Knockback: "
+                .. tostring(d_now.card_name or data.target_id)
+                .. " was pushed out of engagement with the attacker's other allies, so Swarm's +"
+                .. tostring(lost)
+                .. " POW no longer applies (damage "
+                .. tostring(before)
+                .. " -> "
+                .. tostring(tonumber(data.damage) or data.result.damage)
+                .. ").",
+            { r = 0.8, g = 0.85, b = 1 }
+        )
+    end
+end
+
 function EffectRegistry._register_knockback_generic()
     Events.off("skill:Knockback:generic")
     Events.on("on_attack_hit_pre_damage", function(data)
@@ -3309,7 +3368,9 @@ function EffectRegistry._register_knockback_generic()
             -- queue, or any future caller that fires the event inline).
             -- Apply the push at level n with no prompt — same fallback the
             -- Pull handler uses.
+            local swarm0 = EffectRegistry._swarm_pow_now(data)
             Movement.force_push(data.target_id, attacker_pos, n, { by = by })
+            EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
             return
         end
         table.insert(data.continuations, function(done)
@@ -3346,12 +3407,14 @@ function EffectRegistry._register_knockback_generic()
                         -- before the attack goes on to its damage.
                         local conts = {}
                         if distance and distance > 0 and State.units[data.target_id] then
+                            local swarm0 = EffectRegistry._swarm_pow_now(data)
                             Movement.force_push(
                                 data.target_id,
                                 attacker_pos,
                                 distance,
                                 { by = by, continuations = conts }
                             )
+                            EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
                         end
                         Events.drain_continuations(conts, done, "on_move_resolved")
                     end,
@@ -3361,7 +3424,9 @@ function EffectRegistry._register_knockback_generic()
                 -- set to nil): fall back to applying the full push so the
                 -- engine behaves predictably without a UI layer.
                 local conts = {}
+                local swarm0 = EffectRegistry._swarm_pow_now(data)
                 Movement.force_push(data.target_id, attacker_pos, n, { by = by, continuations = conts })
+                EffectRegistry._knockback_swarm_recheck(data, swarm0) -- S288
                 Events.drain_continuations(conts, done, "on_move_resolved")
             end
         end)

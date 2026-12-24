@@ -4073,136 +4073,234 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
             pcall(Bridge.charge_flash_clear)
         end
     end
-    Phases._charge_run(uid, target_id, dest, {
-        path = land.path,
-        trace = land.trace,
-        before_move = clicked and function(landing, route)
-            if Bridge and Bridge.charge_flash then
-                pcall(Bridge.charge_flash, uid, landing, "ok", nil, nil, route)
-            end
-        end or nil,
-        -- The charger died to a free hit: the activation is already gone, hand
-        -- the seat over once with the owner captured before the chain.
-        dead = function(charging_owner)
+    -- S289 (December 2026 FAQ p25): the charge is declared; For Hate's Sake may
+    -- answer it (Phases.charge_declared_window), and a charge it makes
+    -- impossible ends here without being performed: the 2 AP stay spent and
+    -- `charged_this_activation` stays (as a charge a free hit interrupts,
+    -- ruling R-S52-1); the menu returns.
+    local declared_owner = State.units[uid] and State.units[uid].owner
+    Phases.charge_declared_window(uid, target_id, land, function(outcome, arg)
+        if outcome == "dead" then
             lane_clear()
-            Actions.end_activation()
-            if charging_owner then
-                Phases._action_after_activation(charging_owner, { queue = true })
-            end
-        end,
-        -- Ruling R-S52-1: a pushed charger's charge is interrupted; the menu returns.
-        interrupted = function()
+            Phases._handoff_if_activation_ended(declared_owner or State.active_player, { queue = true })
+            return
+        end
+        if outcome == "impossible" then
             lane_clear()
             if State.current_activation then
                 State.current_activation.is_charging = false
             end
             Phases._action_mode = nil
+            local unit = State.units[uid]
+            if unit and unit.guid and unit.position and getObjectFromGUID then
+                Phases._snap_standee_to(getObjectFromGUID(unit.guid), unit.position)
+            end
             if UI_Engine and UI_Engine.update then
                 UI_Engine.update()
             end
             Phases._prompt_action({ queue = true })
-        end,
-        -- The charger can die en route: an on_move_resolved handler (Hazardous
-        -- terrain) defeats it and process_defeat clears the activation, so this
-        -- early-out must hand off, not re-prompt.
-        aborted = function()
-            if State.current_activation then
-                State.current_activation.is_charging = false
-            end
-            local charger = State.units[uid]
-            Phases._resume_after_move(charger and charger.owner or State.active_player)
-        end,
-        attack = function(on_result)
-            -- Charge includes a free melee attack: we already spent 2 AP, so
-            -- temporarily grant AP back to let perform_attack succeed. The grant is
-            -- reclaimed implicitly by perform_attack's own spend — but ONLY when the
-            -- attack actually resolves. Every non-resolving path (failed melee
-            -- validation, the Reload gate, the cannot_attack early-out) refunds the
-            -- spend and leaves the grant behind as a phantom 1 AP, i.e. a whole
-            -- extra action after a charge that already cost the full 2 AP budget.
-            -- Reachable since the attack became deferrable: an Overwatch reaction
-            -- carrying Knockback can push the charger out of melee reach between the
-            -- move and the swing. Snapshot and restore instead of trusting the
-            -- implicit reclaim. (opts.free is NOT an option here — it would consume
-            -- the Single Minded free attack, which a charge must never do.)
-            local granted_act = State.current_activation
-            local ap_before_grant = granted_act and granted_act.ap
-            if granted_act then
-                granted_act.ap = granted_act.ap + Config.AP_COST_ATTACK
-            end
-            Actions.perform_attack(uid, target_id, "melee", function(result)
-                if not result.valid and ap_before_grant and State.current_activation == granted_act then
-                    granted_act.ap = ap_before_grant
+            return
+        end
+        land = arg
+        dest = land.dest
+        Phases._charge_run(uid, target_id, dest, {
+            path = land.path,
+            trace = land.trace,
+            before_move = clicked and function(landing, route)
+                if Bridge and Bridge.charge_flash then
+                    pcall(Bridge.charge_flash, uid, landing, "ok", nil, nil, route)
                 end
-                on_result(result)
-            end)
-        end,
-        after_attack = function(result)
-            if State.current_activation then
-                State.current_activation.is_charging = false
-            end
-            if not result.valid and printToAll then
-                printToAll("Charge attack failed: " .. (result.reason or "unknown"), { r = 1, g = 0.4, b = 0.4 })
-            elseif result.cancelled and printToAll then
-                -- S54: the cancelled arm said nothing (see _action_attack).
-                printToAll("Charge attack ended: " .. (result.reason or "unknown"), REFUSAL_AMBER)
-            end
-            if UI_Engine and UI_Engine.update then
-                UI_Engine.update()
-            end
-            -- Drain Cleave first: a charge IS a melee attack, so a charge kill
-            -- can grant the immediate free attack (Rogarth carries Cleave).
-            --
-            -- 🔴 S43 / CA-50 fix round 5. A charge IS a melee attack, so this is
-            -- a byte-for-byte twin of `_action_attack`'s tail and the FOURTH
-            -- DOOR reaches it identically: a kill here fires `on_unit_defeated`,
-            -- Liastrum Transmuter / Chaotic Impulse offer the charger's seat a
-            -- free cast, Barter and Call to Arms equip with `reason = "play"`,
-            -- and Hammerhaft's prompt is promoted inline. THE SLOT at both arms:
-            -- the launching `action_choose_action` was resolved before
-            -- `_action_execute` ran, every reaction window and the defeat drain
-            -- have chained back (otherwise `perform_attack`'s on_complete would
-            -- not have fired) and `_drain_cleave_attacks` resolves its own
-            -- prompts before its continuation -- so the only thing that can be
-            -- live is an entry promoted inline by an effect owing no chain-back.
-            --
-            -- S201: Rushdown's "if it scores a hit, it may perform a melee
-            -- attack after the charge resolves" -- banked HERE, after the whole
-            -- charge attack (damage, defeats, retaliation, the on_attack_resolved
-            -- drain and any Cleave it raised) has resolved, and only while the
-            -- charger is still the live activation's unit. Banked on the
-            -- activation (serialized), so a reload at the offer raises it again
-            -- (Flow.reenter_from_state, class A). The drain offers any enemy in
-            -- melee reach, or says none is and drops it.
-            -- The flag is the one boolean Cleave uses too: were an unlabelled
-            -- Cleave flag still set here (the Cleave template's plain-fire
-            -- branch, templates.lua, unreachable for a charge attack), this
-            -- bank would relabel it and one attack would be offered, not two.
-            -- Every reachable Cleave is drained inside the attack above.
-            local live = State.current_activation
-            if
-                charge_skill
-                and live
-                and live.unit_id == uid
-                and State.units[uid]
-                and APSkills
-                and APSkills.charge_skill_hit
-                and APSkills.charge_skill_hit(result)
-            then
-                live.free_melee_attack = true
-                live.free_melee_source = charge_skill
-            end
-            if State.current_activation then
-                Phases._drain_cleave_attacks(uid, function()
-                    Phases._prompt_action({ queue = true })
+            end or nil,
+            -- The charger died to a free hit: the activation is already gone, hand
+            -- the seat over once with the owner captured before the chain.
+            dead = function(charging_owner)
+                lane_clear()
+                Actions.end_activation()
+                if charging_owner then
+                    Phases._action_after_activation(charging_owner, { queue = true })
+                end
+            end,
+            -- Ruling R-S52-1: a pushed charger's charge is interrupted; the menu returns.
+            interrupted = function()
+                lane_clear()
+                if State.current_activation then
+                    State.current_activation.is_charging = false
+                end
+                Phases._action_mode = nil
+                if UI_Engine and UI_Engine.update then
+                    UI_Engine.update()
+                end
+                Phases._prompt_action({ queue = true })
+            end,
+            -- The charger can die en route: an on_move_resolved handler (Hazardous
+            -- terrain) defeats it and process_defeat clears the activation, so this
+            -- early-out must hand off, not re-prompt.
+            aborted = function()
+                if State.current_activation then
+                    State.current_activation.is_charging = false
+                end
+                local charger = State.units[uid]
+                Phases._resume_after_move(charger and charger.owner or State.active_player)
+            end,
+            attack = function(on_result)
+                -- Charge includes a free melee attack: we already spent 2 AP, so
+                -- temporarily grant AP back to let perform_attack succeed. The grant is
+                -- reclaimed implicitly by perform_attack's own spend — but ONLY when the
+                -- attack actually resolves. Every non-resolving path (failed melee
+                -- validation, the Reload gate, the cannot_attack early-out) refunds the
+                -- spend and leaves the grant behind as a phantom 1 AP, i.e. a whole
+                -- extra action after a charge that already cost the full 2 AP budget.
+                -- Reachable since the attack became deferrable: an Overwatch reaction
+                -- carrying Knockback can push the charger out of melee reach between the
+                -- move and the swing. Snapshot and restore instead of trusting the
+                -- implicit reclaim. (opts.free is NOT an option here — it would consume
+                -- the Single Minded free attack, which a charge must never do.)
+                local granted_act = State.current_activation
+                local ap_before_grant = granted_act and granted_act.ap
+                if granted_act then
+                    granted_act.ap = granted_act.ap + Config.AP_COST_ATTACK
+                end
+                Actions.perform_attack(uid, target_id, "melee", function(result)
+                    if not result.valid and ap_before_grant and State.current_activation == granted_act then
+                        granted_act.ap = ap_before_grant
+                    end
+                    on_result(result)
                 end)
-            else
-                local unit = State.units[uid]
-                local owner = unit and unit.owner or State.active_player
-                Phases._action_after_activation(owner, { queue = true })
+            end,
+            after_attack = function(result)
+                if State.current_activation then
+                    State.current_activation.is_charging = false
+                end
+                if not result.valid and printToAll then
+                    printToAll("Charge attack failed: " .. (result.reason or "unknown"), { r = 1, g = 0.4, b = 0.4 })
+                elseif result.cancelled and printToAll then
+                    -- S54: the cancelled arm said nothing (see _action_attack).
+                    printToAll("Charge attack ended: " .. (result.reason or "unknown"), REFUSAL_AMBER)
+                end
+                if UI_Engine and UI_Engine.update then
+                    UI_Engine.update()
+                end
+                -- Drain Cleave first: a charge IS a melee attack, so a charge kill
+                -- can grant the immediate free attack (Rogarth carries Cleave).
+                --
+                -- 🔴 S43 / CA-50 fix round 5. A charge IS a melee attack, so this is
+                -- a byte-for-byte twin of `_action_attack`'s tail and the FOURTH
+                -- DOOR reaches it identically: a kill here fires `on_unit_defeated`,
+                -- Liastrum Transmuter / Chaotic Impulse offer the charger's seat a
+                -- free cast, Barter and Call to Arms equip with `reason = "play"`,
+                -- and Hammerhaft's prompt is promoted inline. THE SLOT at both arms:
+                -- the launching `action_choose_action` was resolved before
+                -- `_action_execute` ran, every reaction window and the defeat drain
+                -- have chained back (otherwise `perform_attack`'s on_complete would
+                -- not have fired) and `_drain_cleave_attacks` resolves its own
+                -- prompts before its continuation -- so the only thing that can be
+                -- live is an entry promoted inline by an effect owing no chain-back.
+                --
+                -- S201: Rushdown's "if it scores a hit, it may perform a melee
+                -- attack after the charge resolves" -- banked HERE, after the whole
+                -- charge attack (damage, defeats, retaliation, the on_attack_resolved
+                -- drain and any Cleave it raised) has resolved, and only while the
+                -- charger is still the live activation's unit. Banked on the
+                -- activation (serialized), so a reload at the offer raises it again
+                -- (Flow.reenter_from_state, class A). The drain offers any enemy in
+                -- melee reach, or says none is and drops it.
+                -- The flag is the one boolean Cleave uses too: were an unlabelled
+                -- Cleave flag still set here (the Cleave template's plain-fire
+                -- branch, templates.lua, unreachable for a charge attack), this
+                -- bank would relabel it and one attack would be offered, not two.
+                -- Every reachable Cleave is drained inside the attack above.
+                local live = State.current_activation
+                if
+                    charge_skill
+                    and live
+                    and live.unit_id == uid
+                    and State.units[uid]
+                    and APSkills
+                    and APSkills.charge_skill_hit
+                    and APSkills.charge_skill_hit(result)
+                then
+                    live.free_melee_attack = true
+                    live.free_melee_source = charge_skill
+                end
+                if State.current_activation then
+                    Phases._drain_cleave_attacks(uid, function()
+                        Phases._prompt_action({ queue = true })
+                    end)
+                else
+                    local unit = State.units[uid]
+                    local owner = unit and unit.owner or State.active_player
+                    Phases._action_after_activation(owner, { queue = true })
+                end
+            end,
+        })
+    end)
+end
+
+---S289 (December 2026 FAQ p25, FOR HATE'S SAKE: "If an enemy declares a charge
+---and For Hate's Sake makes that charge impossible to perform, does the enemy's
+---charge end without being performed? A: Yes."): the reaction point at a
+---charge's declaration. Once a charge is declared (its cost paid, before its
+---free hits and its move), the charger's opponent is offered the
+---`charge_declared` step (SpellsSwift.STEP_SWIFTS: For Hate's Sake only, while
+---its Quicken holds; a bot seat or a seat with nothing castable is skipped, as
+---at every step). When something was cast the charge is checked again
+---(Phases._charge_landing on the declared landing point): `k("dead")` when the
+---charger is gone, `k("impossible", reason)` when the charge can no longer be
+---performed -- it ends without being performed, with a line -- else
+---`k("go", land)` with the landing to run (the declared one when nothing was
+---cast). `k` runs exactly once.
+---@param uid string the charger
+---@param target_id string
+---@param land table the declared landing (Phases._charge_landing's valid result)
+---@param k fun(outcome: string, arg: any)
+function Phases.charge_declared_window(uid, target_id, land, k)
+    local charger = State.units[uid]
+    local steps = SpellsSwift and SpellsSwift.STEP_SWIFTS
+    if not (charger and steps and steps.charge_declared and SpellsSwift.offer_step_swifts) then
+        k("go", land)
+        return
+    end
+    local seat = (charger.owner == "player1") and "player2" or "player1"
+    local before = SpellsSwift.quiet_point_fingerprint and SpellsSwift.quiet_point_fingerprint() or nil
+    SpellsSwift.offer_step_swifts({
+        step = "charge_declared",
+        seats = { seat },
+        names = steps.charge_declared,
+        unit_id = uid,
+        context = { charger_id = uid, target_id = target_id },
+    }, function()
+        if not State.units[uid] then
+            k("dead")
+            return
+        end
+        local after = SpellsSwift.quiet_point_fingerprint and SpellsSwift.quiet_point_fingerprint() or nil
+        if before ~= nil and after == before then
+            k("go", land)
+            return
+        end
+        local why = nil
+        local again = nil
+        if not State.units[target_id] then
+            why = "its target is gone"
+        else
+            again = Phases._charge_landing(uid, target_id, land.dest)
+            if not again.valid then
+                why = again.reason or "it is no longer legal"
+                if Movement.readable_charge_reason then
+                    why = Movement.readable_charge_reason(why)
+                end
             end
-        end,
-    })
+        end
+        if why then
+            if printToAll then
+                local name = tostring(State.units[uid].card_name or uid)
+                printToAll(name .. "'s charge ends without being performed (" .. tostring(why) .. ").", REFUSAL_AMBER)
+            end
+            k("impossible", why)
+            return
+        end
+        k("go", again)
+    end)
 end
 
 ---S77's reactive yield, named (S151: the granted charge and the granted shift
@@ -6085,7 +6183,16 @@ end
 ---@param uid string
 ---@param skill_name string
 ---@param _def table Skill definition (unused; kept for signature parity)
-function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
+function Phases._prompt_skill_discard_spell(uid, skill_name, _def, door)
+    -- S288: `door` (optional) -- the granted-AP door (Entrap the Mind + Ring of Time, December 2026 FAQ p44):
+    -- `door.on_pick(targets)` instead of Phases._action_skill, `door.on_cancel()` instead of the action menu.
+    local function back()
+        if door then
+            door.on_cancel()
+        else
+            Phases._prompt_action()
+        end
+    end
     local unit = State.units[uid]
     local owner = unit and unit.owner or State.active_player
     local valid_spells = _valid_discard_spells(owner)
@@ -6094,7 +6201,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
         if printToAll then
             printToAll("No recallable spells in discard for " .. skill_name .. ".", REFUSAL_AMBER)
         end
-        Phases._prompt_action()
+        back()
         return
     end
 
@@ -6117,7 +6224,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                 if choice == "cancel" or not choice or (type(choice) == "table" and choice.choice == "cancel") then
                     Phases._action_mode = nil
                     Phases._pending_discard_spell_skill = nil
-                    Phases._prompt_action()
+                    back()
                     return
                 end
                 if type(choice) == "table" and choice.choice then
@@ -6163,7 +6270,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                         end
                         Phases._action_mode = nil
                         Phases._pending_discard_spell_skill = nil
-                        Phases._prompt_action()
+                        back()
                         return
                     end
                     if entry.has_target then
@@ -6171,7 +6278,7 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                         -- state stays set; _prompt_recall_spell_target takes
                         -- ownership and clears them when the target picker
                         -- resolves (or cancels).
-                        Phases._prompt_recall_spell_target(uid, skill_name, spell_name, entry.from_player)
+                        Phases._prompt_recall_spell_target(uid, skill_name, spell_name, entry.from_player, door)
                         return
                     end
                     -- No-target spell. Clear mode then resolve. Targets
@@ -6180,12 +6287,16 @@ function Phases._prompt_skill_discard_spell(uid, skill_name, _def)
                     -- the spell from the bearer's perspective.
                     Phases._action_mode = nil
                     Phases._pending_discard_spell_skill = nil
-                    Phases._action_skill(uid, skill_name, { spell_name, entry.from_player })
+                    if door then
+                        door.on_pick({ spell_name, entry.from_player })
+                    else
+                        Phases._action_skill(uid, skill_name, { spell_name, entry.from_player })
+                    end
                     return
                 end
                 Phases._action_mode = nil
                 Phases._pending_discard_spell_skill = nil
-                Phases._prompt_action()
+                back()
             end,
         })
     end
@@ -6215,7 +6326,22 @@ end
 ---@param skill_name string e.g. "Spell Recall"
 ---@param spell_name string Recalled spell whose target picker we're opening
 ---@param from_player string Discard owner the spell came from
-function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player)
+function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player, door)
+    -- S288: `door` as in Phases._prompt_skill_discard_spell (the granted-AP door).
+    local function back()
+        if door then
+            door.on_cancel()
+        else
+            Phases._prompt_action()
+        end
+    end
+    local function go(targets)
+        if door then
+            door.on_pick(targets)
+        else
+            Phases._action_skill(uid, skill_name, targets)
+        end
+    end
     -- S50 W14: the sugar-path picker below re-raises THIS function through
     -- _bounded_reraise -- noted at the TOP, before the early returns. (The
     -- slots path's own raise, Phases._prompt_spell_target, notes itself too.)
@@ -6231,7 +6357,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
         -- target shape. Defensive: bail back to the action prompt.
         Phases._action_mode = nil
         Phases._pending_discard_spell_skill = nil
-        Phases._prompt_action()
+        back()
         return
     end
 
@@ -6298,15 +6424,15 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
                         printToAll("Nothing to target for recalled " .. tostring(spell_name) .. ".", REFUSAL_AMBER)
                     end
                     release_picker_mode()
-                    Phases._prompt_action()
+                    back()
                     return
                 end
                 release_picker_mode()
-                Phases._action_skill(uid, skill_name, { spell_name, from_player, answers })
+                go({ spell_name, from_player, answers })
             end,
             on_cancel = function()
                 release_picker_mode()
-                Phases._prompt_action()
+                back()
             end,
             -- ⚠️ DELIBERATELY REDUNDANT, AND DELIBERATELY UNFENCED. Measured by
             -- the S30 independent verifier: deleting this key changes nothing
@@ -6327,7 +6453,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             -- code; it is a pinned contract, not an accident.
             on_refused = function()
                 release_picker_mode()
-                Phases._prompt_action()
+                back()
             end,
         })
         return
@@ -6354,7 +6480,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             printToAll("Could not compute targets for recalled " .. spell_name .. ".", REFUSAL_AMBER)
         end
         release_picker_mode()
-        Phases._prompt_action()
+        back()
         return
     end
     if #valid_targets == 0 then
@@ -6365,7 +6491,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             )
         end
         -- Re-open the discard picker.
-        Phases._prompt_skill_discard_spell(uid, skill_name)
+        Phases._prompt_skill_discard_spell(uid, skill_name, nil, door)
         return
     end
 
@@ -6398,7 +6524,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
         -- recovers routes their next drag into a sub-flow that no longer exists.
         on_refused = function()
             release_picker_mode()
-            Phases._prompt_action()
+            back()
         end,
         context = {
             card_name = spell_name,
@@ -6420,7 +6546,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             if choice == "cancel" then
                 Phases._action_mode = nil
                 Phases._pending_discard_spell_skill = nil
-                Phases._prompt_action()
+                back()
                 return
             end
             -- S29: this used to read choice.targets[1] and DISCARD the tail,
@@ -6446,7 +6572,7 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             }, choice)
             if why then
                 if _bounded_reraise("action_select_spell_target", choice, _safe_scalar(spell_name) .. ": " .. why) then
-                    Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player)
+                    Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_player, door)
                     return
                 end
                 if printToAll then
@@ -6464,12 +6590,12 @@ function Phases._prompt_recall_spell_target(uid, skill_name, spell_name, from_pl
             if not picked or not picked[1] then
                 Phases._action_mode = nil
                 Phases._pending_discard_spell_skill = nil
-                Phases._prompt_action()
+                back()
                 return
             end
             Phases._action_mode = nil
             Phases._pending_discard_spell_skill = nil
-            Phases._action_skill(uid, skill_name, { spell_name, from_player, picked })
+            go({ spell_name, from_player, picked })
         end,
     })
 end
@@ -13463,6 +13589,35 @@ function Phases._run_granted_ap_action(entry, continue)
                         -- (Stage 3 bot's) signal. _safe_scalar: a bot composes
                         -- skill_name, and a stale handle NREs through pcall.
                         refuse_answer(choice, _safe_scalar(choice.skill_name), why)
+                        return
+                    end
+                    if def.target_filter == "discard_spell" then
+                        -- S288 (December 2026 FAQ p44, ENTRAP THE MIND + RING OF TIME): Spell Recall inside an
+                        -- Entrap the Mind grant (APSkills.grant_refusal lets it through for that grant only). The
+                        -- action menu's own discard-spell picker, with the granted door: the pick spends the
+                        -- grant's AP through Actions.execute_granted_ap_action, a cancel re-raises this prompt.
+                        local skill_name = choice.skill_name
+                        Phases._prompt_skill_discard_spell(uid, skill_name, def, {
+                            on_pick = function(picked)
+                                Phases._action_mode = nil
+                                Actions.execute_granted_ap_action(
+                                    uid,
+                                    "skill",
+                                    { skill_name = skill_name, targets = picked },
+                                    function(result)
+                                        if type(result) == "table" and result.valid == false then
+                                            _print_door_refusal("action_granted_ap_choose", skill_name, result)
+                                        end
+                                        step()
+                                    end
+                                )
+                            end,
+                            on_cancel = function()
+                                Phases._action_mode = nil
+                                Phases._pending_discard_spell_skill = nil
+                                step()
+                            end,
+                        })
                         return
                     end
                     if Phases._skill_needs_target(def) then

@@ -3964,6 +3964,35 @@ load the connector does not send it again for the same plan, so the line does no
 
 Tests: `spec/s283_agent_narration_spec.lua`, `scripts/agent_bridge/tests/test_narration.py`.
 
+## December 2026 FAQ, batch 2: view text (S289)
+
+What the agent's view says differently (`lua/agent_view.lua`; rulings in `docs/decisions.md`):
+
+- **A counter window** (`swift_reaction`, window `spell_play`): "THE ENEMY IS CASTING <spell> (<type>, <cost>); its
+  targets are not shown in this window" -- the window's context carries no targets (FAQ pp27-29); they are still
+  chosen before the payment.
+- **Last Wail**: the DEFEATED trait and the `last_wail` prompt say a retaliation never defeats the Spirit again: "a
+  free hit BEFORE its action ... leaves it at 1 health and it finishes the action and its attack"; a free hit on a
+  Spirit acting through Last Wail is never LETHAL in an attack's answers (FAQ p26).
+- **Rend**: no Rend is "due after" a hit any more (`AB.rend_due` and its readers are gone); a Rend is inside the second hit's damage
+  (`AB.rend_in_hit`, from the attack result's `riders`), the defence model reduces it with the hit, and a Caldera's
+  Fist option on the only Rend item says "the Rend N in this hit's damage is lost with it" (ATTACK p12).
+- **A redirected attack**: the declared window's state reads "REDIRECTED onto this target by Shifting Winds ... a
+  Shifting Winds of yours may redirect it again, 6 inches from this target" (FAQ p30).
+- **Two new swift steps**: "the enemy's channel is paid and past its counter window, before it resolves" and "an enemy
+  declared a charge, before it moves; a charge you make impossible ends" (For Hate's Sake, FAQ p25).
+
+## December 2026 FAQ, batch 3: the ordering prompt and view text (S290)
+
+- **New prompt `defeat_effect_order`** (FAQ p51: one defeat triggered your effect and the enemy's, you hold the
+  initiative): two rows, each saying what the order means -- "Back for More first: your Back for More window opens
+  first (the unit you bring back stands in the defeated unit's place when the enemy's Death Throes then deals its
+  damage)" / "Death Throes first: ...", or the Liastrum Transmuter / Last Wail pair; the answer is the seat whose
+  effect goes first. Hand-gated (`AB.HAND_GATED`, `scripts/agent_bridge/core.py` `HAND_GATED_FALLBACK`): the opponent's
+  answer is never told. ASKED text in `core.py`.
+- **Trample Through**: the "NO legal point ... passes over" note names the resolver's swept-base test (a unit counts
+  when the shifting base crosses any part of its base), no longer a 0.5" line (batch 1, FAQ p32).
+
 ### The planning step (2026-12-23)
 
 Owner, 2026-12-23: "The terrain placement prompt should not show up if we're waiting for the agent to write the

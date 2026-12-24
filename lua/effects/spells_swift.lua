@@ -3271,15 +3271,13 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
                     player_key = responder,
                     card_name = card_name,
                     card_type = "swift",
-                    -- S224 F-A: no hidden card rides the counters' window (Spells.public_targets).
-                    targets = Spells.public_targets(targets),
+                    -- S289 (December 2026 FAQ pp27-29): no targets in the counter window (Spells.play_spell).
                 }, once(after_counter))
             else
                 local counter_result = SpellsSwift.check_timing_window("spell_play", {
                     player_key = responder,
                     card_name = card_name,
                     card_type = "swift",
-                    targets = Spells.public_targets(targets),
                 })
                 after_counter(counter_result)
             end
@@ -3651,6 +3649,136 @@ function SpellsSwift.is_reaction_live(card_name, window_type, context, responder
     return true
 end
 
+---S290: the availability scan of a timing window (moved verbatim out of
+---_check_timing_window_once): the swifts in `responder`'s hand this window
+---would list, one entry per free copy. Reads `_open_reaction` through the
+---defs' own predicates, so the caller has the window marked open around it.
+---@param window_type string
+---@param context table|nil
+---@param responder string
+---@return string[]
+function SpellsSwift._scan_window_hand(window_type, context, responder)
+    -- Scan responder's hand for playable swifts matching this window
+    -- (S78: on the any-seat pass, only the cards whose timing says so; and
+    -- once a Seize has voided the declaration, no any-seat card at all -- the
+    -- chain re-check recomputes the responder from the NEW initiative, and
+    -- Landshift is offered again at the re-declaration, not at a void one).
+    local any_seat_pass = type(context) == "table"
+        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat" or context._aar_pass == "any_seat")
+    local seized = type(context) == "table" and context.initiative_seized == true
+    local available = {}
+    -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
+    -- always carried one entry per copy in hand; a copy in flight is not one.
+    local listed = {}
+    for _, c in ipairs(State.players[responder].hand) do
+        local card = CARD_DB and CARD_DB[c]
+        if card and card.card_type == "swift" and (listed[c] or 0) < SpellsSwift.free_copies(responder, c) then
+            local def = Spells.DEFINITIONS[c]
+            if
+                def
+                and def.timing
+                and def.timing.window == window_type
+                and (not any_seat_pass or def.timing.any_seat == true)
+                and not (seized and def.timing.any_seat == true)
+                -- S289 (December 2026 FAQ p30): a redirected declaration
+                -- (Actions.follow_redirects) offers Shifting Winds only.
+                and not (type(context) == "table" and context.redirected and def.effect ~= "redirect_ranged")
+            then
+                -- Check filter if present.
+                --
+                -- 🔴 PCALL'D, AND S33 STAGE A3 IS WHY IT HAD TO BECOME SO. An
+                -- author's `timing.filter` is arbitrary code, and this scan now
+                -- runs INSIDE the open-window span (A3 hoisted `_open_reaction`
+                -- above it so the scan and the walk read the same window). A
+                -- throw here used to unwind before that assignment; now it would
+                -- unwind past `deliver`, leaving `_open_reaction` SET for the
+                -- rest of the game -- which keeps the proactive cast door
+                -- unlocked for that window forever, exactly the state
+                -- `Spells.can_play_spell`'s reaction-only gate exists to close.
+                --
+                -- A throw is treated as "does not pass", which is the same
+                -- direction `can_play_spell` takes for a throwing filter: the
+                -- safe answer for a gate is to refuse.
+                local passes_filter = true
+                if def.timing.filter then
+                    local ok_filter, verdict = pcall(def.timing.filter, context)
+                    passes_filter = ok_filter and verdict and true or false
+                end
+                -- Check echo cost
+                local cost = Spells.get_echo_cost(responder, c)
+                -- S32 Stage C: and then that it could actually DO something.
+                -- Last of the three, because it is the only one that reads the
+                -- board -- there is no point probing a pile for a card the seat
+                -- cannot afford or whose window this is not.
+                -- S72 (E4): affordable in echo, OR payable by the active Soul
+                -- Sacrifice bearer -- the same reading Spells.can_play_spell takes.
+                -- S77: or within reach of the responder's Catalyst bearers --
+                -- the one reading, Spells.cast_cost_affordable (S204: Syphon
+                -- and Harvest too, read for this card).
+                local affordable = State.players[responder].echo >= cost
+                if not affordable and Spells.cast_cost_affordable then
+                    affordable = Spells.cast_cost_affordable(responder, cost, c)
+                elseif not affordable and Spells.soul_sacrifice_unit then
+                    affordable = Spells.soul_sacrifice_unit(responder, cost) ~= nil
+                end
+                if
+                    passes_filter
+                    and affordable
+                    and SpellsSwift.is_reaction_live(c, window_type, context, responder)
+                then
+                    listed[c] = (listed[c] or 0) + 1
+                    table.insert(available, c)
+                end
+            end
+        end
+    end
+    return available
+end
+
+---S290 (December 2026 FAQ p51, DEATH THROES + BACK FOR MORE): would the
+---`window_type` window, opened now for `responder` with `context`, offer
+---`card_name` -- the window's own scan (SpellsSwift._scan_window_hand) under
+---the same early exits that close a window without a prompt (the resolution
+---depth cap, Speak no Evil, a human seat with its reaction prompts off)? A
+---prediction asked before the window opens: the window is marked open for the
+---scan and restored after it, as the window itself does.
+---@param card_name string
+---@param window_type string
+---@param context table
+---@param responder string
+---@return boolean
+function SpellsSwift.offers_reaction(card_name, window_type, context, responder)
+    if type(responder) ~= "string" or not (State.players and State.players[responder]) then
+        return false
+    end
+    if ResolutionStack.depth() >= ResolutionStack.MAX_DEPTH then
+        return false
+    end
+    if Spells.spell_ban and Spells.spell_ban() then
+        return false
+    end
+    local is_bot = State.is_bot and State.is_bot(responder) or false
+    if is_bot and State.is_remote and State.is_remote(responder) then
+        is_bot = false
+    end
+    if not is_bot and State.swift_prompts_on and not State.swift_prompts_on(responder) then
+        return false
+    end
+    local saved = _open_reaction
+    _open_reaction = { window = window_type, responder = responder, context = context }
+    local ok, available = pcall(SpellsSwift._scan_window_hand, window_type, context, responder)
+    _open_reaction = saved
+    if not ok or type(available) ~= "table" then
+        return false
+    end
+    for _, c in ipairs(available) do
+        if c == card_name then
+            return true
+        end
+    end
+    return false
+end
+
 ---Check a timing window: scan for playable reactive swifts, prompt, resolve.
 ---Hybrid API:
 ---  * If on_done is nil: returns {responded=bool, cancelled=bool} synchronously.
@@ -3822,77 +3950,10 @@ local function _check_timing_window_once(window_type, context, on_done)
     window_opened = true
     _open_reaction = { window = window_type, responder = responder, context = context }
 
-    -- Scan responder's hand for playable swifts matching this window
-    -- (S78: on the any-seat pass, only the cards whose timing says so; and
-    -- once a Seize has voided the declaration, no any-seat card at all -- the
-    -- chain re-check recomputes the responder from the NEW initiative, and
-    -- Landshift is offered again at the re-declaration, not at a void one).
-    local any_seat_pass = type(context) == "table"
-        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat" or context._aar_pass == "any_seat")
-    local seized = type(context) == "table" and context.initiative_seized == true
-    local available = {}
-    -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
-    -- always carried one entry per copy in hand; a copy in flight is not one.
-    local listed = {}
-    for _, c in ipairs(State.players[responder].hand) do
-        local card = CARD_DB and CARD_DB[c]
-        if card and card.card_type == "swift" and (listed[c] or 0) < SpellsSwift.free_copies(responder, c) then
-            local def = Spells.DEFINITIONS[c]
-            if
-                def
-                and def.timing
-                and def.timing.window == window_type
-                and (not any_seat_pass or def.timing.any_seat == true)
-                and not (seized and def.timing.any_seat == true)
-            then
-                -- Check filter if present.
-                --
-                -- 🔴 PCALL'D, AND S33 STAGE A3 IS WHY IT HAD TO BECOME SO. An
-                -- author's `timing.filter` is arbitrary code, and this scan now
-                -- runs INSIDE the open-window span (A3 hoisted `_open_reaction`
-                -- above it so the scan and the walk read the same window). A
-                -- throw here used to unwind before that assignment; now it would
-                -- unwind past `deliver`, leaving `_open_reaction` SET for the
-                -- rest of the game -- which keeps the proactive cast door
-                -- unlocked for that window forever, exactly the state
-                -- `Spells.can_play_spell`'s reaction-only gate exists to close.
-                --
-                -- A throw is treated as "does not pass", which is the same
-                -- direction `can_play_spell` takes for a throwing filter: the
-                -- safe answer for a gate is to refuse.
-                local passes_filter = true
-                if def.timing.filter then
-                    local ok_filter, verdict = pcall(def.timing.filter, context)
-                    passes_filter = ok_filter and verdict and true or false
-                end
-                -- Check echo cost
-                local cost = Spells.get_echo_cost(responder, c)
-                -- S32 Stage C: and then that it could actually DO something.
-                -- Last of the three, because it is the only one that reads the
-                -- board -- there is no point probing a pile for a card the seat
-                -- cannot afford or whose window this is not.
-                -- S72 (E4): affordable in echo, OR payable by the active Soul
-                -- Sacrifice bearer -- the same reading Spells.can_play_spell takes.
-                -- S77: or within reach of the responder's Catalyst bearers --
-                -- the one reading, Spells.cast_cost_affordable (S204: Syphon
-                -- and Harvest too, read for this card).
-                local affordable = State.players[responder].echo >= cost
-                if not affordable and Spells.cast_cost_affordable then
-                    affordable = Spells.cast_cost_affordable(responder, cost, c)
-                elseif not affordable and Spells.soul_sacrifice_unit then
-                    affordable = Spells.soul_sacrifice_unit(responder, cost) ~= nil
-                end
-                if
-                    passes_filter
-                    and affordable
-                    and SpellsSwift.is_reaction_live(c, window_type, context, responder)
-                then
-                    listed[c] = (listed[c] or 0) + 1
-                    table.insert(available, c)
-                end
-            end
-        end
-    end
+    -- Scan responder's hand for playable swifts matching this window (S290:
+    -- the scan is SpellsSwift._scan_window_hand, shared with
+    -- SpellsSwift.offers_reaction so a prediction and the window agree).
+    local available = SpellsSwift._scan_window_hand(window_type, context, responder)
 
     if #available == 0 then
         deliver({ responded = false })
@@ -4988,8 +5049,7 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
         player_key = player_key,
         card_name = card_name,
         card_type = card.card_type,
-        -- S224 F-A: no hidden card rides the counters' window (Spells.public_targets).
-        targets = Spells.public_targets(targets),
+        -- S289 (December 2026 FAQ pp27-29): no targets in the counter window (Spells.play_spell).
     }
 
     -- S276 (owner ruling 2026-12-21): after the reactions and the counter
@@ -5511,6 +5571,108 @@ end
 ---@type table<string, boolean>
 SpellsSwift.ACTIVATION_START_SWIFTS = { ["Brutal Outburst"] = true }
 
+---S289 fix round: would the `on_activation_start` handler `h` act on `unit_id`'s activation (the gate its body runs
+---first)? Read for the sources whose gate is known; every other handler counts as acting (never skip wrongly).
+---Inline flags and latches (Dash / Single Minded's set_flag, an aura's AP cap, Runefold Acquisition's mark, Stone's
+---Dominance's latch) carry no order stake (S71: they stay inline, never a queued trigger) and do not count.
+---@param h table an Events handler entry
+---@param unit_id string
+---@param unit table
+---@return boolean
+local function _activation_start_handler_acts(h, unit_id, unit)
+    local sid = h.source_id
+    if type(sid) ~= "string" then
+        return true
+    end
+    -- the observers (the game log, the agent's journal) act on nothing
+    if
+        (GameLog and sid == GameLog.SOURCE)
+        or (AgentView and AgentView.JOURNAL_SOURCE and sid == AgentView.JOURNAL_SOURCE)
+    then
+        return false
+    end
+    local eff = EffectRegistry and EffectRegistry._effects and EffectRegistry._effects[sid]
+    local def = eff and Templates and Templates.DEFINITIONS and Templates.DEFINITIONS[eff.skill_name]
+    if type(def) == "table" then
+        local lvl = tonumber(eff.level) or 0
+        if def.type == "on_activate" then
+            return eff.unit_id == unit_id
+                and lvl > 0
+                and (def.effect == "recover_health" or def.effect == "self_damage")
+        elseif def.type == "on_activate_aura" then
+            if def.effect == "cap_ap" or lvl <= 0 then
+                return false
+            end
+            if not Templates.on_activate_aura_reaches then
+                return true
+            end
+            local ok, reaches = pcall(Templates.on_activate_aura_reaches, eff, def, unit_id)
+            return (not ok) or reaches == true
+        elseif def.type == "unleash" then
+            local bearer = State.units[eff.unit_id]
+            return eff.unit_id ~= unit_id and bearer ~= nil and bearer.owner == unit.owner
+        elseif def.type == "command_beast" or def.type == "stance" then
+            return eff.unit_id == unit_id
+        end
+        return true
+    end
+    local function seat_of(prefix)
+        if sid:sub(1, #prefix) == prefix then
+            return sid:sub(#prefix + 1)
+        end
+        return nil
+    end
+    if seat_of("legacy:runefold_acquisition_start:") or h.description == "Stone's Dominance (latch)" then
+        return false
+    end
+    local pk = seat_of("legacy:relentless_surge:")
+    if pk then
+        local p = State.players[pk]
+        return unit.owner == pk and p ~= nil and #(p.hand or {}) > 0
+    end
+    pk = seat_of("legacy:soul_tethering:")
+    if pk then
+        return unit.owner == pk
+    end
+    pk = seat_of("skill:Necrophage:")
+    if pk then
+        return unit.owner == pk and EffectRegistry.has_skill(unit_id, "Necrophage") and true or false
+    end
+    local guid = sid:match("^terrain:(.+):hazardous_activate$")
+    if guid and Terrain and Terrain.is_on_terrain then
+        for _, entry in ipairs(State.terrain_pieces or {}) do
+            if type(entry) == "table" and entry.guid == guid then
+                local ok, on = pcall(Terrain.is_on_terrain, unit_id, entry)
+                if ok and not on then
+                    return false
+                end
+                return not EffectRegistry.has_skill(unit_id, "Flying")
+            end
+        end
+        return true
+    end
+    return true
+end
+
+---S289 fix round (review item 4): will at least one activation-start effect apply when `unit_id` activates now -- the
+---unit's own (Regeneration, Decaying), another unit's (Noxious Fumes, Dire, Bestow Regeneration, Unleash), a legacy's
+---(Relentless Surge, Soul Tethering), terrain's (Hazardous)? Walks the `on_activation_start` handlers; one whose gate
+---is not known counts (SpellsSwift's offer is then raised: never skipped wrongly). Pure read.
+---@param unit_id string
+---@return boolean
+function SpellsSwift.activation_start_effects_apply(unit_id)
+    local unit = State.units[unit_id]
+    if not unit then
+        return false
+    end
+    for _, h in ipairs((Events._handlers and Events._handlers["on_activation_start"]) or {}) do
+        if _activation_start_handler_acts(h, unit_id, unit) then
+            return true
+        end
+    end
+    return false
+end
+
 ---S133: offer `SpellsSwift.ACTIVATION_START_SWIFTS` to each HUMAN seat holding
 ---a castable one -- the ACTIVE seat first, then the other -- through the
 ---existing `proactive_swift_window` decision (context.step =
@@ -5518,6 +5680,16 @@ SpellsSwift.ACTIVATION_START_SWIFTS = { ["Brutal Outburst"] = true }
 ---Actions' activation commit (async arm) after the two activation-start
 ---reaction windows and before `on_activation_start` fires. A bot seat is not
 ---asked here (no chooser hook for this step). `on_done` runs EXACTLY once.
+---S289 (December 2026 FAQ p51, SOUL SACRIFICE + REGENERATION: "When a unit with
+---Soul Sacrifice and Regeneration is activated, can I use Soul Sacrifice to
+---play a Swift spell before resolving Regeneration? A: Yes."; owner: offer ALL
+---of the active player's proactive swifts): the ACTIVE seat is offered every
+---proactive swift it could cast now (SpellsSwift.proactive_window_swifts); the
+---other seat keeps ACTIVATION_START_SWIFTS (Brutal Outburst).
+---S289 fix round (review item 4): the active seat is offered only when at least
+---one activation-start effect will apply to this activation
+---(SpellsSwift.activation_start_effects_apply); with none the order cannot
+---matter, and the same swifts are castable from the action menu a moment later.
 ---@param active_pk string
 ---@param unit_id string the activating unit
 ---@param on_done fun()
@@ -5526,10 +5698,19 @@ function SpellsSwift.offer_activation_start_swifts(active_pk, unit_id, on_done)
         on_done()
         return
     end
+    local applies = SpellsSwift.activation_start_effects_apply(unit_id)
     SpellsSwift.offer_step_swifts({
         step = "activation_start",
         seats = { active_pk, (active_pk == "player1") and "player2" or "player1" },
         names = SpellsSwift.ACTIVATION_START_SWIFTS,
+        -- S289: the active seat, every proactive swift (`true`: no name filter) -- when an activation-start effect
+        -- applies; else nothing (the seat is skipped)
+        names_for = function(seat)
+            if seat == active_pk then
+                return applies and true or {}
+            end
+            return SpellsSwift.ACTIVATION_START_SWIFTS
+        end,
         unit_id = unit_id,
         activation_unit_id = unit_id,
     }, on_done)
@@ -5558,6 +5739,16 @@ end
 ---    and having Necromancy bring nothing to the battlefield? A: Yes." Offered
 ---    to the Necromancy user's opponent between the pick and the deploy
 ---    (effects/skills.lua necromancy resolver), while its Quicken holds.
+---  * enemy_channel -- S289, December 2026 FAQ p25, FOR HATE'S SAKE: "Can I
+---    play and resolve For Hate's Sake before resolving the enemy Channel spell
+---    that triggered it? A: Yes." Offered to the caster's opponent after an
+---    enemy channel's counter window, before the channel resolves
+---    (Spells.play_spell's channel door), while its Quicken holds.
+---  * charge_declared -- S289, same page: "If an enemy declares a charge and For
+---    Hate's Sake makes that charge impossible to perform, does the enemy's
+---    charge end without being performed? A: Yes." Offered to the charger's
+---    opponent once a charge is declared, before its free hits and its move
+---    (Phases.charge_declared_window); the charge is then checked again.
 ---Narrow by design: each FAQ answer names one card, and the engine's
 ---quiet-point door (R-28 / R-9) keeps every other proactive swift out of a
 ---declared-but-unresolved step.
@@ -5566,6 +5757,8 @@ SpellsSwift.STEP_SWIFTS = {
     after_attack_roll = { ["Brutal Outburst"] = true },
     martyrs_blessing = { ["Brutal Outburst"] = true },
     necromancy = { ["Consume Carcass"] = true },
+    enemy_channel = { ["For Hate's Sake"] = true },
+    charge_declared = { ["For Hate's Sake"] = true },
 }
 
 ---S133 / S141: offer `spec.names` (a set) to each seat of `spec.seats` in turn
@@ -5579,7 +5772,8 @@ SpellsSwift.STEP_SWIFTS = {
 ---with no activation (or, given `spec.activation_unit_id`, another unit's), a
 ---decided game, or inside a reaction window / a resolving spell (R-9: no swift
 ---is cast inside another one's resolution here). `on_done` runs EXACTLY once.
----`spec` = { step, seats (string[]), names (set), unit_id?, activation_unit_id?,
+---`spec` = { step, seats (string[]), names (set), names_for? (S289: fun(seat) ->
+---a set, or `true` for every castable proactive swift), unit_id?, activation_unit_id?,
 ---context? (extra plain fields for the decision context),
 ---while_spell_resolves? (S146 R2: the offer opens inside a resolving spell too;
 ---the reaction-window half of R-9 still holds) }.
@@ -5633,8 +5827,12 @@ function SpellsSwift.offer_step_swifts(spec, on_done)
             return
         end
         local available = {}
+        local names = spec.names
+        if spec.names_for then
+            names = spec.names_for(seat)
+        end
         for _, name in ipairs(SpellsSwift.proactive_window_swifts(seat)) do
-            if spec.names and spec.names[name] then
+            if names == true or (type(names) == "table" and names[name]) then
                 table.insert(available, name)
             end
         end

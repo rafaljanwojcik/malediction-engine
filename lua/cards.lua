@@ -2755,7 +2755,7 @@ CARD_DB["Discordant Voice"] = {
 }
 
 CARD_DB["Disembody"] = {
-    ability_text = "As a hit is scored against an ally, treat that hit as a graze. If you do, at the end of this activation that ally may perform a move without provoking retaliation.",
+    ability_text = "As a hit is scored against an ally, that hit becomes a graze. If it does, at the end of this activation that ally may perform a move without provoking retaliation.",
     card_type = "swift",
     echo_cost = 2,
     faction = "Legion of the Fallen",
@@ -2884,7 +2884,7 @@ CARD_DB["Endless Rage"] = {
 }
 
 CARD_DB["Enforce Balance"] = {
-    ability_text = "An opponent must discard one card at a time until they have the same number of cards in hand as you.",
+    ability_text = "An opponent that has more cards in hand than you must discard one card at a time until they have the same number of cards in hand as you.",
     card_type = "swift",
     echo_cost = 3,
     faction = "Order of the Shattered Throne",
@@ -2893,7 +2893,7 @@ CARD_DB["Enforce Balance"] = {
 }
 
 CARD_DB["Entrap the Mind"] = {
-    ability_text = "Pause the current activation and choose a non-Seeker enemy to control. It can use up to 2 AP to perform actions or use its abilities as if it were its own activation. Treat it as an ally while using its actions and abilities. To resume the current activation, return it to its owner's control.",
+    ability_text = "Choose a non-Seeker enemy to control. You may have that unit use up to 2AP to perform actions or use its abilities as if it were its own activation and it is an ally while using its actions and abilities. Then, return that unit to its owner's control.",
     card_type = "channel",
     echo_cost = 6,
     faction = "Legion of the Fallen",
@@ -3368,7 +3368,7 @@ CARD_DB["Heartlock"] = {
 }
 
 CARD_DB["Heartstab Blast"] = {
-    ability_text = "Choose an ally. Deal 3 damage to all units nearby that ally. Push damaged units 2 inches away from it.",
+    ability_text = "Choose an ally. Deal 3 damage to all other units nearby that ally. Push damaged units 2 inches away from it.",
     card_type = "channel",
     echo_cost = 2,
     faction = "Primal Blood",
@@ -5844,7 +5844,7 @@ CARD_DB["Preserved Atrocity"] = {
 }
 
 CARD_DB["Price of Devotion"] = {
-    ability_text = "As an ally would suffer lethal damage, choose another ally within 6 inches to be defeated. Prevent the damage that would be dealt to the original target, and it recovers 5 health.",
+    ability_text = "As an ally would suffer lethal damage, choose another ally within 6 inches to be defeated. If the chosen ally is defeated, prevent the damage that would be dealt to the original target and it recovers 5 health.",
     card_type = "swift",
     echo_cost = 2,
     faction = "Legion of the Fallen",

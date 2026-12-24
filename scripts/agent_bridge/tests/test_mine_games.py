@@ -375,8 +375,8 @@ class LossClass(unittest.TestCase):
         )
 
     def test_an_effect_right_after_a_cast_by_the_casters_side(self):
-        # Heartstab Blast (cards.lua: 'Deal 3 damage to all units nearby that ally. Push damaged units 2 inches away
-        # from it') pushes M5 into Hazardous terrain. The lines: the cast (agent_view.lua AB.spell_cast_line), the
+        # Heartstab Blast (cards.lua: 'Deal 3 damage to all other units nearby that ally. Push damaged units 2 inches
+        # away from it') pushes M5 into Hazardous terrain. The lines: the cast (agent_view.lua AB.spell_cast_line), the
         # spell's damage, the hazard (terrain.lua hazard_line), its damage (AB.damage_source: 'Hazardous terrain').
         # No recorded game has a bare-named effect after a cast; the shapes are the engine's
         def cls(colour, seat):

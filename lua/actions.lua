@@ -438,13 +438,7 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
     -- table, exactly as Combat.apply_damage does: fire_ordered is then a plain
     -- Events.fire and every handler acts inline, as before.
     local function _fire_activation_start()
-        local payload = { unit_id = unit_id, continuations = async_ok and {} or nil }
-        Events.fire_ordered("on_activation_start", payload)
-        if payload.continuations then
-            Events.drain_continuations(payload.continuations, on_windows_closed, "on_activation_start")
-            return
-        end
-        on_windows_closed()
+        Actions._fire_activation_start(unit_id, async_ok, on_windows_closed)
     end
 
     if SpellsSwift and SpellsSwift.check_timing_window then
@@ -455,20 +449,10 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
                     -- activation-start triggers (FAQ BRUTAL OUTBURST: "Can you
                     -- play this spell before resolving effects that trigger
                     -- when you activate a unit (such as the Regeneration
-                    -- ability)? A: Yes.").
-                    if not SpellsSwift.offer_activation_start_swifts then
-                        _fire_activation_start()
-                        return
-                    end
-                    SpellsSwift.offer_activation_start_swifts(unit.owner, unit_id, function()
-                        -- An Outburst that defeated the activating unit: no
-                        -- trigger of a removed unit fires.
-                        if not State.units[unit_id] then
-                            on_windows_closed()
-                            return
-                        end
-                        _fire_activation_start()
-                    end)
+                    -- ability)? A: Yes."). S289 fix round: the offer and the
+                    -- fire are one step (Actions._activation_start_step), which
+                    -- a reload at the offer re-enters.
+                    Actions._activation_start_step(unit_id, on_windows_closed)
                 end)
             end)
             return
@@ -478,6 +462,55 @@ _begin_activation_commit = function(unit_id, async_ok, on_windows_closed)
     end
 
     _fire_activation_start()
+end
+
+---The `on_activation_start` fire of an activation (the one fire site; S71: ordered, and drained on the async arm).
+---@param unit_id string
+---@param async_ok boolean seed a continuations table and drain it (else every handler acts inline)
+---@param on_windows_closed fun() runs once the triggers resolved
+function Actions._fire_activation_start(unit_id, async_ok, on_windows_closed)
+    local payload = { unit_id = unit_id, continuations = async_ok and {} or nil }
+    Events.fire_ordered("on_activation_start", payload)
+    if payload.continuations then
+        Events.drain_continuations(payload.continuations, on_windows_closed, "on_activation_start")
+        return
+    end
+    on_windows_closed()
+end
+
+---S289 fix round (review item 4): the activation-start step of the async arm -- the activation-start swift offer
+---(SpellsSwift.offer_activation_start_swifts), then `on_activation_start`, ordered and drained, then `on_done`.
+---`State.current_activation.start_triggers_pending` marks the step until the fire: the offer is a Flow class A
+---prompt, so a save and reload at it re-enters here (Flow.reenter_from_state) and the triggers (Regeneration,
+---Decaying, ...) fire exactly once -- the flag is cleared at the fire, so a reload later in the drain fires nothing
+---again. An offer whose cast removed the activating unit fires no trigger of it.
+---@param unit_id string the activating unit
+---@param on_done fun()
+function Actions._activation_start_step(unit_id, on_done)
+    local function mark(v)
+        local act = State.current_activation
+        if act and act.unit_id == unit_id then
+            act.start_triggers_pending = v
+        end
+    end
+    local function fire()
+        mark(nil)
+        Actions._fire_activation_start(unit_id, true, on_done)
+    end
+    local unit = State.units[unit_id]
+    if not (unit and SpellsSwift and SpellsSwift.offer_activation_start_swifts) then
+        fire()
+        return
+    end
+    mark(true)
+    SpellsSwift.offer_activation_start_swifts(unit.owner, unit_id, function()
+        if not State.units[unit_id] then
+            mark(nil)
+            on_done()
+            return
+        end
+        fire()
+    end)
 end
 
 ---Is `unit_id` currently compelled by Frenzied to charge before doing
@@ -683,6 +716,16 @@ end
 -- Attack orchestration
 -- =========================================================
 
+---S289: an attack's Devastate / Rend (Templates.attack_riders), or 0 when Templates is not loaded (a spec that loads
+---part of the engine).
+---@return number extra
+local function _attack_riders(attacker_id, target_id, attack_type, result)
+    if Templates and Templates.attack_riders then
+        return Templates.attack_riders(attacker_id, target_id, attack_type, result)
+    end
+    return 0
+end
+
 ---Fire `on_attack_hit_pre_damage` for an attack event and drain any
 ---continuations subscribers attach to it before applying damage. Used by
 ---all attack paths (main, granted, fang) so a Knockback push can resolve
@@ -735,7 +778,9 @@ Actions.fire_pre_damage = _fire_pre_damage
 ---kept: `melee_hits[target]` (Rend's "second melee hit") on a melee hit, and
 ---`hits_scored_against[target]` (Liastrum Discharge) on any hit. A graze, a
 ---crit graze, or no live activation (or a missing table) counts nothing.
----Call it BEFORE the on_attack_resolved fire: Rend reads the counter there.
+---Call it AFTER the hit's damage: Rend (Templates.attack_riders, at the damage
+---site since S289) reads the hits BEFORE this one, so the hit it pays on is the
+---second.
 ---
 ---Rend reads "THIS unit scores a second melee hit", so the melee count is PER
 ---ATTACKER: the activated unit's hits keep the historical `melee_hits[target]`
@@ -829,8 +874,8 @@ end
 
 ---The `opts` for an ordered on_attack_resolved fire: a captured
 ---retaliator becomes a thunk that swings at the attacker -- unless the attacker
----is already gone (its own Recoil, or Devastate ordered first, can kill it
----before a merged retaliation's turn), in which case it just advances. The
+---is already gone (its own Recoil ordered first can kill it before a merged
+---retaliation's turn), in which case it just advances. The
 ---perform_attack / Fang thunk.
 ---@param attacker_id string
 ---@return table
@@ -1380,8 +1425,9 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                     -- to resolve asynchronously (Counterattack, Riposte) append
                                     -- their retaliator unit_id to `retaliators`, and we drain that
                                     -- list below before calling the attack's callback. Since S66
-                                    -- the owned triggers that matter for order (Devastate / Rend /
-                                    -- Recoil / Pull / the on-defeat legacies) QUEUE onto
+                                    -- the owned triggers that matter for order (Recoil / Pull /
+                                    -- the on-defeat legacies; S289: Devastate / Rend are part of
+                                    -- the attack's damage, no longer triggers here) QUEUE onto
                                     -- `continuations` too, and since S71 so does Energy Drain (a
                                     -- heal); only Cleave / Hit and Run (a flag, no order stake)
                                     -- still act inline during the fire.
@@ -1429,8 +1475,8 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                         continuations = {},
                                     }
                                     -- S66 (G3, section 14.4): the ORDERED fire. With two or
-                                    -- more owned triggers (the attacker's Devastate / Rend /
-                                    -- Recoil / Pull, the defender's Counterattack / Riposte,
+                                    -- more owned triggers (the attacker's Recoil / Pull, the
+                                    -- defender's Counterattack / Riposte,
                                     -- a legacy) the initiative seat chooses which side
                                     -- resolves first and each seat orders its own; the
                                     -- captured retaliators then run in that order as
@@ -1658,6 +1704,10 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                     return
                                 end
                                 damage_applied = true
+                                -- S289 (December 2026 FAQ, ATTACK p12): Devastate / Rend are part of
+                                -- this attack's damage (Templates.attack_riders).
+                                result.damage = (result.damage or 0)
+                                    + _attack_riders(attacker_id, target_id, attack_type, result)
                                 local absorber = damage_absorber_id and State.units[damage_absorber_id]
                                 -- S198: a Relentless attacker's damage "cannot be ... absorbed".
                                 if absorber and Combat.is_relentless(attacker_id, target_id) then
@@ -1969,15 +2019,10 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
     end
 
     local declared_ran = false
-    local function _after_attack_declared(attack_ctx)
-        if declared_ran then
-            return
-        end
-        declared_ran = true
-
-        if attack_ctx and attack_ctx.new_target_id and State.units[attack_ctx.new_target_id] then
+    local function _after_redirects(attack_ctx, final_target)
+        if final_target and State.units[final_target] then
             redirected_from = target_id
-            target_id = attack_ctx.new_target_id
+            target_id = final_target
         end
 
         -- S55 / R-S55-1c: the absorb is for THE defender the ally ran to. It is
@@ -2014,6 +2059,22 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
             return
         end
         _attack_after_declared()
+    end
+    local function _after_attack_declared(attack_ctx)
+        if declared_ran then
+            return
+        end
+        declared_ran = true
+        -- S289 (December 2026 FAQ p30): a redirect's declaration opens the window
+        -- again for the new target (Actions.follow_redirects); the attack goes on
+        -- against the last one.
+        if not attack_ctx then
+            _after_redirects(nil, nil)
+            return
+        end
+        Actions.follow_redirects(attack_ctx, async_ok and true or false, function(final_target)
+            _after_redirects(attack_ctx, final_target)
+        end)
     end
 
     if SpellsSwift and SpellsSwift.check_timing_window then
@@ -2286,7 +2347,10 @@ function Actions.open_attack_window(window_type, ctx, on_done)
     -- declared window. The controller counts: Entrap the Mind's unit "is an
     -- ally while using its actions and abilities" (`owner` is the controller).
     -- The roll and hit windows stay open (Brewing Fate, Disembody: "an ally").
-    if window_type == "attack_declared" and type(ctx) == "table" then
+    -- S289 (December 2026 FAQ p30): a REDIRECTED declaration (`ctx.redirected`) is
+    -- answered by the new target's owner whoever it is -- the declaration was made
+    -- by the seat that played Shifting Winds (Actions.follow_redirects).
+    if window_type == "attack_declared" and type(ctx) == "table" and not ctx.redirected then
         local a = State.units[ctx.attacker_id]
         local t = State.units[ctx.target_id]
         if a and t and a.owner ~= nil and a.owner == t.owner then
@@ -2372,6 +2436,57 @@ local function _attack_window(window_type, ctx, on_done)
     go()
 end
 
+---S289 (December 2026 FAQ p30, SHIFTING WINDS: "After a ranged attack is
+---redirected through Shifting Winds, can I play another Shifting Winds in
+---response to the declaration of the attack's new target? A: Yes."; owner: the
+---new target's owner may play it, measured from the new target, the card's
+---normal condition). After an `attack_declared` window whose answer redirected
+---the attack (`ctx.new_target_id`), the declaration of the new target opens the
+---window again for it (`redirected = true`: the new target's owner answers, the
+---same-owner gate does not apply, and only Shifting Winds is offered --
+---SpellsSwift.check_timing_window), again after each further redirect.
+---`on_done(target_id)`: the attack's final target (`ctx.new_target_id`'s when no
+---redirect landed, nil when none). With `async` false the windows are opened
+---synchronously (the sync attack path), and `on_done` runs before the return.
+---@param ctx table the first window's context
+---@param async boolean
+---@param on_done fun(target_id: string|nil)
+function Actions.follow_redirects(ctx, async, on_done)
+    local first = ctx and ctx.new_target_id
+    if not (first and State.units[first]) then
+        on_done(nil)
+        return
+    end
+    local seen = { [ctx.target_id or ""] = true }
+    local function step(cur)
+        seen[cur] = true
+        local rctx = {
+            attacker_id = ctx.attacker_id,
+            target_id = cur,
+            attack_type = ctx.attack_type,
+            redirected = true,
+        }
+        local function after()
+            local nxt = rctx.new_target_id
+            if nxt and State.units[nxt] and not seen[nxt] then
+                step(nxt)
+                return
+            end
+            -- (a redirect back onto a unit this attack already named ends the chain there)
+            on_done((nxt and State.units[nxt]) and nxt or cur)
+        end
+        if async then
+            _attack_window("attack_declared", rctx, after)
+        else
+            if SpellsSwift and SpellsSwift.check_timing_window then
+                Actions.open_attack_window("attack_declared", rctx)
+            end
+            after()
+        end
+    end
+    step(first)
+end
+
 ---The `attack_declared` window. `on_done(target_id, absorber_id)`: the
 ---defender after a Shifting Winds redirect (July 2026 FAQ p23: the new target
 ---need not be in range or LoS; the attack goes on against it), and a Rush of
@@ -2383,10 +2498,21 @@ end
 function Actions.attack_declared_then(attacker_id, target_id, attack_type, on_done)
     local ctx = { attacker_id = attacker_id, target_id = target_id, attack_type = attack_type }
     _attack_window("attack_declared", ctx, function()
-        local tid = target_id
-        if ctx.new_target_id and State.units[ctx.new_target_id] then
-            tid = ctx.new_target_id
-        end
+        -- S289: a redirect's declaration opens the window again (Actions.follow_redirects)
+        Actions.follow_redirects(ctx, true, function(redirected)
+            Actions._attack_declared_settle(ctx, target_id, redirected, on_done)
+        end)
+    end)
+end
+
+---S289: the end of Actions.attack_declared_then, after the redirects (if any) were answered.
+---@param ctx table the first window's context
+---@param target_id string the declared target
+---@param redirected string|nil the final target of the redirects
+---@param on_done fun(target_id: string, absorber_id: string|nil)
+function Actions._attack_declared_settle(ctx, target_id, redirected, on_done)
+    do
+        local tid = redirected or target_id
         local absorber = nil
         if ctx.damage_absorber_id and State.units[ctx.damage_absorber_id] then
             if ctx.absorb_for_id == tid then
@@ -2399,7 +2525,7 @@ function Actions.attack_declared_then(attacker_id, target_id, attack_type, on_do
             end
         end
         on_done(tid, absorber)
-    end)
+    end
 end
 
 ---The `after_attack_roll` window. `on_done(die_value, acc_bonus)`: Fortune's
@@ -2763,8 +2889,8 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                 -- nothing defers.
                 local function _after_defeat(defeated)
                     -- `continuations` carries async on_attack_resolved sub-flows
-                    -- (Tempest Scepter's per-path die rolls, Pull's prompt, Devastate /
-                    -- Rend / Recoil's pipeline damage), drained before the caller's
+                    -- (Tempest Scepter's per-path die rolls, Pull's prompt, Recoil's
+                    -- pipeline damage), drained before the caller's
                     -- callback exactly as Actions.perform_attack does (:762, :794-812).
                     -- Without the table every deferred subscriber takes its inline
                     -- fallback, which raises a prompt one statement before the callback
@@ -2877,6 +3003,8 @@ function Actions._free_attack_roll(unit_id, target_id, attack_type, opts, callba
                         -- Protection (:868) early-return — no reactive save could ever fire
                         -- against a free attack. S160: a Rush of Salvation absorber
                         -- takes the damage (Actions.apply_attack_damage).
+                        -- S289: Devastate / Rend are part of the attack's damage (Templates.attack_riders).
+                        result.damage = (result.damage or 0) + _attack_riders(unit_id, target_id, attack_type, result)
                         Actions.apply_attack_damage(unit_id, target_id, k.absorber_id, result, {
                             source = "attack",
                             source_unit_id = unit_id,
@@ -3379,6 +3507,9 @@ local function _granted_action_attack_declared(unit_id, target_id, attack_type, 
                             end
 
                             -- S160: a Rush of Salvation absorber takes the damage.
+                            -- S289: Devastate / Rend are part of the attack's damage (Templates.attack_riders).
+                            result.damage = (result.damage or 0)
+                                + _attack_riders(unit_id, target_id, attack_type, result)
                             Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                 source = "attack",
                                 source_unit_id = unit_id,
@@ -3610,6 +3741,29 @@ function Actions._granted_charge(unit_id, target_id, destination, refund, callba
     if act_now and act_now.unit_id == unit_id then
         act_now.charged_this_activation = true
     end
+    -- S289 (December 2026 FAQ p25): the granted charge is declared; For Hate's
+    -- Sake may answer it, and a charge it makes impossible ends without being
+    -- performed (the grant stays spent, as for a charger a free hit stops).
+    Phases.charge_declared_window(unit_id, target_id, land, function(outcome, arg)
+        if outcome == "dead" then
+            finish({ valid = true, cancelled = true, reason = "charger defeated" })
+            return
+        end
+        if outcome == "impossible" then
+            finish({ valid = true, cancelled = true, reason = "charge impossible: " .. tostring(arg) })
+            return
+        end
+        Actions._granted_charge_run(unit_id, target_id, arg, finish)
+    end)
+end
+
+---S289: the granted charge's run (split out of Actions._granted_charge so the
+---`charge_declared` step can sit between the declaration and the run).
+---@param unit_id string
+---@param target_id string
+---@param land table Phases._charge_landing's valid result
+---@param finish function the charge's one-shot terminal
+function Actions._granted_charge_run(unit_id, target_id, land, finish)
     Phases._charge_run(unit_id, target_id, land.dest, {
         -- Not the activation's own action: the nested-safe yield that owns its
         -- hand-off (the reactive charge's; Phases._charge_run), and the
@@ -3849,6 +4003,12 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
                 return false
             end
             if not P._skill_needs_target(skill_def) then
+                return true
+            end
+            -- S288: Spell Recall in an Entrap the Mind grant (grant_refusal let it through): its targets are a
+            -- spell and a discard owner (plus the recalled spell's own answers), not units; the resolver checks
+            -- them (the card in that discard, its rank, not reaction-only), as on the action menu's door.
+            if skill_def.target_filter == "discard_spell" then
                 return true
             end
             if not (P._get_valid_skill_targets and P._skill_answer_refusal) then
@@ -4411,8 +4571,8 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                     -- advance-on-failure drain: it pcalls each entry and, on
                                     -- failure, calls resolve_continuations(index + 1, after_fn)
                                     -- again. A continuation that chains forward INLINE (calls
-                                    -- done() immediately, as Tempest Scepter / Pull / Devastate /
-                                    -- Rend / Recoil all do) therefore runs this terminal from
+                                    -- done() immediately, as Tempest Scepter / Pull / Recoil
+                                    -- all do) therefore runs this terminal from
                                     -- inside that pcall -- so a throw anywhere downstream of
                                     -- callback() (UI_Engine.update, Phases._prompt_action,
                                     -- Phases._action_after_activation) is swallowed and the drain
@@ -4492,6 +4652,9 @@ function Actions.use_fang(unit_id, target_id, attack_type, callback)
                                 -- damage (a Rush of Salvation absorber takes it).
                                 Actions.hit_scored_then(unit_id, target_id, attack_type, result, nil, function()
                                     _fire_pre_damage(pre_event, function()
+                                        -- S289: Devastate / Rend are part of the attack's damage.
+                                        result.damage = (result.damage or 0)
+                                            + _attack_riders(unit_id, target_id, attack_type, result)
                                         Actions.apply_attack_damage(unit_id, target_id, absorber_id, result, {
                                             source = "attack",
                                             source_unit_id = unit_id,

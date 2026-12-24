@@ -608,7 +608,8 @@ describe("S274 G: a Spirit in its Last Wail; the bot's own answer", function()
         assert.are.equal(1, p.n, AV.json(p))
     end)
 
-    it("V8c. a Spirit asked at 0 health (a damage kill) is read at 1: 'hp 1: LETHAL' for a free hit first", function()
+    -- S289 (December 2026 FAQ p26, IHRENIV; owner: the action continues): was "'hp 1: LETHAL' for a free hit first".
+    it("V8c. a Spirit acting through Last Wail: a free hit first is not lethal (it is not defeated again)", function()
         card_unit("w", "player1", { 0, 1, 0 }, GREED, 0)
         card_unit("e1", "player2", { 1.6, 1, 0 }, RAIDER)
         card_unit("e2", "player2", { -8, 1, 0 }, MASHR)
@@ -617,19 +618,20 @@ describe("S274 G: a Spirit in its Last Wail; the bot's own answer", function()
         local AV = view("player1")
         local ans = AV.attack_answers("w", "e2", "ranged")
         assert.is_table(ans, "PRECONDITION: the free hit is named")
-        assert.is_true(ans.lethal, AV.json(ans))
-        assert.truthy(ans.text:find(AV.code("w") .. " hp 1: LETHAL", 1, true), ans.text)
+        assert.is_falsy(ans.lethal, AV.json(ans))
+        assert.truthy(ans.text:find("cannot defeat it again", 1, true), ans.text)
     end)
 
-    it("Last Wail words. the prompt and the DEFEATED row: a free hit BEFORE its action ends it", function()
+    -- S289 (December 2026 FAQ p26; owner): was "a free hit BEFORE its action ends it".
+    it("Last Wail words. the prompt and the DEFEATED row: a free hit BEFORE its action does not end it", function()
         card_unit("w", "player1", { 0, 1, 0 }, GREED, 1)
         card_unit("e", "player2", { 8, 1, 0 }, MASHR)
         wail_pending("w")
         local AV = view("player1")
         local d = State.pending_decision
         local info = AV.CHOICE_INFO.last_wail({ pk = "player1" }, d, d.context)
-        local want = "a free hit BEFORE its action (a ranged attack while engaged, a move or charge away) that defeats "
-            .. "it ends it with no action"
+        local want = "a free hit BEFORE its action (a ranged attack while engaged, a move or charge away) leaves it at "
+            .. "1 health and it finishes the action and its attack"
         assert.truthy(info:find(want, 1, true), info)
         -- acting through it (legacies.lua's grant { last_wail = true, unit_id } in its sub-activation)
         State.pending_decision = nil

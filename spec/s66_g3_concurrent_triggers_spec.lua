@@ -783,7 +783,11 @@ describe("S66 G3 -- concurrent triggers", function()
             Combat._die_override_persist = true
         end
 
-        it("C1. perform_attack: Devastate vs Counterattack -> the side prompt; attacker first kills first", function()
+        -- S289 (December 2026 FAQ, ATTACK p12; owner): Devastate is part of the attack's damage
+        -- (Templates.attack_riders), no longer an on_attack_resolved trigger ordered against Counterattack. Was: C1
+        -- "the side prompt; attacker first kills first", C2 "defender first -> the retaliation swings, then Devastate
+        -- kills".
+        it("C1. perform_attack: Devastate rides the crit -- no side prompt; the defender dies to the attack", function()
             devastate_vs_counterattack()
             local seen = {}
             State._decision_auto_resolver = function(entry)
@@ -798,36 +802,31 @@ describe("S66 G3 -- concurrent triggers", function()
                 done = res
             end)
             assert.is_truthy(done, "the attack callback ran")
-            local side
             for _, e in ipairs(seen) do
-                if e.type == "concurrent_trigger_side" then
-                    side = e
-                end
+                assert.are_not.equal("concurrent_trigger_side", e.type, "no side prompt")
             end
-            assert.is_truthy(side, "the side prompt was raised")
-            assert.are.equal("player1", side.player_key)
-            assert.are.equal("on_attack_resolved", side.context.event)
-            assert.are.equal("Devastate — Thundersteps", side.context.sides[1].labels[1])
-            assert.are.equal("Counterattack — Auric Evenhand", side.context.sides[2].labels[1])
-            assert.is_nil(State.units.A, "Devastate landed first and killed the defender")
+            assert.is_nil(State.units.A, "the crit with Devastate's 3 killed the defender")
             assert.are.equal(20, State.units.T.health, "no retaliation reached the attacker")
         end)
 
-        it("C2. perform_attack: defender first -> the retaliation swings, then Devastate kills", function()
-            devastate_vs_counterattack()
-            State._decision_auto_resolver = function(entry)
-                if entry.type == "concurrent_trigger_side" then
-                    return "player2"
+        it(
+            "C2. perform_attack: a defender that survives the crit with Devastate counterattacks (no order asked)",
+            function()
+                devastate_vs_counterattack()
+                State.units.A.health = 20
+                local sides = 0
+                State._decision_auto_resolver = function(entry)
+                    if entry.type == "concurrent_trigger_side" then
+                        sides = sides + 1
+                        return "player2"
+                    end
+                    return {}
                 end
-                return {}
+                Actions.perform_attack("T", "A", "melee", function() end)
+                assert.are.equal(0, sides)
+                assert.is_true(State.units.T.health < 20, "the retaliation swung: attacker hp " .. State.units.T.health)
             end
-            Actions.perform_attack("T", "A", "melee", function() end)
-            assert.is_nil(State.units.A, "Devastate still killed the defender")
-            assert.is_true(
-                State.units.T.health < 20,
-                "the retaliation swung first: attacker hp " .. State.units.T.health
-            )
-        end)
+        )
 
         it("C3. perform_attack with a single trigger raises no side prompt (control)", function()
             unit("T", "player1", {

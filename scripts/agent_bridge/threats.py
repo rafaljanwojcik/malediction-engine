@@ -95,7 +95,7 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bperforms? an action of up to \d ?AP\b",
         r"\bperform an action that costs up to \d ?AP\b",
         r"\bperforms that same action or ability\b",
-        r"\bchoose a non-Seeker enemy to control\b",
+        r"\b[Cc]hoose a non-Seeker enemy to control\b",  # S288: the errata text starts with it
     ),
     # an attack outside the usual one per action: a free or granted attack, several attacks in one action, an attack
     # outside its activation, a refresh (it activates again), a retaliation (Counterattack, Riposte: owner 2026-12-20)
@@ -113,7 +113,7 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\bperforms? an action of up to \d ?AP\b",
         r"\bperform an action that costs up to \d ?AP\b",
         r"\bperforms that same action or ability\b",
-        r"\bchoose a non-Seeker enemy to control\b",
+        r"\b[Cc]hoose a non-Seeker enemy to control\b",  # S288: the errata text starts with it
     ),
     # a unit of the agent's moved by the enemy: pushed, pulled, placed or swapped; a husk moved from under it; or the
     # unit itself taken over and moved with its own actions (owner, 2026-12-20)
@@ -124,7 +124,7 @@ PATTERNS: dict[str, tuple[str, ...]] = {
         r"\b[Pp]lace a unit anywhere within \d+ inches\b",
         r"\b[Ss]wap the positions of two units\b",
         r"\b[Pp]lace the chosen husk\b",
-        r"\bchoose a non-Seeker enemy to control\b",
+        r"\b[Cc]hoose a non-Seeker enemy to control\b",  # S288: the errata text starts with it
     ),
     # a unit of the agent's exhausted by the enemy: it loses its activation this round (never "exhaust this unit", a
     # unit's own cost, and never "Its owner may exhaust", which the side it hits chooses)

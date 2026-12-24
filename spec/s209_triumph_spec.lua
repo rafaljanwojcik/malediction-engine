@@ -830,7 +830,10 @@ describe("S209 TW-FA -- the hand card never rides the counters' window", functio
         local d = State.pending_decision
         assert.are.equal("swift_reaction", d and d.type, chat())
         assert.are.equal("player2", d.player_key)
-        assert.are.same({ "m", Spells.HIDDEN_CARD }, d.context.trigger_context.targets)
+        assert.is_nil(
+            d.context.trigger_context.targets,
+            "S289 (December 2026 FAQ pp27-29): no targets in the counter window"
+        )
         State.resolve_decision("decline")
         assert.is_nil(State.units.m, chat())
         assert.are.equal(1, #units_named("player1", SHAMAN), chat())

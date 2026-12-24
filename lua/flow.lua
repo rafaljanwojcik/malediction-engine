@@ -127,6 +127,9 @@ Flow.CLASS = {
     pull_decision = "B",
     concurrent_trigger_order = "B",
     concurrent_trigger_side = "B",
+    -- S290: raised inside a defeat (before on_unit_defeated, or before Last
+    -- Wail's offer); a reload loses it with the rest of that defeat's prompts.
+    defeat_effect_order = "B",
     jinx_discard = "B", -- on_unit_defeated: the zero-health sweep (Q5: suppressed)
     -- Q2: raised pre-damage on on_damage_about_to_be_dealt; the hit is never
     -- applied, so the bearer survives un-exhausted (not a §5.1 defeat).
@@ -262,6 +265,9 @@ Flow.STEP_CLASS = {
     after_attack_roll = "B",
     martyrs_blessing = "B",
     necromancy = "B",
+    -- S289 (December 2026 FAQ p25, For Hate's Sake): before an enemy channel resolves; at a charge's declaration
+    enemy_channel = "B",
+    charge_declared = "B",
 }
 
 ---The census class of a decision: its type's, refined by a step-class.
@@ -933,7 +939,13 @@ function Flow.reenter_from_state(record)
         if act then
             local au = State.units[act.unit_id]
             local owner = (au and au.owner) or State.active_player
-            if act.free_melee_attack then
+            if act.start_triggers_pending and au and Actions and Actions._activation_start_step then
+                -- S289 fix round: saved at the activation-start offer, before the activation-start triggers fired:
+                -- the step again (the offer, then the triggers, once), then the activation goes on.
+                Actions._activation_start_step(act.unit_id, function()
+                    _resume_activation(owner)
+                end)
+            elseif act.free_melee_attack then
                 -- R5: whatever the record (a B prompt lost mid-attack, none at
                 -- all). The flag is written only for the active unit
                 -- (templates.lua), and left to the menu it would be granted by
@@ -984,6 +996,7 @@ local LOST_WHAT = {
     overwatch = "Overwatch shot",
     concurrent_trigger_order = "trigger order",
     concurrent_trigger_side = "trigger order",
+    defeat_effect_order = "effect order",
     action_select_spell_target = "spell cast",
     soul_sacrifice = "spell cast",
     catalyst = "spell cast",

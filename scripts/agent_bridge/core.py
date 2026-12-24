@@ -102,6 +102,9 @@ HAND_GATED_FALLBACK = (
     # round 12b (review9 S2): the opponent's Liastrum Transmuter opens only with a spell in hand the discount makes
     # castable (the Lua side's AB.HAND_GATED has it too)
     "liastrum_transmuter",
+    # S290 (December 2026 FAQ p51): the order of two players' effects on one defeat, asked only while the seat holds
+    # Back for More or a spell for Liastrum Transmuter (the Lua side's AB.HAND_GATED has it too)
+    "defeat_effect_order",
 )
 LUA_VIEW = ROOT / "lua" / "agent_view.lua"
 
@@ -883,6 +886,9 @@ PROMPT_HELP = {
     "Relentless Surge in it, 'legacy relentless_surge never' settles it too: the other trigger goes first)",
     "concurrent_trigger_side": "abilities of both sides triggered at once (you hold initiative): choose whose resolve "
     "first",
+    # S290 (December 2026 FAQ p51)
+    "defeat_effect_order": "one defeat triggered your effect and the enemy's (you hold initiative): choose whose "
+    "resolves first",
     "essence_burst": "Essence Burst (legacy): choose the engaged enemy that suffers the healing spell's cost as damage",
     "soul_sacrifice": "Soul Sacrifice: pay this spell's cost with the bearer's health, or with echo",
     "catalyst": "Catalyst: exhaust the bearer to make this cast 2 echo cheaper, or do not",

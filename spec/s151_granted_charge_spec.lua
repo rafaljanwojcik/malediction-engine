@@ -562,7 +562,9 @@ describe("S151 -- Last Wail", function()
         assert.is_nil(State.units.sp, "the spirit is removed after its action")
     end)
 
-    it("W2. a free hit that defeats the spirit mid-charge ends the action: no second Last Wail, one defeat", function()
+    -- S289 (December 2026 FAQ p26, IHRENIV follow-up; owner: the action continues): was "the free hit ends the
+    -- action, the charge attack never runs". The free hit does not defeat the spirit again; it finishes its charge.
+    it("W2. a free hit at the spirit mid-charge does not defeat it again: the charge and its attack go on", function()
         wail_board()
         local wails, defeats, grant_prompts = 0, 0, 0
         Events.on("on_unit_defeated", function(p)
@@ -590,10 +592,10 @@ describe("S151 -- Last Wail", function()
             calls = calls + 1
         end)
         assert.are.equal(1, wails, "Last Wail asked once")
-        assert.are.equal(1, grant_prompts, "the dead spirit is never prompted again")
+        assert.are.equal(1, grant_prompts, "one action")
         assert.are.equal(1, defeats, "defeated once")
         assert.is_nil(State.units.sp)
-        assert.are.equal(6, State.units.t2.health, "the charge attack never ran")
+        assert.are.equal(6 - 4, State.units.t2.health, "the charge attack ran (POW 4)")
         assert.is_false(Legacies._last_wail_active)
         assert.are.equal(1, calls, "the killing attack's terminal ran once")
         local gained = (State.players.player2.mastery or 0) - mastery_before
