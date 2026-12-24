@@ -3980,3 +3980,15 @@ What the agent's view says differently (`lua/agent_view.lua`; rulings in `docs/d
   Shifting Winds of yours may redirect it again, 6 inches from this target" (FAQ p30).
 - **Two new swift steps**: "the enemy's channel is paid and past its counter window, before it resolves" and "an enemy
   declared a charge, before it moves; a charge you make impossible ends" (For Hate's Sake, FAQ p25).
+
+## December 2026 FAQ, batch 3: the ordering prompt and view text (S290)
+
+- **New prompt `defeat_effect_order`** (FAQ p51: one defeat triggered your effect and the enemy's, you hold the
+  initiative): two rows, each saying what the order means -- "Back for More first: your Back for More window opens
+  first (the unit you bring back stands in the defeated unit's place when the enemy's Death Throes then deals its
+  damage)" / "Death Throes first: ...", or the Liastrum Transmuter / Last Wail pair; the answer is the seat whose
+  effect goes first. Hand-gated (`AB.HAND_GATED`, `scripts/agent_bridge/core.py` `HAND_GATED_FALLBACK`): the opponent's
+  answer is never told. ASKED text in `core.py`.
+- **Trample Through**: the "NO legal point ... passes over" note names the resolver's swept-base test (a unit counts
+  when the shifting base crosses any part of its base), no longer a 0.5" line (batch 1, FAQ p32).
+

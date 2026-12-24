@@ -3267,6 +3267,110 @@ function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
     return true
 end
 
+---S290: the seat that defeats `unit_id` -- the killer unit's owner, else
+---(S236, owner's ruling 2026-12-10) the casting seat of the spell whose damage
+---took it to 0 when no unit is the killer. Read, never cleared (process_defeat
+---clears `_lethal_caster` itself). `no_spell` (a reload settle) skips the spell
+---reading, as process_defeat always has.
+---@param unit_id string
+---@param killer_id string|nil
+---@param no_spell boolean|nil
+---@return string|nil
+function Combat.defeat_killer_owner(unit_id, killer_id, no_spell)
+    local killer_owner = killer_id and State.units[killer_id] and State.units[killer_id].owner or nil
+    local lethal_peek = Combat._lethal_ctx[unit_id]
+    if
+        killer_id == nil
+        and killer_owner == nil
+        and not no_spell
+        and type(lethal_peek) == "table"
+        and lethal_peek.source == "spell"
+    then
+        killer_owner = Combat._lethal_caster[unit_id]
+    end
+    return killer_owner
+end
+
+---S290 (December 2026 FAQ p51, DEATH THROES + BACK FOR MORE and IHRENIV +
+---LIENA, WHO DREAMS: "does the player with initiative determine which player's
+---effect resolves first? A: Yes."): ask the initiative seat `opts.seat`, whose
+---effect `opts.own_effect` and the other seat's `opts.other_effect` were both
+---triggered by the defeat of `opts.unit_id`, which resolves first. Raised only
+---by the two callers that found both effects available (Combat.process_defeat:
+---Death Throes + Back for More; Legacies._last_wail_run: Last Wail + Liastrum
+---Transmuter), and never for a bot seat (they keep today's order themselves).
+---`on_first(seat)` runs exactly once with the seat whose effect goes first: the
+---answer when it names `opts.seat`, else -- the other seat, a refused prompt,
+---anything else -- the other seat (today's order). The own effect is gated by a
+---card in the asking seat's hand, so nothing here is said in the public chat
+---(the HUD prompt is the seat's own; the other seat sees the generic wait).
+---@param opts table { seat, unit_id, card_name, own_effect, other_effect }
+---@param on_first fun(seat: string)
+function Combat.ask_defeat_effect_order(opts, on_first)
+    local seat = opts.seat
+    local other = (seat == "player1") and "player2" or "player1"
+    local answered = false
+    local function answer(choice)
+        if answered then
+            return
+        end
+        answered = true
+        -- `~= nil` first: a resolver that returns nothing hands a MoonSharp void to type()
+        local pick = choice ~= nil and type(choice) == "table" and choice.player_key or choice
+        on_first((pick == seat) and seat or other)
+    end
+    State.enqueue_decision({
+        type = "defeat_effect_order",
+        player_key = seat,
+        context = {
+            unit_id = opts.unit_id,
+            card_name = opts.card_name,
+            own_effect = opts.own_effect,
+            other_effect = opts.other_effect,
+            other_player = other,
+            default_first = other,
+        },
+        callback = answer,
+        on_refused = function()
+            answer(nil)
+        end,
+    })
+end
+
+---S290: is the defeat of `unit` one where Death Throes (the dying unit's, its
+---owner's effect) and Back for More (the initiative seat's swift in the
+---`enemy_defeated` window) are both available, with the initiative seat the
+---Back for More holder? Only then is the order asked (Combat.process_defeat):
+---the window must really offer the card (SpellsSwift.offers_reaction: hand,
+---echo, a Fallen unit to bring back, the seat's reaction prompts on). When the
+---initiative seat owns the Death Throes unit the question would tell it the
+---other hand, so it is not asked (today's order; docs/decisions.md, the open
+---question). A bot initiative seat keeps today's order.
+---@param unit_id string
+---@param unit table
+---@param window_context table the enemy_defeated window's context
+---@return string|nil seat the initiative seat to ask
+function Combat.death_throes_back_for_more(unit_id, unit, window_context)
+    local seat = State.initiative
+    if seat ~= "player1" and seat ~= "player2" then
+        return nil
+    end
+    if unit.owner == seat or (State.bot_picks and State.bot_picks(seat)) then
+        return nil
+    end
+    local ok, lv = pcall(EffectRegistry.has_skill, unit_id, "Death Throes")
+    if not ok or not lv or (tonumber(lv) or 0) <= 0 then
+        return nil
+    end
+    if not (SpellsSwift and SpellsSwift.offers_reaction) then
+        return nil
+    end
+    if not SpellsSwift.offers_reaction("Back for More", "enemy_defeated", window_context, seat) then
+        return nil
+    end
+    return seat
+end
+
 ---Process a unit defeat: remove model, award mastery, handle seeker/relic.
 ---When on_complete is supplied the defeat is async-capable: an on-defeat handler
 ---(Death Throes) may open a deferred prompt (a neighbor's Persist / Protection),
@@ -3396,24 +3500,14 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     -- for the killer and removes it from State.units before this victim's
     -- handlers fire). killer_id is nil for an environmental/terrain death,
     -- in which case killer_owner stays nil -- callers must not throw on that.
-    local killer_owner = killer_id and State.units[killer_id] and State.units[killer_id].owner or nil
     -- S236 (owner's ruling 2026-12-10): a SPELL kill with no unit as the
     -- killer -- the casting seat defeated it (Combat._lethal_caster). Only the
     -- seat: killer_id stays nil, so mastery (always the defeated unit's
     -- opponent), Reaper's Edge and every "this unit defeats" trigger, which
-    -- read killer_id, are unchanged.
-    local spell_caster = Combat._lethal_caster[unit_id]
+    -- read killer_id, are unchanged. (S290: one reading, Combat.defeat_killer_owner,
+    -- which Last Wail's door also asks before the defeat starts.)
+    local killer_owner = Combat.defeat_killer_owner(unit_id, killer_id, reload_settle)
     Combat._lethal_caster[unit_id] = nil
-    local lethal_peek = Combat._lethal_ctx[unit_id]
-    if
-        killer_id == nil
-        and killer_owner == nil
-        and not reload_settle
-        and type(lethal_peek) == "table"
-        and lethal_peek.source == "spell"
-    then
-        killer_owner = spell_caster
-    end
 
     -- Track defeated allies for Death Undone spell
     local already_listed = false
@@ -3994,6 +4088,21 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
     -- dock. Back for More TRANSFERS it off `unit.attachments` inside the window,
     -- which is what stops _after_defeat_window from also sending it to the deck
     -- bottom and spawning a husk for a relic that never hit the ground.
+    -- S290: the window's context, one shape for both places it opens.
+    local function _defeat_window_context()
+        return {
+            unit_id = unit_id,
+            card_name = card_name,
+            owner = owner,
+            position = unit.position,
+            killer_id = killer_id,
+            attachments = unit.attachments,
+        }
+    end
+    -- S290 (December 2026 FAQ p51, DEATH THROES + BACK FOR MORE): the window
+    -- already opened ahead of on_unit_defeated, because the initiative seat put
+    -- its Back for More first; the finalize then does not open it again.
+    local window_done = false
     local finalized = false
     local function _finalize_defeat()
         if finalized then
@@ -4002,19 +4111,12 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         finalized = true
         -- S68 Q5: a reload settle skips the window (ruling 2: it closes
         -- unanswered) on BOTH arms, async and bare.
-        if reload_settle then
+        if reload_settle or window_done then
             _after_defeat_window()
             return
         end
         if SpellsSwift and SpellsSwift.check_timing_window then
-            local defeat_window_context = {
-                unit_id = unit_id,
-                card_name = card_name,
-                owner = owner,
-                position = unit.position,
-                killer_id = killer_id,
-                attachments = unit.attachments,
-            }
+            local defeat_window_context = _defeat_window_context()
             if async_ok then
                 SpellsSwift.check_timing_window("enemy_defeated", defeat_window_context, function()
                     -- The {responded, cancelled} result is dropped deliberately.
@@ -4068,32 +4170,66 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         -- Async arm only. Hit and Run's move for a non-attack defeat.
         after_removal = after_removal,
     }
-    -- S66 (G3, section 14.4): ordered when async (the dying unit's Death
-    -- Throes / Jinx against the killer's seat's Call the Fallen, Essence
-    -- Binder ...); the sync path has no continuations table and is a plain
-    -- fire (recorded follow-on).
-    Events.fire_ordered("on_unit_defeated", defeat_payload)
+    local function _fire_and_drain()
+        -- S66 (G3, section 14.4): ordered when async (the dying unit's Death
+        -- Throes / Jinx against the killer's seat's Call the Fallen, Essence
+        -- Binder ...); the sync path has no continuations table and is a plain
+        -- fire (recorded follow-on).
+        Events.fire_ordered("on_unit_defeated", defeat_payload)
 
-    local continuations = defeat_payload.continuations or {}
-    local function _drain(i)
-        if i > #continuations then
-            _finalize_defeat()
+        local continuations = defeat_payload.continuations or {}
+        local function _drain(i)
+            if i > #continuations then
+                _finalize_defeat()
+                return
+            end
+            local ok, err = pcall(continuations[i], function()
+                _drain(i + 1)
+            end)
+            if not ok then
+                if printToAll then
+                    printToAll(
+                        "[on_unit_defeated continuation #" .. i .. " failed] " .. tostring(err),
+                        { r = 1, g = 0.4, b = 0.4 }
+                    )
+                end
+                _drain(i + 1)
+            end
+        end
+        _drain(1)
+    end
+
+    -- S290 (December 2026 FAQ p51, DEATH THROES + BACK FOR MORE): "the player
+    -- with initiative determine[s] which player's effect resolves first". Asked
+    -- before the fire, because Death Throes takes its targets when it fires:
+    -- Back for More first means the window opens now, its unit is deployed in
+    -- the dying unit's place, and Death Throes (fired after it) hits that unit.
+    -- The other answer is today's order (fire, drain, then the window). Async
+    -- arm only; a reload settle returned above.
+    local bfm_seat = async_ok
+        and SpellsSwift
+        and SpellsSwift.check_timing_window
+        and Combat.death_throes_back_for_more(unit_id, unit, _defeat_window_context())
+    if not bfm_seat then
+        _fire_and_drain()
+        return
+    end
+    Combat.ask_defeat_effect_order({
+        seat = bfm_seat,
+        unit_id = unit_id,
+        card_name = card_name,
+        own_effect = "Back for More",
+        other_effect = "Death Throes",
+    }, function(first)
+        if first ~= bfm_seat then
+            _fire_and_drain()
             return
         end
-        local ok, err = pcall(continuations[i], function()
-            _drain(i + 1)
+        window_done = true
+        SpellsSwift.check_timing_window("enemy_defeated", _defeat_window_context(), function()
+            _fire_and_drain()
         end)
-        if not ok then
-            if printToAll then
-                printToAll(
-                    "[on_unit_defeated continuation #" .. i .. " failed] " .. tostring(err),
-                    { r = 1, g = 0.4, b = 0.4 }
-                )
-            end
-            _drain(i + 1)
-        end
-    end
-    _drain(1)
+    end)
 end
 
 -- =========================================================

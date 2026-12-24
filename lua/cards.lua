@@ -2893,7 +2893,7 @@ CARD_DB["Enforce Balance"] = {
 }
 
 CARD_DB["Entrap the Mind"] = {
-    ability_text = "Choose a non-Seeker enemy to control. You may have that unit use up to 2 AP to perform actions or use its abilities as if it were its own activation and it is an ally while using its actions and abilities. Then, return that unit to its owner's control.",
+    ability_text = "Choose a non-Seeker enemy to control. You may have that unit use up to 2AP to perform actions or use its abilities as if it were its own activation and it is an ally while using its actions and abilities. Then, return that unit to its owner's control.",
     card_type = "channel",
     echo_cost = 6,
     faction = "Legion of the Fallen",

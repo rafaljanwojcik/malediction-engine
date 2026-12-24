@@ -563,6 +563,7 @@ If triggered abilities/effects occur simultaneously:
 - Same owner → owner chooses resolution order.
 - Different owners → initiative player chooses WHICH PLAYER resolves ALL their effects first.
   Owner ruling (2026-12-16): a Reaper's Edge kill ("banished") of an Everlasting Heart carrier ("return it to its owner's hand") is such a case: the initiative player chooses. Engine default when nobody can be asked: the Heart.
+  December 2026 FAQ p51 (DEATH THROES + BACK FOR MORE; IHRENIV + LIENA, WHO DREAMS: "does the player with initiative determine which player's effect resolves first? A: Yes."): one defeat that triggers Death Throes and the opponent's Back for More, or Last Wail and the opponent's Liastrum Transmuter, is such a case. Engine (S290): the `defeat_effect_order` prompt, raised only when both effects are available and the initiative seat holds the hand-gated one (Back for More / Liastrum Transmuter); Back for More first opens its window before Death Throes fires (the deployed unit is then hit), Liastrum Transmuter first is offered before Last Wail. Otherwise (and for a bot seat) the other player's effect resolves first, as before. Open: asking an initiative seat that does not hold the hand-gated effect (docs/decisions.md).
 - Terrain/unowned effects → always resolved **last**.
 
 ### 14.5 Forced Movement

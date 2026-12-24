@@ -461,3 +461,20 @@ reopened:
   (`Actions.follow_redirects`).
 - **`activation_start`**: the active seat is now offered every proactive swift it can cast (was Brutal Outburst
   only), before `on_activation_start` (Regeneration); the other seat still Brutal Outburst.
+
+## 7. The order of two players' effects on one defeat (December 2026 FAQ p51, S290)
+
+A new decision, `defeat_effect_order` (Flow class B; `Combat.ask_defeat_effect_order`), at the initiative seat, raised
+only when both effects are available and that seat holds the hand-gated one; a bot seat is never asked (today's order):
+
+- **Death Throes + Back for More** (`Combat.process_defeat`, async arm): `_defeating` set -> the defeat payload built ->
+  **the order prompt** -> either today's order (`on_unit_defeated` fires, its drain -- Death Throes' damage -- then the
+  `enemy_defeated` window, then the rest of the defeat) or, Back for More first: **the `enemy_defeated` window** (Back
+  for More deploys its unit in the defeated unit's place) -> `on_unit_defeated` fires (Death Throes takes its targets
+  now, the deployed unit among them) -> its drain -> the rest of the defeat, with no second window.
+- **Last Wail + Liastrum Transmuter** (either Last Wail door: the lethal door in `Combat.apply_damage`, or
+  `Combat.offer_before_defeat`): Last Wail's continuation runs -> **the order prompt** -> either today's order (the
+  `last_wail` offer, the defeat, then `liastrum_transmuter` from `on_unit_defeated`) or, Liastrum Transmuter first:
+  the `liastrum_transmuter` offer (and its spell) -> the `last_wail` offer -> the defeat, whose `on_unit_defeated`
+  does not offer Liastrum Transmuter again.
+

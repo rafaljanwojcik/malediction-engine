@@ -23,7 +23,13 @@ December 2026 FAQ, batch 1 (2026-12-23, S288; the entries whose answer is unambi
   damage is fully prevented, does the unit still suffer the extra damage from Frailty? A: No." Frailty records its
   extra (`payload.frailty_extra`); Andravon's Protection, draining after it, prevents up to 3 of the damage before
   Frailty and on a full prevention removes the extra too (`Legacies._andravon_figures`). Was: 3 of the 5 prevented,
-  2 dealt, no Divine Retribution.
+  2 dealt, no Divine Retribution. **Scripted bots (stated 2026-12-24, S290):** the prompt's `prevent` is now what
+  the discard removes (Frailty's extra too on a full prevention), so the bot's two readers (`lua/bot.lua`
+  `M5.andravons_protection`: "the hit is lethal and the prevention saves the unit"; the plan helper's
+  `dmg <= prevent`, "a full prevention against an enemy attack with Divine Retribution") see a full prevention under
+  Frailty: the bot discards for Andravon's Protection more often against a Frailty unit. This follows the rule. The
+  HUD prompt states the outcome line's figures since S290 ("prevent 3 of 3 dmg ... (fully prevented: Frailty adds no
+  damage)"; `context.base` / `prevented` / `frailty_extra`).
 - **TRAMPLE THROUGH (p32).** "... do I consider the entire base of the shifting unit rather than only the traced LoS?
   A: Yes." `Spells.trample_victims` uses Overrun's swept-base test (centre within both radii of the segment), nearest
   first; was: centre within 0.5" of the line. The scripted bot's copy (`P.trample_passed`) now calls it.
@@ -126,9 +132,33 @@ December 2026 FAQ, batch 2: owner's rulings (2026-12-23, S289; the entries the o
 - **An attacker removed without being defeated.** Owner: its attack's damage IS dealt (the ATTACK p12 entry says
   "defeated"; ECHO OF SARSTAN p24: moving the enemy out of range does not stop the damage). `Combat.attacker_fallen`
   judges only a defeat (0 health, a defeat under way, or gone through its defeat). s284 U1, U5, S2 amended.
-- **Two players' effects on the same defeat (p51)** (Death Throes + Back for More; Last Wail + the opponent's Liastrum
-  Transmuter: the player with initiative decides which player's effect resolves first). Owner: build it (a new
-  decision for the initiative seat). **Not started in this batch** (see TODO / the batch report).
+- **Two players' effects on the same defeat (p51)** (DEATH THROES + BACK FOR MORE: "If Death Throes and Back for More
+  are triggered by the same unit's defeat and are controlled by different players, does the player with initiative
+  determine which player's effect resolves first? A: Yes."; IHRENIV + LIENA, WHO DREAMS: "If a unit's defeat triggers
+  both Last Wail and an opponent's Liastrum Transmuter, does the player with initiative determine which player's
+  effect resolves first? A: Yes."). Owner: build it (a new decision for the initiative seat). **Built 2026-12-24
+  (S290, spec `spec/s290_december_faq_ordering_spec.lua`)**: the `defeat_effect_order` decision
+  (`Combat.ask_defeat_effect_order`; Flow class B; HUD "Mine first" / "Theirs first", the other seat sees the generic
+  wait; the agent's rows say what each order means; hand-gated for the agent's journal). Raised only when both effects
+  are really available on that defeat, for those two pairs only:
+  Death Throes + Back for More -- the defeated unit has Death Throes and the initiative seat's `enemy_defeated` window
+  would really offer Back for More (`SpellsSwift.offers_reaction`: hand, echo, a Fallen unit to bring back, reaction
+  prompts on). Back for More first: the window opens before `on_unit_defeated` fires (Death Throes takes its targets
+  when it fires), so the unit it deploys in the defeated unit's place is hit by Death Throes; the window is not opened
+  again. Back for More is then also ahead of every other `on_unit_defeated` trigger of that defeat (the player's
+  effects first, as section 14.4 reads).
+  Last Wail + Liastrum Transmuter -- at Last Wail's door (either door), when the initiative seat's Liastrum Transmuter
+  would be offered by this defeat (it defeated the Spirit by the reading the defeat makes, `Combat.defeat_killer_owner`;
+  an activation under way that has not used it; a spell the discount makes castable). Liastrum Transmuter first: its
+  offer runs before the Last Wail offer and the defeat does not offer it again (`unit._liastrum_offered`).
+  The other answer, a refused prompt and a bot seat keep the order before the ruling (the other player's effect first),
+  so the scripted bots' play does not change. The mechanism is not general: other pairs of opposing-owner effects on
+  one defeat are not offered. **Open (the FAQ entry does not settle it):** Back for More and Liastrum Transmuter are
+  gated by a card in their holder's hand, so the prompt is raised only when the initiative seat IS that holder. When
+  the initiative seat owns the Death Throes unit / the Spirit, asking it would tell it the other hand (S236's ruling of
+  2026-12-10 for hidden-gated triggers: no side question, the initiative side first); today's order is kept there, with
+  no prompt. Should that seat be asked (and the hand told), or the holder first declare its effect (as at a table), or
+  the order stay as it is?
 - **SOUL SACRIFICE + REGENERATION (p51).** "Q: When a unit with Soul Sacrifice and Regeneration is activated, can I use
   Soul Sacrifice to play a Swift spell before resolving Regeneration? A: Yes." Owner: at activation start, before the
   activation-start triggers (Regeneration), offer ALL of the active player's proactive swifts, not only Brutal

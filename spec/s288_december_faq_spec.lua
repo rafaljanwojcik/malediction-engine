@@ -230,6 +230,47 @@ describe("S288 item 1 -- ANDRAVON: Frailty and Andravon's Protection", function(
         assert.are.equal(5, seen.damage, "the damage that would be dealt now (3 + Frailty 2)")
         assert.are.equal(5, seen.prevent, "a full prevention removes the Frailty extra too")
     end)
+
+    it("A4. (S290) the prompt's text states the outcome line's figures: 3 of 3, Frailty adds nothing", function()
+        local dr = { n = 0 }
+        board(dr)
+        local painted = {}
+        stub(UI, "setAttribute", function(_, _, val)
+            painted[#painted + 1] = tostring(val)
+        end)
+        local real = State._decision_auto_resolver
+        State._decision_auto_resolver = function(d)
+            if d.type == "andravons_protection" then
+                UI_Decision._show_andravons_protection(d)
+            end
+            return real(d)
+        end
+        Combat.apply_damage("al", 3, { source = "attack", source_unit_id = "att" }, function() end)
+        local text = table.concat(painted, "\n")
+        assert.is_truthy(text:find("prevent 3 of 3 dmg", 1, true), text)
+        assert.is_truthy(text:find("fully prevented: Frailty adds no damage", 1, true), text)
+        assert.is_true(said_line("Andravon's Protection prevented 3 of 3"), chat())
+    end)
+
+    it("A5. (S290) a partial prevention: the prompt says 3 of 5 and what Frailty adds", function()
+        local dr = { n = 0 }
+        board(dr)
+        local painted = {}
+        stub(UI, "setAttribute", function(_, _, val)
+            painted[#painted + 1] = tostring(val)
+        end)
+        local real = State._decision_auto_resolver
+        State._decision_auto_resolver = function(d)
+            if d.type == "andravons_protection" then
+                UI_Decision._show_andravons_protection(d)
+            end
+            return real(d)
+        end
+        Combat.apply_damage("al", 5, { source = "attack", source_unit_id = "att" }, function() end)
+        local text = table.concat(painted, "\n")
+        assert.is_truthy(text:find("prevent 3 of 5 dmg", 1, true), text)
+        assert.is_truthy(text:find("(Frailty adds 2)", 1, true), text)
+    end)
 end)
 
 -- =====================================================================================================================
@@ -417,6 +458,38 @@ describe("S288 item 5 -- ENTRAP THE MIND + RING OF TIME: Spell Recall during Ent
         end
     )
 
+    it("R4. (S290) a cancelled Spell Recall pick re-raises the grant's prompt with its 2 AP unspent", function()
+        local entry = board()
+        local asked = {}
+        local chosen = 0
+        local budget_at_reraise = nil
+        State._decision_auto_resolver = function(d)
+            table.insert(asked, d.type)
+            if d.type == "action_granted_ap_choose" then
+                chosen = chosen + 1
+                if chosen == 1 then
+                    return { action = "skill", skill_name = "Spell Recall" }
+                end
+                budget_at_reraise = entry.ap_budget
+                return "end_granted"
+            end
+            if d.type == "action_select_skill_discard_spell" then
+                return { choice = "cancel" }
+            end
+            return nil
+        end
+        local closed = false
+        Phases._run_granted_ap_action(entry, function()
+            closed = true
+        end)
+        local s = table.concat(asked, ",")
+        assert.are.equal(2, chosen, "the grant's prompt came back after the cancel: " .. s)
+        assert.are.equal(2, budget_at_reraise, "no AP spent by the cancel: " .. s)
+        assert.is_nil(Phases._action_mode, "the picker's mode is cleared")
+        assert.is_true(closed, s)
+        assert.are.same({ "Healing Light" }, State.players.player1.discard, "the card stays in the discard")
+    end)
+
     it("R3. scope: a grant that is not Entrap the Mind still refuses Spell Recall (needs a picker)", function()
         local why = APSkills.grant_refusal(
             APSkills.DEFINITIONS["Spell Recall"],
@@ -466,6 +539,39 @@ describe("S288 item 6 -- KNOCKBACK + SWARM: pushed out of engagement before dama
     it("K2. control: no push, still engaged with the ally: Swarm counts (5 dealt)", function()
         board(0)
         assert.are.equal(12 - 5, State.units.d.health, chat())
+    end)
+
+    -- S290 (review of batch 1): the same on a SKILL attack. Cabra Mauler (Knockback 4, Wild Strike) beside Irynia
+    -- and Aratan (Aura of Swarm 1: Swarm 1 for the other allies within 6in), the defender engaged with Irynia.
+    local function wild_strike(push)
+        card_unit("a", "player1", { 0, 1, 0 }, "Cabra Mauler")
+        card_unit("d", "player2", { 1.6, 1, 0 }, RAIDER)
+        card_unit("ia", "player1", { 1.6, 1, 1.6 }, "Irynia and Aratan")
+        activate("a")
+        assert.is_true(Engagement.is_engaged_with("d", "ia"), "fixture: d engaged with another ally")
+        State._decision_auto_resolver = function(d)
+            if d.type == "knockback_decision" then
+                return { distance = push }
+            end
+            return {}
+        end
+        local res = nil
+        APSkills.use_skill("a", "Wild Strike", { "d" }, function(r)
+            res = r
+        end)
+        assert.is_true(res and res.valid, tostring(res and res.reason) .. "\n" .. chat())
+        Engagement.update()
+    end
+
+    it("K3. Wild Strike, a 4in push out of engagement: 3 + Wild Strike 2, no Swarm (5 dealt)", function()
+        wild_strike(4)
+        assert.is_false(Engagement.is_engaged_with("d", "ia"), "the push took d out of engagement")
+        assert.are.equal(12 - 5, State.units.d.health, chat())
+    end)
+
+    it("K4. control: Wild Strike, no push: 3 + Swarm 1 + Wild Strike 2 (6 dealt)", function()
+        wild_strike(0)
+        assert.are.equal(12 - 6, State.units.d.health, chat())
     end)
 end)
 
@@ -590,6 +696,16 @@ describe("S288 item 9 -- PULL + COUNTERATTACK: pulled into engagement by the hit
         assert.are.equal(0, n(), chat())
     end)
 
+    for _, pull in ipairs({ 0, 1 }) do
+        it("P4. (S290) a pull of " .. pull .. "in says nothing about a retaliation the unit never had", function()
+            local n = shoot(6, pull)
+            assert.are.equal(0, n(), chat())
+            for _, m in ipairs(said) do
+                assert.is_nil(m:find("cannot retaliate", 1, true), chat())
+            end
+        end)
+    end
+
     it(
         "P3. control: in reach at the hit, no pull: its free hit (shooting while engaged), then its Counterattack",
         function()
@@ -623,7 +739,7 @@ describe("S288 item 10 -- December errata texts", function()
             CARD_DB["Disembody"].ability_text
         )
         assert.are.equal(
-            "Choose a non-Seeker enemy to control. You may have that unit use up to 2 AP to perform actions or use "
+            "Choose a non-Seeker enemy to control. You may have that unit use up to 2AP to perform actions or use "
                 .. "its abilities as if it were its own activation and it is an ally while using its actions and "
                 .. "abilities. Then, return that unit to its owner's control.",
             CARD_DB["Entrap the Mind"].ability_text

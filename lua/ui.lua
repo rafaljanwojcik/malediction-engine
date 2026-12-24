@@ -4159,6 +4159,8 @@ UI_Decision.WAITING_GENERIC = {
     hammerhafts_heritage_draw = true,
     concurrent_trigger_side = true,
     concurrent_trigger_order = true,
+    -- S290: raised only when the seat's hand holds Back for More or a spell for Liastrum Transmuter
+    defeat_effect_order = true,
 }
 
 ---What the owner is doing, by prompt type: a string (after "<Colour> is ") or
@@ -4570,6 +4572,8 @@ function UI_Decision.show(d)
         handler = UI_Decision._show_concurrent_trigger_side
     elseif d.type == "concurrent_trigger_order" then
         handler = UI_Decision._show_concurrent_trigger_order
+    elseif d.type == "defeat_effect_order" then
+        handler = UI_Decision._show_defeat_effect_order
     elseif d.type == "relic_claim" then
         handler = UI_Decision._show_relic_claim
     elseif d.type == "action_use_fang" then
@@ -5909,6 +5913,10 @@ local DECISION_BTN_CHOICES = {
     -- card-pick panel; its one HUD button keeps the default order.
     concurrent_trigger_side = { "player1", "player2" },
     concurrent_trigger_order = { "default" },
+    -- S290 (December 2026 FAQ p51): btn1 = the asking (initiative) seat's effect
+    -- first, btn2 = the other seat's; REMAPPED at render time by
+    -- _show_defeat_effect_order from the decision's seat.
+    defeat_effect_order = { "player1", "player2" },
     -- deploy_select: btn1 emits "done_staging" (the Phases handler maps that to
     -- pass-when-empty / advance-to-placing-when-staged>0). Label is set
     -- dynamically in _show_deploy_select.
@@ -8535,6 +8543,18 @@ function UI_Decision._show_andravons_protection(d)
     local ctx = d.context or {}
     local damage = ctx.damage or 0
     local prevent = ctx.prevent or math.min(3, damage)
+    -- S290: the figures the outcome line says ("prevented 3 of 3 (fully
+    -- prevented: Frailty adds no damage)"): the damage before Frailty and what
+    -- is prevented of it, then what Frailty does (Legacies._andravon_figures).
+    local note = ""
+    if tonumber(ctx.base) and tonumber(ctx.prevented) then
+        damage, prevent = ctx.base, ctx.prevented
+        local extra = tonumber(ctx.frailty_extra) or 0
+        if extra > 0 then
+            note = (ctx.prevented >= ctx.base) and " (fully prevented: Frailty adds no damage)"
+                or (" (Frailty adds " .. tostring(extra) .. ")")
+        end
+    end
 
     local target = ctx.target_id and State.units[ctx.target_id]
     local target_label = (target and target.card_name) or ctx.target_id or "?"
@@ -8551,6 +8571,7 @@ function UI_Decision._show_andravons_protection(d)
             .. tostring(damage)
             .. " dmg to "
             .. target_label
+            .. note
             .. "?",
         "ANDRAVON'S PROTECTION — no card left to discard for " .. target_label .. ".",
         "Decline",
@@ -9366,6 +9387,33 @@ function UI_Decision._show_concurrent_trigger_side(d)
     end
     _show_hud_prompt(
         "TRIGGERS — which side resolves first? Yours: " .. list(mine) .. ". Theirs: " .. list(theirs) .. ".",
+        "Mine first",
+        "Theirs first"
+    )
+end
+
+---S290 (December 2026 FAQ p51, DEATH THROES + BACK FOR MORE / IHRENIV + LIENA,
+---WHO DREAMS: the player with initiative determines which player's effect
+---resolves first): one defeat triggered the asking seat's `own_effect` and the
+---other seat's `other_effect`. btn1 = the asking seat's first, btn2 = the other
+---seat's (today's order); remapped from the decision's seat. The badge names the
+---seat; the text names the effects. Nothing goes to the public chat: the own
+---effect is a card in the seat's hand.
+---@param d table
+function UI_Decision._show_defeat_effect_order(d)
+    local ctx = d.context or {}
+    local mine_pk = d.player_key or State.initiative or "player1"
+    local other_pk = mine_pk == "player1" and "player2" or "player1"
+    DECISION_BTN_CHOICES.defeat_effect_order = { mine_pk, other_pk }
+    local unit = ctx.card_name and (" (" .. tostring(ctx.card_name) .. ")") or ""
+    _show_hud_prompt(
+        "ORDER — one defeat"
+            .. unit
+            .. " triggers your "
+            .. tostring(ctx.own_effect or "effect")
+            .. " and the opponent's "
+            .. tostring(ctx.other_effect or "effect")
+            .. ". You hold the initiative: which resolves first?",
         "Mine first",
         "Theirs first"
     )

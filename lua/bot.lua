@@ -13717,6 +13717,10 @@ do
         -- the S81 SPECIFIC answer that sat here was dead code and is gone.
         -- If it were raised, nil is the callback's "initiative side first".
         concurrent_trigger_side = { Bot.NIL },
+        -- S290: census only, like concurrent_trigger_side -- the engine never
+        -- asks a bot initiative seat (Combat.death_throes_back_for_more,
+        -- Legacies.liastrum_before_last_wail); nil keeps today's order.
+        defeat_effect_order = { Bot.NIL },
         jinx_discard = { { auto = true } },
         persist = { { persist = false } },
         damage_absorb = { { absorb = false } },

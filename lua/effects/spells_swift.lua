@@ -3649,6 +3649,136 @@ function SpellsSwift.is_reaction_live(card_name, window_type, context, responder
     return true
 end
 
+---S290: the availability scan of a timing window (moved verbatim out of
+---_check_timing_window_once): the swifts in `responder`'s hand this window
+---would list, one entry per free copy. Reads `_open_reaction` through the
+---defs' own predicates, so the caller has the window marked open around it.
+---@param window_type string
+---@param context table|nil
+---@param responder string
+---@return string[]
+function SpellsSwift._scan_window_hand(window_type, context, responder)
+    -- Scan responder's hand for playable swifts matching this window
+    -- (S78: on the any-seat pass, only the cards whose timing says so; and
+    -- once a Seize has voided the declaration, no any-seat card at all -- the
+    -- chain re-check recomputes the responder from the NEW initiative, and
+    -- Landshift is offered again at the re-declaration, not at a void one).
+    local any_seat_pass = type(context) == "table"
+        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat" or context._aar_pass == "any_seat")
+    local seized = type(context) == "table" and context.initiative_seized == true
+    local available = {}
+    -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
+    -- always carried one entry per copy in hand; a copy in flight is not one.
+    local listed = {}
+    for _, c in ipairs(State.players[responder].hand) do
+        local card = CARD_DB and CARD_DB[c]
+        if card and card.card_type == "swift" and (listed[c] or 0) < SpellsSwift.free_copies(responder, c) then
+            local def = Spells.DEFINITIONS[c]
+            if
+                def
+                and def.timing
+                and def.timing.window == window_type
+                and (not any_seat_pass or def.timing.any_seat == true)
+                and not (seized and def.timing.any_seat == true)
+                -- S289 (December 2026 FAQ p30): a redirected declaration
+                -- (Actions.follow_redirects) offers Shifting Winds only.
+                and not (type(context) == "table" and context.redirected and def.effect ~= "redirect_ranged")
+            then
+                -- Check filter if present.
+                --
+                -- 🔴 PCALL'D, AND S33 STAGE A3 IS WHY IT HAD TO BECOME SO. An
+                -- author's `timing.filter` is arbitrary code, and this scan now
+                -- runs INSIDE the open-window span (A3 hoisted `_open_reaction`
+                -- above it so the scan and the walk read the same window). A
+                -- throw here used to unwind before that assignment; now it would
+                -- unwind past `deliver`, leaving `_open_reaction` SET for the
+                -- rest of the game -- which keeps the proactive cast door
+                -- unlocked for that window forever, exactly the state
+                -- `Spells.can_play_spell`'s reaction-only gate exists to close.
+                --
+                -- A throw is treated as "does not pass", which is the same
+                -- direction `can_play_spell` takes for a throwing filter: the
+                -- safe answer for a gate is to refuse.
+                local passes_filter = true
+                if def.timing.filter then
+                    local ok_filter, verdict = pcall(def.timing.filter, context)
+                    passes_filter = ok_filter and verdict and true or false
+                end
+                -- Check echo cost
+                local cost = Spells.get_echo_cost(responder, c)
+                -- S32 Stage C: and then that it could actually DO something.
+                -- Last of the three, because it is the only one that reads the
+                -- board -- there is no point probing a pile for a card the seat
+                -- cannot afford or whose window this is not.
+                -- S72 (E4): affordable in echo, OR payable by the active Soul
+                -- Sacrifice bearer -- the same reading Spells.can_play_spell takes.
+                -- S77: or within reach of the responder's Catalyst bearers --
+                -- the one reading, Spells.cast_cost_affordable (S204: Syphon
+                -- and Harvest too, read for this card).
+                local affordable = State.players[responder].echo >= cost
+                if not affordable and Spells.cast_cost_affordable then
+                    affordable = Spells.cast_cost_affordable(responder, cost, c)
+                elseif not affordable and Spells.soul_sacrifice_unit then
+                    affordable = Spells.soul_sacrifice_unit(responder, cost) ~= nil
+                end
+                if
+                    passes_filter
+                    and affordable
+                    and SpellsSwift.is_reaction_live(c, window_type, context, responder)
+                then
+                    listed[c] = (listed[c] or 0) + 1
+                    table.insert(available, c)
+                end
+            end
+        end
+    end
+    return available
+end
+
+---S290 (December 2026 FAQ p51, DEATH THROES + BACK FOR MORE): would the
+---`window_type` window, opened now for `responder` with `context`, offer
+---`card_name` -- the window's own scan (SpellsSwift._scan_window_hand) under
+---the same early exits that close a window without a prompt (the resolution
+---depth cap, Speak no Evil, a human seat with its reaction prompts off)? A
+---prediction asked before the window opens: the window is marked open for the
+---scan and restored after it, as the window itself does.
+---@param card_name string
+---@param window_type string
+---@param context table
+---@param responder string
+---@return boolean
+function SpellsSwift.offers_reaction(card_name, window_type, context, responder)
+    if type(responder) ~= "string" or not (State.players and State.players[responder]) then
+        return false
+    end
+    if ResolutionStack.depth() >= ResolutionStack.MAX_DEPTH then
+        return false
+    end
+    if Spells.spell_ban and Spells.spell_ban() then
+        return false
+    end
+    local is_bot = State.is_bot and State.is_bot(responder) or false
+    if is_bot and State.is_remote and State.is_remote(responder) then
+        is_bot = false
+    end
+    if not is_bot and State.swift_prompts_on and not State.swift_prompts_on(responder) then
+        return false
+    end
+    local saved = _open_reaction
+    _open_reaction = { window = window_type, responder = responder, context = context }
+    local ok, available = pcall(SpellsSwift._scan_window_hand, window_type, context, responder)
+    _open_reaction = saved
+    if not ok or type(available) ~= "table" then
+        return false
+    end
+    for _, c in ipairs(available) do
+        if c == card_name then
+            return true
+        end
+    end
+    return false
+end
+
 ---Check a timing window: scan for playable reactive swifts, prompt, resolve.
 ---Hybrid API:
 ---  * If on_done is nil: returns {responded=bool, cancelled=bool} synchronously.
@@ -3820,80 +3950,10 @@ local function _check_timing_window_once(window_type, context, on_done)
     window_opened = true
     _open_reaction = { window = window_type, responder = responder, context = context }
 
-    -- Scan responder's hand for playable swifts matching this window
-    -- (S78: on the any-seat pass, only the cards whose timing says so; and
-    -- once a Seize has voided the declaration, no any-seat card at all -- the
-    -- chain re-check recomputes the responder from the NEW initiative, and
-    -- Landshift is offered again at the re-declaration, not at a void one).
-    local any_seat_pass = type(context) == "table"
-        and (context._fad_pass == "any_seat" or context._eas_pass == "any_seat" or context._aar_pass == "any_seat")
-    local seized = type(context) == "table" and context.initiative_seized == true
-    local available = {}
-    -- BOT3-ctl-10 (S85 fix round 4): ONE ENTRY PER FREE COPY. The list has
-    -- always carried one entry per copy in hand; a copy in flight is not one.
-    local listed = {}
-    for _, c in ipairs(State.players[responder].hand) do
-        local card = CARD_DB and CARD_DB[c]
-        if card and card.card_type == "swift" and (listed[c] or 0) < SpellsSwift.free_copies(responder, c) then
-            local def = Spells.DEFINITIONS[c]
-            if
-                def
-                and def.timing
-                and def.timing.window == window_type
-                and (not any_seat_pass or def.timing.any_seat == true)
-                and not (seized and def.timing.any_seat == true)
-                -- S289 (December 2026 FAQ p30): a redirected declaration
-                -- (Actions.follow_redirects) offers Shifting Winds only.
-                and not (type(context) == "table" and context.redirected and def.effect ~= "redirect_ranged")
-            then
-                -- Check filter if present.
-                --
-                -- 🔴 PCALL'D, AND S33 STAGE A3 IS WHY IT HAD TO BECOME SO. An
-                -- author's `timing.filter` is arbitrary code, and this scan now
-                -- runs INSIDE the open-window span (A3 hoisted `_open_reaction`
-                -- above it so the scan and the walk read the same window). A
-                -- throw here used to unwind before that assignment; now it would
-                -- unwind past `deliver`, leaving `_open_reaction` SET for the
-                -- rest of the game -- which keeps the proactive cast door
-                -- unlocked for that window forever, exactly the state
-                -- `Spells.can_play_spell`'s reaction-only gate exists to close.
-                --
-                -- A throw is treated as "does not pass", which is the same
-                -- direction `can_play_spell` takes for a throwing filter: the
-                -- safe answer for a gate is to refuse.
-                local passes_filter = true
-                if def.timing.filter then
-                    local ok_filter, verdict = pcall(def.timing.filter, context)
-                    passes_filter = ok_filter and verdict and true or false
-                end
-                -- Check echo cost
-                local cost = Spells.get_echo_cost(responder, c)
-                -- S32 Stage C: and then that it could actually DO something.
-                -- Last of the three, because it is the only one that reads the
-                -- board -- there is no point probing a pile for a card the seat
-                -- cannot afford or whose window this is not.
-                -- S72 (E4): affordable in echo, OR payable by the active Soul
-                -- Sacrifice bearer -- the same reading Spells.can_play_spell takes.
-                -- S77: or within reach of the responder's Catalyst bearers --
-                -- the one reading, Spells.cast_cost_affordable (S204: Syphon
-                -- and Harvest too, read for this card).
-                local affordable = State.players[responder].echo >= cost
-                if not affordable and Spells.cast_cost_affordable then
-                    affordable = Spells.cast_cost_affordable(responder, cost, c)
-                elseif not affordable and Spells.soul_sacrifice_unit then
-                    affordable = Spells.soul_sacrifice_unit(responder, cost) ~= nil
-                end
-                if
-                    passes_filter
-                    and affordable
-                    and SpellsSwift.is_reaction_live(c, window_type, context, responder)
-                then
-                    listed[c] = (listed[c] or 0) + 1
-                    table.insert(available, c)
-                end
-            end
-        end
-    end
+    -- Scan responder's hand for playable swifts matching this window (S290:
+    -- the scan is SpellsSwift._scan_window_hand, shared with
+    -- SpellsSwift.offers_reaction so a prediction and the window agree).
+    local available = SpellsSwift._scan_window_hand(window_type, context, responder)
 
     if #available == 0 then
         deliver({ responded = false })

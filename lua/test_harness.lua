@@ -17148,6 +17148,7 @@ if Phases and Events and State then
                 "action_granted_choose",
                 "concurrent_trigger_side",
                 "concurrent_trigger_order",
+                "defeat_effect_order", -- S290
             }
             -- S37_RENDERABLE_TYPES_END
 

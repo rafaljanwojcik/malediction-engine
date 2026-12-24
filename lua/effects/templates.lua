@@ -4635,8 +4635,8 @@ end
 
 ---S288: after the Pull of this attack is made (or declined), each Counterattack defender that was out of reach at
 ---the hit (`data.pull_counterattackers`, Templates.pull_may_bring_in) is offered its retaliation -- the usual
----Combat.resolve_retaliation, whose resolution-time reach check is the test: pulled into reach, it may retaliate;
----left out of reach (a short or declined pull, a Heavy defender), nothing. `done` runs once.
+---Combat.resolve_retaliation: pulled into reach, it may retaliate; left out of reach (a short or declined pull, a
+---Heavy defender), nothing, and nothing said (S290). `done` runs once.
 ---@param data table the on_attack_resolved payload
 ---@param done fun()
 function Templates.pull_counterattacks_then(data, done)
@@ -4653,6 +4653,13 @@ function Templates.pull_counterattacks_then(data, done)
         end
         if Engagement and Engagement.update then
             Engagement.update()
+        end
+        -- S290 (review of batch 1): a unit the pull did not bring into its reach never had this retaliation, so it
+        -- is skipped in silence -- Combat.resolve_retaliation's "out of reach now" line is for a retaliation that was
+        -- in reach and is lost.
+        if not Movement.is_within(data.attacker_id, ids[i], Combat.retaliation_range(ids[i])) then
+            step(i + 1)
+            return
         end
         Combat.resolve_retaliation(ids[i], data.attacker_id, function()
             step(i + 1)

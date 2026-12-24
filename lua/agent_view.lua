@@ -16485,6 +16485,10 @@ do
         action_use_spelleater = true,
         soul_tethering = true,
         liastrum_transmuter = true,
+        -- S290 (December 2026 FAQ p51): the order of two players' effects on one defeat is asked only when the
+        -- initiative seat's own effect is available -- Back for More in hand (with a Fallen unit to bring back and
+        -- the echo), or a spell Liastrum Transmuter's discount makes castable; its existence tells that hand
+        defeat_effect_order = true,
         -- round 12c (review9b N3): the deploy phase's equip step opens only while the seat holds an attachment in hand
         -- or has a swap (phases.lua Phases._prompt_deploy_equip: "Auto-skip when the player holds zero attachments AND
         -- has no swap"); its opening, a cancel and a "done" would tell the other seat an attachment is in that hand
@@ -16813,6 +16817,7 @@ do
         action_use_spelleater = "gated",
         soul_tethering = "gated",
         liastrum_transmuter = "gated",
+        defeat_effect_order = "gated", -- S290 (AB.HAND_GATED)
         optional_discard = "gated", -- S204: Syphon / Harvest (AB.HAND_GATED)
         deploy_equip_select = "gated",
         deploy_equip_target = "gated",
@@ -21698,6 +21703,39 @@ do
         return 'RULES 14.4: abilities of both players trigger at the same time; "different owners -> the initiative '
             .. 'player chooses WHICH PLAYER resolves all theirs first". You hold initiative. Then each side orders its '
             .. "own"
+    end
+
+    ---S290 (December 2026 FAQ p51): one defeat triggered your effect and the enemy's; you hold the initiative and
+    ---name the seat whose effect resolves first (combat.lua Combat.ask_defeat_effect_order: the asking seat, else the
+    ---enemy's first -- the order before the ruling).
+    FULL.defeat_effect_order = function(d)
+        local ctx = d.context or {}
+        local mine = d.player_key
+        local other = ctx.other_player or ((mine == "player1") and "player2" or "player1")
+        local own = tostring(ctx.own_effect or "your effect")
+        local theirs = tostring(ctx.other_effect or "the enemy's effect")
+        local what = {
+            ["Back for More"] = "your Back for More window opens first (the unit you bring back stands in the "
+                .. "defeated unit's place when the enemy's Death Throes then deals its damage)",
+            ["Liastrum Transmuter"] = "your Liastrum Transmuter spell first, before the enemy's Spirit acts through "
+                .. "Last Wail",
+        }
+        local their_what = {
+            ["Death Throes"] = "the enemy's Death Throes deals its damage first, then your Back for More window opens",
+            ["Last Wail"] = "the enemy's Spirit acts through Last Wail first, then your Liastrum Transmuter is offered",
+        }
+        return {
+            { kind = "side", label = own .. " first: " .. (what[own] or ("your " .. own .. " first")), send = mine },
+            {
+                kind = "side",
+                label = theirs .. " first: " .. (their_what[theirs] or ("the enemy's " .. theirs .. " first")),
+                send = other,
+            },
+        }
+    end
+    AB.CHOICE_INFO.defeat_effect_order = function()
+        return "FAQ p51: one defeat triggered an effect of each player; the player with initiative (you) decides "
+            .. "which player's effect resolves first"
     end
 
     ---Essence Burst (effects/legacies.lua): the enemy engaged with the healed ally that suffers the spell's cost as
@@ -29977,7 +30015,8 @@ do
                 .. r1(spd)
                 .. " passes over "
                 .. table.concat(none, ", ")
-                .. " (points just past each, by the prompt's own check and the resolver's 0.5\" line)"
+                .. " (points just past each, by the prompt's own check and the resolver's swept-base test: a unit"
+                .. " counts when the shifting base crosses any part of its base)"
             out[1].text = t .. (out[1].text and ("; " .. out[1].text) or "")
             out[1].trample_none = none
         end

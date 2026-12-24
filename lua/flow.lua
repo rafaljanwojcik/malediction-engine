@@ -123,6 +123,9 @@ Flow.CLASS = {
     pull_decision = "B",
     concurrent_trigger_order = "B",
     concurrent_trigger_side = "B",
+    -- S290: raised inside a defeat (before on_unit_defeated, or before Last
+    -- Wail's offer); a reload loses it with the rest of that defeat's prompts.
+    defeat_effect_order = "B",
     jinx_discard = "B", -- on_unit_defeated: the zero-health sweep (Q5: suppressed)
     -- Q2: raised pre-damage on on_damage_about_to_be_dealt; the hit is never
     -- applied, so the bearer survives un-exhausted (not a §5.1 defeat).
@@ -983,6 +986,7 @@ local LOST_WHAT = {
     overwatch = "Overwatch shot",
     concurrent_trigger_order = "trigger order",
     concurrent_trigger_side = "trigger order",
+    defeat_effect_order = "effect order",
     action_select_spell_target = "spell cast",
     soul_sacrifice = "spell cast",
     catalyst = "spell cast",

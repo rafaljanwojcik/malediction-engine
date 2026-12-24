@@ -1412,6 +1412,515 @@ local function x_discount_ctx()
     return { x_price_discount = TRANSMUTER_DISCOUNT }
 end
 
+---S290: Liastrum Transmuter's offer for `player_key` within the activation
+---`activation_ref` (the body the on_unit_defeated handler queued, moved out
+---so Last Wail's door can run it first when the initiative seat puts it first:
+---December 2026 FAQ p51, IHRENIV + LIENA, WHO DREAMS). Returns `run(done)` (the
+---G2 continuation) and `find_playable()` (the spells the offer would list).
+---@param player_key string
+---@param activation_ref table
+---@return fun(done: fun()), fun(): string[]
+function Legacies._liastrum_build(player_key, activation_ref)
+    -- Discounted cost for a card name, floored at 0. ONE definition,
+    -- shared by the eligibility scan below and the actual charge in the
+    -- callback -- two copies of "cost - 2, floored at 0" previously
+    -- drifted apart silently (a floor fix to one site left the other
+    -- unfloored) with no spec able to catch it, since each site's own
+    -- test only ever exercised that site.
+    --
+    -- S74 (revS MAJOR-1, owner ruling "cost modifiers stack"): priced off
+    -- Spells.get_echo_cost -- the function every cast door uses -- so Spell
+    -- Focus and Arcane terrain apply underneath the -2. The nested cast
+    -- below is free (cost 0) and spends the Focus, the one spell that used
+    -- it. get_echo_cost answers 0 while a free-cast flag names this player
+    -- -- and this trigger can fire INSIDE another free cast (an Echo of
+    -- Sarstan free channel that kills a unit), so the flag is lowered for
+    -- the read and put back unconditionally, outside the pcall.
+    --
+    -- S78 F1 (ruling LD-c): `x` is the X an X-cost spell (Liastrum
+    -- Decimation) chose -- this door prices BEFORE the target walk, so the
+    -- scan reads the minimum X (nil: X = 1, "can any X be afforded") and
+    -- the charge re-prices at the X the walk actually returned. Before
+    -- this every X was charged the X = 1 price, max(0, 1 - 2) = 0.
+    local function discounted_cost(card_name, x)
+        local base = nil
+        if Spells and Spells.get_echo_cost then
+            local saved_free = activation_ref._free_next_spell
+            activation_ref._free_next_spell = nil
+            local ok, c = pcall(Spells.get_echo_cost, player_key, card_name, x)
+            activation_ref._free_next_spell = saved_free
+            if ok and type(c) == "number" then
+                base = c
+            end
+        end
+        if type(base) ~= "number" then
+            local card = CARD_DB and CARD_DB[card_name]
+            -- tonumber: CARD_DB prints Liastrum Decimation's cost as "X".
+            base = tonumber(card and card.echo_cost) or 0
+        end
+        return math.max(0, base - TRANSMUTER_DISCOUNT)
+    end
+
+    -- S78 F1 (LD-c): the largest X this door can offer an X-cost def -- the
+    -- def's own number slot's `max`, asked with the door's discount
+    -- (`trigger_context.x_price_discount`, read by Liastrum Decimation's
+    -- slot), so the range is what the DISCOUNTED price affords. nil for a
+    -- def that is not X-cost; 0 when no X is legal (or the slot faulted).
+    local function x_room(def)
+        if not (def and def.x_cost) then
+            return nil
+        end
+        local slot = def.target_slots and def.target_slots[def.x_index or 1]
+        if not (slot and slot.kind == "number") then
+            return 0
+        end
+        local mx, faulted = Phases._resolve_slot_field(slot.max, {}, {}, x_discount_ctx(), player_key)
+        if faulted or type(mx) ~= "number" or mx ~= mx then
+            return 0
+        end
+        return math.floor(mx)
+    end
+
+    -- Playable spells in hand at the discounted cost. Fix round 1,
+    -- finding 4: validated against Spells.can_play_spell (the SAME
+    -- authoritative gate the actual cast below will hit), not just
+    -- card_type + echo -- an offered-then-silently-rejected card
+    -- (activation phase, ownership, "already played a channel this
+    -- activation") was a completely silent no-op that still burned the
+    -- once-per-activation privilege.
+    --
+    -- Fix round 2, finding 1: the old "accept a can_play_spell
+    -- rejection when its OWN reason is insufficient echo" escape hatch
+    -- was wrong. can_play_spell checks the FULL (undiscounted) cost
+    -- BEFORE the channel-specific ownership / channel_played gates
+    -- (spells.lua:644-647 runs before :650-679) -- so for ANY card
+    -- whose full cost exceeds the player's real echo, can_play_spell
+    -- returns "insufficient echo" WITHOUT the channel gates ever
+    -- running, and the old code accepted that reason unconditionally.
+    -- That silently offered a channel that was actually illegal to
+    -- free-cast (e.g. a retaliation kill mid-opponent's activation)
+    -- for the exact band the discount exists to cover: discounted_cost
+    -- <= echo < full_cost. Fixed by temporarily lying to can_play_spell
+    -- about the player's echo (raised just high enough to clear its
+    -- OWN cost check, never above what discounted_cost already proved
+    -- affordable) so its cost check can never be the reason a card is
+    -- rejected here -- any remaining rejection reflects a REAL
+    -- channel-specific gate, which is the only thing this escape hatch
+    -- was ever supposed to look past.
+    local function find_playable()
+        local hand = State.players[player_key].hand
+        local playable = {}
+        local player = State.players[player_key]
+        -- Temporarily clear channel_played so can_play_spell's
+        -- "already played a channel this activation" gate reflects
+        -- what will ACTUALLY be true at cast time -- play_it below
+        -- does its own independent save/clear/restore around the real
+        -- cast; this scan must see the same state or it silently
+        -- offers (or silently excludes) a card the real cast wouldn't.
+        local saved_channel = activation_ref.channel_played
+        local real_echo = player.echo
+        activation_ref.channel_played = false
+        -- Finding 7 (2026-08-05 whole-branch review): the whole scan
+        -- runs inside ONE pcall so echo/channel_played are restored
+        -- exactly once, UNCONDITIONALLY, right after -- not just
+        -- protecting the single Spells.can_play_spell call site that
+        -- happened to be the one observed faulting. player.echo is live
+        -- state, not a pure value -- a throw anywhere inside this loop
+        -- (can_play_spell, or a future change to it) used to skip the
+        -- restore on the very next line, leaking the inflated echo
+        -- permanently; the surrounding continuation drain pcalls and
+        -- advances silently, so nothing would ever print. Restoring
+        -- from OUTSIDE the pcall, after it returns either way, is what
+        -- makes the restore impossible to skip.
+        local ok = pcall(function()
+            for _, card_name in ipairs(hand) do
+                local card = CARD_DB and CARD_DB[card_name]
+                if card and (card.card_type == "channel" or card.card_type == "swift") then
+                    local d_cost = discounted_cost(card_name)
+                    -- S77 F1: affordable after the seat's Catalyst bearers
+                    -- too (play_it offers them on the discounted price).
+                    -- S204: and Syphon / Harvest (offered by the same stage).
+                    -- S204 fix round (F3): this door never asks a bot seat
+                    -- (`bot_ask` false), so a bot's price counts no discard.
+                    if real_echo >= Spells.catalyst_min_cost(player_key, d_cost, card_name, { bot_ask = false }) then
+                        -- Boost echo only enough to satisfy can_play_spell's
+                        -- own (full-cost) check -- discounted_cost already
+                        -- proved this card affordable at the price it will
+                        -- actually be charged, so this cannot let anything
+                        -- through that isn't genuinely playable.
+                        -- (S74: d_cost + 2 is get_echo_cost's own price
+                        -- unless floored, so the boost covers it too.)
+                        -- S78 F1: tonumber -- CARD_DB prints Liastrum
+                        -- Decimation's cost "X", and comparing it threw
+                        -- inside this ONE pcall, so an LD anywhere in hand
+                        -- blanked the whole scan (nothing was ever offered).
+                        player.echo = math.max(real_echo, tonumber(card.echo_cost) or 0, d_cost + 2)
+                        local check = Spells.can_play_spell(player_key, card_name)
+                        player.echo = real_echo
+                        if check.valid then
+                            table.insert(playable, card_name)
+                        end
+                    end
+                end
+            end
+        end)
+        activation_ref.channel_played = saved_channel
+        player.echo = real_echo
+        if not ok then
+            return {}
+        end
+        return playable
+    end
+
+    -- S199: the price each fixed-cost card is charged, for the prompt's
+    -- label (Disruptor, Arcane and Spell Focus are in it; an X-cost card's
+    -- price waits for its X).
+    local function prices_of(playable)
+        local out = {}
+        for _, name in ipairs(playable) do
+            local def = Spells.DEFINITIONS and Spells.DEFINITIONS[name]
+            if not (def and def.x_cost) then
+                out[name] = discounted_cost(name)
+            end
+        end
+        return out
+    end
+
+    local function run(done)
+        local done_called = false
+        local function done_once()
+            if done_called then
+                return
+            end
+            done_called = true
+            done()
+        end
+
+        if State.current_activation ~= activation_ref or activation_ref._liastrum_used then
+            done_once()
+            return
+        end
+
+        -- `playable` is a shared upvalue between revalidate and
+        -- callback (not a value captured once and left stale) --
+        -- revalidate REASSIGNS it, so a callback firing after a
+        -- revalidate that changed the eligible set validates against
+        -- the CURRENT list, mirroring Call the Fallen's `matches`.
+        local playable = find_playable()
+        if #playable == 0 then
+            done_once()
+            return
+        end
+
+        State.enqueue_decision({
+            type = "liastrum_transmuter",
+            player_key = player_key,
+            -- S199 fix round (F7b): no `prices` here -- every route to the
+            -- screen (State._drain_decision_queue, the auto-resolver arm of
+            -- State.enqueue_decision) runs `revalidate` first, which writes
+            -- the prices read at promotion; a price read now would be stale.
+            context = { playable = playable, discount = 2 },
+            -- Hand/echo can change between enqueue and promotion (an
+            -- earlier continuation on this same defeat resolves first),
+            -- and the activation this trigger is scoped to can end.
+            -- G1 forbids stranding a queued entry: if this drops the
+            -- entry, it must be the one calling done() for it.
+            revalidate = function(entry)
+                if State.current_activation ~= activation_ref or activation_ref._liastrum_used then
+                    done_once()
+                    return false
+                end
+                playable = find_playable()
+                if #playable == 0 then
+                    done_once()
+                    return false
+                end
+                entry.context.playable = playable
+                entry.context.prices = prices_of(playable)
+                return true
+            end,
+            on_refused = function()
+                done_once()
+            end,
+            callback = function(choice)
+                if not choice or not choice.card_name then
+                    -- Decline: not "playing a spell" -- no echo change,
+                    -- the once-per-activation privilege stays unused.
+                    done_once()
+                    return
+                end
+                local valid = false
+                for _, name in ipairs(playable) do
+                    if name == choice.card_name then
+                        valid = true
+                        break
+                    end
+                end
+                if not valid then
+                    done_once()
+                    return
+                end
+                if State.current_activation ~= activation_ref then
+                    -- The activation this trigger was scoped to is gone
+                    -- (or replaced) by the time the player answered --
+                    -- the window has passed.
+                    done_once()
+                    return
+                end
+
+                local card_name = choice.card_name
+                local def = Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
+
+                -- S78 F1 (LD-c): an X-cost spell with no legal X at the
+                -- discounted price is refused HERE, before the privilege
+                -- is spent -- never a walk that aborts "No legal amount"
+                -- after the once-per-activation use is gone.
+                local room = x_room(def)
+                if room ~= nil and room < 1 then
+                    if printToAll then
+                        printToAll(
+                            "[Liastrum Transmuter] no legal X for " .. tostring(card_name),
+                            { r = 0.8, g = 0.8, b = 0.8 }
+                        )
+                    end
+                    done_once()
+                    return
+                end
+
+                -- Set BEFORE anything below can fail: choosing a card
+                -- spends the once-per-activation privilege even if the
+                -- player goes on to cancel targeting.
+                activation_ref._liastrum_used = true
+
+                -- The cast at its final price `charged`; `commit` exhausts
+                -- the Catalyst bearers the seat accepted, once it paid.
+                local function cast_at(targets, charged, commit)
+                    if State.current_activation ~= activation_ref then
+                        done_once()
+                        return
+                    end
+                    -- the spell is named by its own cast line, once it is played
+                    glog("Liastrum Transmuter: " .. gseat(player_key) .. " plays a spell for 2 Echo less")
+                    State.players[player_key].echo = State.players[player_key].echo - charged
+                    local saved_channel = activation_ref.channel_played
+                    -- S235 (owner ruling 2026-12-10): nor is it a channel "from your hand" for Dual
+                    -- Spell's count -- the hand's channel, this one and Dual Spell's second are all
+                    -- allowed in one activation, in any order. Restored with `channel_played` below.
+                    local saved_hand_count = activation_ref.channels_played_from_hand
+                    -- Fix round 1, finding 4: this free cast is not the
+                    -- player's normal per-activation channel -- clear
+                    -- the flag before the real cast (find_playable
+                    -- already validated against this SAME cleared state
+                    -- above), matching the precedent this handler
+                    -- mirrors (Spell Plunder / Rippling Potential,
+                    -- spells.lua:2174 / :2243). Without this the free
+                    -- cast can be silently rejected by can_play_spell's
+                    -- "already played a channel this activation" gate
+                    -- even though find_playable offered it.
+                    activation_ref.channel_played = false
+                    -- Fix round 1, finding 2: scope the free-cast flag
+                    -- to THIS player. Spells.play_spell passes a
+                    -- callback (on_done below), so
+                    -- SpellsSwift.check_timing_window runs as a genuine
+                    -- LIVE decision -- if the flag were the old blanket
+                    -- `true`, the opponent's own Spells.get_echo_cost
+                    -- call inside that window would ALSO see it and
+                    -- price their counter-swift at 0.
+                    activation_ref._free_next_spell = player_key
+                    -- S73 F2 (revB-rules MAJOR-2): what this callback puts
+                    -- back, as plain data for a reload inside the nested
+                    -- cast (Spells.open_nested_cast) -- its `false`, not a
+                    -- saved value, exactly as below.
+                    local nested_rec = Spells.open_nested_cast(
+                        activation_ref,
+                        player_key,
+                        {
+                            _free_next_spell = false,
+                            channel_played = saved_channel,
+                            channels_played_from_hand = saved_hand_count,
+                        },
+                        nil,
+                        {
+                            "_free_next_spell",
+                            "channel_played",
+                            "channels_played_from_hand",
+                        }
+                    )
+                    -- S204 fix round (F2): the accepted reducers (Catalyst's
+                    -- exhaust, Syphon / Harvest's discards) are made when
+                    -- the nested cast is PAID -- before it resolves, never
+                    -- on its refusal (disarmed below).
+                    local disarm = Spells.commit_at_payment(player_key, card_name, commit)
+                    Spells.play_spell(player_key, card_name, targets or {}, function(result)
+                        local unspent = disarm()
+                        Spells.close_cast_tail(nested_rec)
+                        if State.current_activation == activation_ref then
+                            activation_ref._free_next_spell = false
+                            activation_ref.channel_played = saved_channel
+                            activation_ref.channels_played_from_hand = saved_hand_count
+                        end
+                        if result and result.valid == false then
+                            -- play_spell rejected the cast without
+                            -- spending the card (e.g. a channel
+                            -- triggered off a retaliation kill mid-
+                            -- opponent's activation) -- refund the
+                            -- echo pre-deducted for the discount.
+                            State.players[player_key].echo = State.players[player_key].echo + charged
+                        else
+                            -- S77 F1: the cast paid -- the accepted
+                            -- Catalyst bearers were exhausted (and S204's
+                            -- discards made) at its payment, never on the
+                            -- refusal above (Spells.commit_at_payment). A
+                            -- commit the payment did not run is said.
+                            if unspent and printToAll then
+                                printToAll(
+                                    "[Liastrum Transmuter] "
+                                        .. tostring(card_name)
+                                        .. ": the accepted cost reducers were not applied at payment",
+                                    { r = 1, g = 0.3, b = 0.3 }
+                                )
+                            end
+                            -- Fix round 1, finding 3: play_spell already
+                            -- moved the card hand->discard LOGICALLY.
+                            -- Neither Bridge on_spell_resolved listener
+                            -- fires physically for this path -- there
+                            -- was no drag-drop (Bridge._pending_spell_
+                            -- drop is nil, this card was HUD-slot-
+                            -- picked) and on_card_discarded fires with
+                            -- source="spell_played", not
+                            -- "reactive_swift" -- so mirror the move
+                            -- explicitly.
+                            --
+                            -- Finding 1 (2026-08-05 whole-branch
+                            -- review): pcall-wrapped (via
+                            -- guarded_bridge_call) so a fault here can't
+                            -- skip done_once() below (G1) -- matches
+                            -- Death's Whisper (:1032-ish) and Call the
+                            -- Fallen (:421-ish), which already wrap
+                            -- their own physical mirrors this way; this
+                            -- call site was the one left bare.
+                            if Bridge and Bridge.discard_hand_card_by_name then
+                                guarded_bridge_call(
+                                    "[Liastrum Transmuter] physical discard mirror failed for " .. player_key,
+                                    function()
+                                        Legacies._mirror_hand_discard(player_key, card_name, "Liastrum Transmuter")
+                                    end,
+                                    {
+                                        source = "Liastrum Transmuter",
+                                        card = card_name,
+                                        seat = player_key,
+                                        believed = "in the discard pile, not in the hand",
+                                    }
+                                )
+                            end
+                        end
+                        done_once()
+                    end)
+                end
+
+                -- S77 F1 (cover-lens MAJOR 2): this door charges OUTSIDE
+                -- Spells.pay_cast_cost (the nested cast below is free), so
+                -- it offers Catalyst itself, on the DISCOUNTED price -- the
+                -- two reductions stack (ruling). Echo only: no Soul
+                -- Sacrifice route here, so a No that leaves the price
+                -- unpayable is "Cancel cast".
+                local function play_it(targets)
+                    -- S273 fix round (F6): this door refuses on its own
+                    -- paths (no Spells.play_spell), so it forgets a walk held
+                    -- in front of a committing slot itself.
+                    local function forget_held_walk()
+                        if Phases and Phases.drop_deferred_walk then
+                            Phases.drop_deferred_walk(targets)
+                        end
+                    end
+                    if State.current_activation ~= activation_ref then
+                        forget_held_walk()
+                        done_once()
+                        return
+                    end
+                    -- S78 F1 (LD-c): priced HERE, after the walk, at the X
+                    -- it chose (nil for a fixed-cost spell) -- then the
+                    -- Catalyst stage on that price, as for any Transmuter
+                    -- cast (CT-a).
+                    local discounted = discounted_cost(card_name, Spells.x_of(def, targets))
+                    Spells.offer_catalyst(
+                        player_key,
+                        card_name,
+                        discounted,
+                        true,
+                        0,
+                        function(ok_c, _why, price, commit)
+                            if not ok_c then
+                                forget_held_walk()
+                                -- S193 (R-H2): never cast, the card stays hidden.
+                                Spells.tell_seat(
+                                    player_key,
+                                    tostring(card_name) .. ": cast cancelled",
+                                    { r = 0.8, g = 0.8, b = 0.8 }
+                                )
+                                done_once()
+                                return
+                            end
+                            local charged = price or discounted
+                            if (State.players[player_key].echo or 0) < charged then
+                                forget_held_walk()
+                                -- Defensive: offer_catalyst only settles a No
+                                -- as a decline when echo covers the price.
+                                done_once()
+                                return
+                            end
+                            cast_at(targets, charged, commit)
+                        end,
+                        -- S204 fix round (F1): the hand cards the spell's own
+                        -- answers take are never its discount's discard.
+                        {
+                            no_soul_sacrifice = true,
+                            reserved = Spells.hand_reserved(player_key, card_name, targets),
+                        }
+                    )
+                end
+
+                -- One set of continuations, whichever picker consumes them.
+                local pick_opts = {
+                    on_targets = function(targets)
+                        play_it(targets)
+                    end,
+                    on_cancel = function()
+                        done_once()
+                    end,
+                    -- Fix round 1, finding 1 (G1): without this, a
+                    -- render failure on the target picker strands
+                    -- done() forever -- see
+                    -- Phases._prompt_spell_target's own doc comment.
+                    on_refused = function()
+                        done_once()
+                    end,
+                }
+
+                -- S30 A2c: prefer the ordered multi-slot spec over the
+                -- one-slot sugar, matching Phases._action_spell. Before
+                -- this, a discounted Shatter cast through this door walked
+                -- no slots and silently kept the target's item.
+                if def and def.target_slots then
+                    -- S78 F1 (LD-c): an X-cost def's number slot reads the
+                    -- door's discount off the trigger context. Handed ONLY
+                    -- to an X-cost def -- a reaction def's filters read a
+                    -- non-nil trigger_context as "a reaction opened this".
+                    if def.x_cost then
+                        pick_opts.trigger_context = x_discount_ctx()
+                    end
+                    Phases._walk_target_slots(player_key, card_name, def, pick_opts)
+                elseif def and def.target_filter then
+                    Phases._prompt_spell_target(player_key, card_name, def, pick_opts)
+                else
+                    play_it({})
+                end
+            end,
+        })
+    end
+    return run, find_playable
+end
+
 function Legacies._register_liastrum_transmuter(player_key)
     Events.on("on_unit_defeated", function(data)
         if data.killer_owner ~= player_key then
@@ -1435,507 +1944,14 @@ function Legacies._register_liastrum_transmuter(player_key)
         if activation_ref._liastrum_used then
             return
         end
-
-        -- Discounted cost for a card name, floored at 0. ONE definition,
-        -- shared by the eligibility scan below and the actual charge in the
-        -- callback -- two copies of "cost - 2, floored at 0" previously
-        -- drifted apart silently (a floor fix to one site left the other
-        -- unfloored) with no spec able to catch it, since each site's own
-        -- test only ever exercised that site.
-        --
-        -- S74 (revS MAJOR-1, owner ruling "cost modifiers stack"): priced off
-        -- Spells.get_echo_cost -- the function every cast door uses -- so Spell
-        -- Focus and Arcane terrain apply underneath the -2. The nested cast
-        -- below is free (cost 0) and spends the Focus, the one spell that used
-        -- it. get_echo_cost answers 0 while a free-cast flag names this player
-        -- -- and this trigger can fire INSIDE another free cast (an Echo of
-        -- Sarstan free channel that kills a unit), so the flag is lowered for
-        -- the read and put back unconditionally, outside the pcall.
-        --
-        -- S78 F1 (ruling LD-c): `x` is the X an X-cost spell (Liastrum
-        -- Decimation) chose -- this door prices BEFORE the target walk, so the
-        -- scan reads the minimum X (nil: X = 1, "can any X be afforded") and
-        -- the charge re-prices at the X the walk actually returned. Before
-        -- this every X was charged the X = 1 price, max(0, 1 - 2) = 0.
-        local function discounted_cost(card_name, x)
-            local base = nil
-            if Spells and Spells.get_echo_cost then
-                local saved_free = activation_ref._free_next_spell
-                activation_ref._free_next_spell = nil
-                local ok, c = pcall(Spells.get_echo_cost, player_key, card_name, x)
-                activation_ref._free_next_spell = saved_free
-                if ok and type(c) == "number" then
-                    base = c
-                end
-            end
-            if type(base) ~= "number" then
-                local card = CARD_DB and CARD_DB[card_name]
-                -- tonumber: CARD_DB prints Liastrum Decimation's cost as "X".
-                base = tonumber(card and card.echo_cost) or 0
-            end
-            return math.max(0, base - TRANSMUTER_DISCOUNT)
+        -- S290: already offered for this defeat, ahead of Last Wail (the
+        -- initiative seat put it first: Legacies.liastrum_before_last_wail).
+        local dying = State.units[data.unit_id]
+        if dying and dying._liastrum_offered == player_key then
+            return
         end
 
-        -- S78 F1 (LD-c): the largest X this door can offer an X-cost def -- the
-        -- def's own number slot's `max`, asked with the door's discount
-        -- (`trigger_context.x_price_discount`, read by Liastrum Decimation's
-        -- slot), so the range is what the DISCOUNTED price affords. nil for a
-        -- def that is not X-cost; 0 when no X is legal (or the slot faulted).
-        local function x_room(def)
-            if not (def and def.x_cost) then
-                return nil
-            end
-            local slot = def.target_slots and def.target_slots[def.x_index or 1]
-            if not (slot and slot.kind == "number") then
-                return 0
-            end
-            local mx, faulted = Phases._resolve_slot_field(slot.max, {}, {}, x_discount_ctx(), player_key)
-            if faulted or type(mx) ~= "number" or mx ~= mx then
-                return 0
-            end
-            return math.floor(mx)
-        end
-
-        -- Playable spells in hand at the discounted cost. Fix round 1,
-        -- finding 4: validated against Spells.can_play_spell (the SAME
-        -- authoritative gate the actual cast below will hit), not just
-        -- card_type + echo -- an offered-then-silently-rejected card
-        -- (activation phase, ownership, "already played a channel this
-        -- activation") was a completely silent no-op that still burned the
-        -- once-per-activation privilege.
-        --
-        -- Fix round 2, finding 1: the old "accept a can_play_spell
-        -- rejection when its OWN reason is insufficient echo" escape hatch
-        -- was wrong. can_play_spell checks the FULL (undiscounted) cost
-        -- BEFORE the channel-specific ownership / channel_played gates
-        -- (spells.lua:644-647 runs before :650-679) -- so for ANY card
-        -- whose full cost exceeds the player's real echo, can_play_spell
-        -- returns "insufficient echo" WITHOUT the channel gates ever
-        -- running, and the old code accepted that reason unconditionally.
-        -- That silently offered a channel that was actually illegal to
-        -- free-cast (e.g. a retaliation kill mid-opponent's activation)
-        -- for the exact band the discount exists to cover: discounted_cost
-        -- <= echo < full_cost. Fixed by temporarily lying to can_play_spell
-        -- about the player's echo (raised just high enough to clear its
-        -- OWN cost check, never above what discounted_cost already proved
-        -- affordable) so its cost check can never be the reason a card is
-        -- rejected here -- any remaining rejection reflects a REAL
-        -- channel-specific gate, which is the only thing this escape hatch
-        -- was ever supposed to look past.
-        local function find_playable()
-            local hand = State.players[player_key].hand
-            local playable = {}
-            local player = State.players[player_key]
-            -- Temporarily clear channel_played so can_play_spell's
-            -- "already played a channel this activation" gate reflects
-            -- what will ACTUALLY be true at cast time -- play_it below
-            -- does its own independent save/clear/restore around the real
-            -- cast; this scan must see the same state or it silently
-            -- offers (or silently excludes) a card the real cast wouldn't.
-            local saved_channel = activation_ref.channel_played
-            local real_echo = player.echo
-            activation_ref.channel_played = false
-            -- Finding 7 (2026-08-05 whole-branch review): the whole scan
-            -- runs inside ONE pcall so echo/channel_played are restored
-            -- exactly once, UNCONDITIONALLY, right after -- not just
-            -- protecting the single Spells.can_play_spell call site that
-            -- happened to be the one observed faulting. player.echo is live
-            -- state, not a pure value -- a throw anywhere inside this loop
-            -- (can_play_spell, or a future change to it) used to skip the
-            -- restore on the very next line, leaking the inflated echo
-            -- permanently; the surrounding continuation drain pcalls and
-            -- advances silently, so nothing would ever print. Restoring
-            -- from OUTSIDE the pcall, after it returns either way, is what
-            -- makes the restore impossible to skip.
-            local ok = pcall(function()
-                for _, card_name in ipairs(hand) do
-                    local card = CARD_DB and CARD_DB[card_name]
-                    if card and (card.card_type == "channel" or card.card_type == "swift") then
-                        local d_cost = discounted_cost(card_name)
-                        -- S77 F1: affordable after the seat's Catalyst bearers
-                        -- too (play_it offers them on the discounted price).
-                        -- S204: and Syphon / Harvest (offered by the same stage).
-                        -- S204 fix round (F3): this door never asks a bot seat
-                        -- (`bot_ask` false), so a bot's price counts no discard.
-                        if
-                            real_echo
-                            >= Spells.catalyst_min_cost(player_key, d_cost, card_name, { bot_ask = false })
-                        then
-                            -- Boost echo only enough to satisfy can_play_spell's
-                            -- own (full-cost) check -- discounted_cost already
-                            -- proved this card affordable at the price it will
-                            -- actually be charged, so this cannot let anything
-                            -- through that isn't genuinely playable.
-                            -- (S74: d_cost + 2 is get_echo_cost's own price
-                            -- unless floored, so the boost covers it too.)
-                            -- S78 F1: tonumber -- CARD_DB prints Liastrum
-                            -- Decimation's cost "X", and comparing it threw
-                            -- inside this ONE pcall, so an LD anywhere in hand
-                            -- blanked the whole scan (nothing was ever offered).
-                            player.echo = math.max(real_echo, tonumber(card.echo_cost) or 0, d_cost + 2)
-                            local check = Spells.can_play_spell(player_key, card_name)
-                            player.echo = real_echo
-                            if check.valid then
-                                table.insert(playable, card_name)
-                            end
-                        end
-                    end
-                end
-            end)
-            activation_ref.channel_played = saved_channel
-            player.echo = real_echo
-            if not ok then
-                return {}
-            end
-            return playable
-        end
-
-        -- S199: the price each fixed-cost card is charged, for the prompt's
-        -- label (Disruptor, Arcane and Spell Focus are in it; an X-cost card's
-        -- price waits for its X).
-        local function prices_of(playable)
-            local out = {}
-            for _, name in ipairs(playable) do
-                local def = Spells.DEFINITIONS and Spells.DEFINITIONS[name]
-                if not (def and def.x_cost) then
-                    out[name] = discounted_cost(name)
-                end
-            end
-            return out
-        end
-
-        local function run(done)
-            local done_called = false
-            local function done_once()
-                if done_called then
-                    return
-                end
-                done_called = true
-                done()
-            end
-
-            if State.current_activation ~= activation_ref or activation_ref._liastrum_used then
-                done_once()
-                return
-            end
-
-            -- `playable` is a shared upvalue between revalidate and
-            -- callback (not a value captured once and left stale) --
-            -- revalidate REASSIGNS it, so a callback firing after a
-            -- revalidate that changed the eligible set validates against
-            -- the CURRENT list, mirroring Call the Fallen's `matches`.
-            local playable = find_playable()
-            if #playable == 0 then
-                done_once()
-                return
-            end
-
-            State.enqueue_decision({
-                type = "liastrum_transmuter",
-                player_key = player_key,
-                -- S199 fix round (F7b): no `prices` here -- every route to the
-                -- screen (State._drain_decision_queue, the auto-resolver arm of
-                -- State.enqueue_decision) runs `revalidate` first, which writes
-                -- the prices read at promotion; a price read now would be stale.
-                context = { playable = playable, discount = 2 },
-                -- Hand/echo can change between enqueue and promotion (an
-                -- earlier continuation on this same defeat resolves first),
-                -- and the activation this trigger is scoped to can end.
-                -- G1 forbids stranding a queued entry: if this drops the
-                -- entry, it must be the one calling done() for it.
-                revalidate = function(entry)
-                    if State.current_activation ~= activation_ref or activation_ref._liastrum_used then
-                        done_once()
-                        return false
-                    end
-                    playable = find_playable()
-                    if #playable == 0 then
-                        done_once()
-                        return false
-                    end
-                    entry.context.playable = playable
-                    entry.context.prices = prices_of(playable)
-                    return true
-                end,
-                on_refused = function()
-                    done_once()
-                end,
-                callback = function(choice)
-                    if not choice or not choice.card_name then
-                        -- Decline: not "playing a spell" -- no echo change,
-                        -- the once-per-activation privilege stays unused.
-                        done_once()
-                        return
-                    end
-                    local valid = false
-                    for _, name in ipairs(playable) do
-                        if name == choice.card_name then
-                            valid = true
-                            break
-                        end
-                    end
-                    if not valid then
-                        done_once()
-                        return
-                    end
-                    if State.current_activation ~= activation_ref then
-                        -- The activation this trigger was scoped to is gone
-                        -- (or replaced) by the time the player answered --
-                        -- the window has passed.
-                        done_once()
-                        return
-                    end
-
-                    local card_name = choice.card_name
-                    local def = Spells.DEFINITIONS and Spells.DEFINITIONS[card_name]
-
-                    -- S78 F1 (LD-c): an X-cost spell with no legal X at the
-                    -- discounted price is refused HERE, before the privilege
-                    -- is spent -- never a walk that aborts "No legal amount"
-                    -- after the once-per-activation use is gone.
-                    local room = x_room(def)
-                    if room ~= nil and room < 1 then
-                        if printToAll then
-                            printToAll(
-                                "[Liastrum Transmuter] no legal X for " .. tostring(card_name),
-                                { r = 0.8, g = 0.8, b = 0.8 }
-                            )
-                        end
-                        done_once()
-                        return
-                    end
-
-                    -- Set BEFORE anything below can fail: choosing a card
-                    -- spends the once-per-activation privilege even if the
-                    -- player goes on to cancel targeting.
-                    activation_ref._liastrum_used = true
-
-                    -- The cast at its final price `charged`; `commit` exhausts
-                    -- the Catalyst bearers the seat accepted, once it paid.
-                    local function cast_at(targets, charged, commit)
-                        if State.current_activation ~= activation_ref then
-                            done_once()
-                            return
-                        end
-                        -- the spell is named by its own cast line, once it is played
-                        glog("Liastrum Transmuter: " .. gseat(player_key) .. " plays a spell for 2 Echo less")
-                        State.players[player_key].echo = State.players[player_key].echo - charged
-                        local saved_channel = activation_ref.channel_played
-                        -- S235 (owner ruling 2026-12-10): nor is it a channel "from your hand" for Dual
-                        -- Spell's count -- the hand's channel, this one and Dual Spell's second are all
-                        -- allowed in one activation, in any order. Restored with `channel_played` below.
-                        local saved_hand_count = activation_ref.channels_played_from_hand
-                        -- Fix round 1, finding 4: this free cast is not the
-                        -- player's normal per-activation channel -- clear
-                        -- the flag before the real cast (find_playable
-                        -- already validated against this SAME cleared state
-                        -- above), matching the precedent this handler
-                        -- mirrors (Spell Plunder / Rippling Potential,
-                        -- spells.lua:2174 / :2243). Without this the free
-                        -- cast can be silently rejected by can_play_spell's
-                        -- "already played a channel this activation" gate
-                        -- even though find_playable offered it.
-                        activation_ref.channel_played = false
-                        -- Fix round 1, finding 2: scope the free-cast flag
-                        -- to THIS player. Spells.play_spell passes a
-                        -- callback (on_done below), so
-                        -- SpellsSwift.check_timing_window runs as a genuine
-                        -- LIVE decision -- if the flag were the old blanket
-                        -- `true`, the opponent's own Spells.get_echo_cost
-                        -- call inside that window would ALSO see it and
-                        -- price their counter-swift at 0.
-                        activation_ref._free_next_spell = player_key
-                        -- S73 F2 (revB-rules MAJOR-2): what this callback puts
-                        -- back, as plain data for a reload inside the nested
-                        -- cast (Spells.open_nested_cast) -- its `false`, not a
-                        -- saved value, exactly as below.
-                        local nested_rec = Spells.open_nested_cast(
-                            activation_ref,
-                            player_key,
-                            {
-                                _free_next_spell = false,
-                                channel_played = saved_channel,
-                                channels_played_from_hand = saved_hand_count,
-                            },
-                            nil,
-                            {
-                                "_free_next_spell",
-                                "channel_played",
-                                "channels_played_from_hand",
-                            }
-                        )
-                        -- S204 fix round (F2): the accepted reducers (Catalyst's
-                        -- exhaust, Syphon / Harvest's discards) are made when
-                        -- the nested cast is PAID -- before it resolves, never
-                        -- on its refusal (disarmed below).
-                        local disarm = Spells.commit_at_payment(player_key, card_name, commit)
-                        Spells.play_spell(player_key, card_name, targets or {}, function(result)
-                            local unspent = disarm()
-                            Spells.close_cast_tail(nested_rec)
-                            if State.current_activation == activation_ref then
-                                activation_ref._free_next_spell = false
-                                activation_ref.channel_played = saved_channel
-                                activation_ref.channels_played_from_hand = saved_hand_count
-                            end
-                            if result and result.valid == false then
-                                -- play_spell rejected the cast without
-                                -- spending the card (e.g. a channel
-                                -- triggered off a retaliation kill mid-
-                                -- opponent's activation) -- refund the
-                                -- echo pre-deducted for the discount.
-                                State.players[player_key].echo = State.players[player_key].echo + charged
-                            else
-                                -- S77 F1: the cast paid -- the accepted
-                                -- Catalyst bearers were exhausted (and S204's
-                                -- discards made) at its payment, never on the
-                                -- refusal above (Spells.commit_at_payment). A
-                                -- commit the payment did not run is said.
-                                if unspent and printToAll then
-                                    printToAll(
-                                        "[Liastrum Transmuter] "
-                                            .. tostring(card_name)
-                                            .. ": the accepted cost reducers were not applied at payment",
-                                        { r = 1, g = 0.3, b = 0.3 }
-                                    )
-                                end
-                                -- Fix round 1, finding 3: play_spell already
-                                -- moved the card hand->discard LOGICALLY.
-                                -- Neither Bridge on_spell_resolved listener
-                                -- fires physically for this path -- there
-                                -- was no drag-drop (Bridge._pending_spell_
-                                -- drop is nil, this card was HUD-slot-
-                                -- picked) and on_card_discarded fires with
-                                -- source="spell_played", not
-                                -- "reactive_swift" -- so mirror the move
-                                -- explicitly.
-                                --
-                                -- Finding 1 (2026-08-05 whole-branch
-                                -- review): pcall-wrapped (via
-                                -- guarded_bridge_call) so a fault here can't
-                                -- skip done_once() below (G1) -- matches
-                                -- Death's Whisper (:1032-ish) and Call the
-                                -- Fallen (:421-ish), which already wrap
-                                -- their own physical mirrors this way; this
-                                -- call site was the one left bare.
-                                if Bridge and Bridge.discard_hand_card_by_name then
-                                    guarded_bridge_call(
-                                        "[Liastrum Transmuter] physical discard mirror failed for " .. player_key,
-                                        function()
-                                            Legacies._mirror_hand_discard(player_key, card_name, "Liastrum Transmuter")
-                                        end,
-                                        {
-                                            source = "Liastrum Transmuter",
-                                            card = card_name,
-                                            seat = player_key,
-                                            believed = "in the discard pile, not in the hand",
-                                        }
-                                    )
-                                end
-                            end
-                            done_once()
-                        end)
-                    end
-
-                    -- S77 F1 (cover-lens MAJOR 2): this door charges OUTSIDE
-                    -- Spells.pay_cast_cost (the nested cast below is free), so
-                    -- it offers Catalyst itself, on the DISCOUNTED price -- the
-                    -- two reductions stack (ruling). Echo only: no Soul
-                    -- Sacrifice route here, so a No that leaves the price
-                    -- unpayable is "Cancel cast".
-                    local function play_it(targets)
-                        -- S273 fix round (F6): this door refuses on its own
-                        -- paths (no Spells.play_spell), so it forgets a walk held
-                        -- in front of a committing slot itself.
-                        local function forget_held_walk()
-                            if Phases and Phases.drop_deferred_walk then
-                                Phases.drop_deferred_walk(targets)
-                            end
-                        end
-                        if State.current_activation ~= activation_ref then
-                            forget_held_walk()
-                            done_once()
-                            return
-                        end
-                        -- S78 F1 (LD-c): priced HERE, after the walk, at the X
-                        -- it chose (nil for a fixed-cost spell) -- then the
-                        -- Catalyst stage on that price, as for any Transmuter
-                        -- cast (CT-a).
-                        local discounted = discounted_cost(card_name, Spells.x_of(def, targets))
-                        Spells.offer_catalyst(
-                            player_key,
-                            card_name,
-                            discounted,
-                            true,
-                            0,
-                            function(ok_c, _why, price, commit)
-                                if not ok_c then
-                                    forget_held_walk()
-                                    -- S193 (R-H2): never cast, the card stays hidden.
-                                    Spells.tell_seat(
-                                        player_key,
-                                        tostring(card_name) .. ": cast cancelled",
-                                        { r = 0.8, g = 0.8, b = 0.8 }
-                                    )
-                                    done_once()
-                                    return
-                                end
-                                local charged = price or discounted
-                                if (State.players[player_key].echo or 0) < charged then
-                                    forget_held_walk()
-                                    -- Defensive: offer_catalyst only settles a No
-                                    -- as a decline when echo covers the price.
-                                    done_once()
-                                    return
-                                end
-                                cast_at(targets, charged, commit)
-                            end,
-                            -- S204 fix round (F1): the hand cards the spell's own
-                            -- answers take are never its discount's discard.
-                            {
-                                no_soul_sacrifice = true,
-                                reserved = Spells.hand_reserved(player_key, card_name, targets),
-                            }
-                        )
-                    end
-
-                    -- One set of continuations, whichever picker consumes them.
-                    local pick_opts = {
-                        on_targets = function(targets)
-                            play_it(targets)
-                        end,
-                        on_cancel = function()
-                            done_once()
-                        end,
-                        -- Fix round 1, finding 1 (G1): without this, a
-                        -- render failure on the target picker strands
-                        -- done() forever -- see
-                        -- Phases._prompt_spell_target's own doc comment.
-                        on_refused = function()
-                            done_once()
-                        end,
-                    }
-
-                    -- S30 A2c: prefer the ordered multi-slot spec over the
-                    -- one-slot sugar, matching Phases._action_spell. Before
-                    -- this, a discounted Shatter cast through this door walked
-                    -- no slots and silently kept the target's item.
-                    if def and def.target_slots then
-                        -- S78 F1 (LD-c): an X-cost def's number slot reads the
-                        -- door's discount off the trigger context. Handed ONLY
-                        -- to an X-cost def -- a reaction def's filters read a
-                        -- non-nil trigger_context as "a reaction opened this".
-                        if def.x_cost then
-                            pick_opts.trigger_context = x_discount_ctx()
-                        end
-                        Phases._walk_target_slots(player_key, card_name, def, pick_opts)
-                    elseif def and def.target_filter then
-                        Phases._prompt_spell_target(player_key, card_name, def, pick_opts)
-                    else
-                        play_it({})
-                    end
-                end,
-            })
-        end
+        local run = Legacies._liastrum_build(player_key, activation_ref)
 
         if data.continuations then
             -- S71 (review A, the S66 C8 rule): a queued thunk IS a section 14.4
@@ -1969,6 +1985,50 @@ function Legacies._register_liastrum_transmuter(player_key)
     })
 end
 Legacies._handlers["Liastrum Transmuter"] = Legacies._register_liastrum_transmuter
+
+---S290 (December 2026 FAQ p51, IHRENIV + LIENA, WHO DREAMS: "If a unit's defeat
+---triggers both Last Wail and an opponent's Liastrum Transmuter, does the player
+---with initiative determine which player's effect resolves first? A: Yes."):
+---the initiative seat's Liastrum Transmuter offer for the defeat of the Spirit
+---`spirit_id`, whose Last Wail (`wail_owner`'s) is about to be offered -- only
+---when the seat would really be offered it by this defeat: the handler's own
+---tests (it defeats an enemy -- Combat.defeat_killer_owner, the reading
+---process_defeat makes; an activation is under way and has not used it) and a
+---spell the discount makes castable (find_playable). nil otherwise, for a bot
+---seat (today's order), and when the initiative seat owns the Spirit (the
+---question would tell it the other hand: S236's rule, docs/decisions.md).
+---@param spirit_id string
+---@param wail_owner string
+---@param killer_id string|nil
+---@return table|nil { seat = string, run = fun(done: fun()) }
+function Legacies.liastrum_before_last_wail(spirit_id, wail_owner, killer_id)
+    local seat = State.initiative
+    if (seat ~= "player1" and seat ~= "player2") or seat == wail_owner then
+        return nil
+    end
+    if State.bot_picks and State.bot_picks(seat) then
+        return nil
+    end
+    if not (Events._handlers_by_source and Events._handlers_by_source["legacy:liastrum_transmuter:" .. seat]) then
+        return nil
+    end
+    local unit = State.units[spirit_id]
+    if not unit or unit.owner == seat or unit._liastrum_offered == seat then
+        return nil
+    end
+    if not (Combat and Combat.defeat_killer_owner) or Combat.defeat_killer_owner(spirit_id, killer_id) ~= seat then
+        return nil
+    end
+    local activation_ref = State.current_activation
+    if not activation_ref or activation_ref._liastrum_used then
+        return nil
+    end
+    local run, find_playable = Legacies._liastrum_build(seat, activation_ref)
+    if #find_playable() == 0 then
+        return nil
+    end
+    return { seat = seat, run = run }
+end
 
 -- 7. Death's Whisper: when unit within 6" is defeated, peek top card, may place on bottom
 --    NOTE: This is on Seeker In'Gor (a unit passive), not a legacy. Registered here for dispatch.
@@ -2713,6 +2773,11 @@ function Legacies._register_andravons_protection(player_key)
                     damage = payload.amount,
                     -- S288: what the discard takes off (Frailty's extra too on a full prevention)
                     prevent = select(3, Legacies._andravon_figures(payload)),
+                    -- S290: the figures the outcome line says (the damage before Frailty, what is prevented of
+                    -- it, Frailty's extra), for the prompt's text
+                    base = (Legacies._andravon_figures(payload)),
+                    prevented = select(2, Legacies._andravon_figures(payload)),
+                    frailty_extra = select(4, Legacies._andravon_figures(payload)),
                     -- Live alias of the hand, so the card-pick panel renders
                     -- what the player actually holds at click time without
                     -- the UI having to reach back into State.
@@ -2730,6 +2795,10 @@ function Legacies._register_andravons_protection(player_key)
                     end
                     entry.context.damage = payload.amount
                     entry.context.prevent = select(3, Legacies._andravon_figures(payload))
+                    local f_base, f_prevented, _, f_extra = Legacies._andravon_figures(payload)
+                    entry.context.base = f_base
+                    entry.context.prevented = f_prevented
+                    entry.context.frailty_extra = f_extra
                     entry.context.hand = fresh
                     if not waiting_told then
                         waiting_told = true
@@ -7863,7 +7932,12 @@ function Legacies._register_last_wail(player_key)
         end
 
         unit._last_wail_offered = true
-        table.insert(data.continuations, Legacies._last_wail_run(player_key, data.target_id, unit.card_name))
+        -- S290: the killer as the defeat will name it (the hit's source unit)
+        local ctx = type(data.context) == "table" and data.context or {}
+        table.insert(
+            data.continuations,
+            Legacies._last_wail_run(player_key, data.target_id, unit.card_name, ctx.source_unit_id)
+        )
     end, {
         source_id = "legacy:last_wail:" .. player_key,
         owner = player_key,
@@ -7892,7 +7966,10 @@ function Legacies._register_last_wail(player_key)
             return
         end
         unit._last_wail_offered = true
-        table.insert(data.continuations, Legacies._last_wail_run(player_key, data.unit_id, unit.card_name))
+        table.insert(
+            data.continuations,
+            Legacies._last_wail_run(player_key, data.unit_id, unit.card_name, data.killer_id)
+        )
     end, {
         source_id = "legacy:last_wail:" .. player_key,
         owner = player_key,
@@ -7904,11 +7981,18 @@ end
 ---continuation (the G2 shape) for either door. `done` runs once the player
 ---declines, or once the spirit's action ends (its health then 0 when the door
 ---found it at 0 -- a damage kill -- so the caller's defeat goes on).
+---S290: `killer_id` (the unit the defeat will name, nil for none) is read by
+---the order question of December 2026 FAQ p51 (Legacies.liastrum_before_last_wail):
+---when the initiative seat's Liastrum Transmuter is also triggered by this
+---defeat, that seat chooses which resolves first; its offer first runs it here,
+---before the Last Wail offer, and marks the Spirit so the defeat does not offer
+---it again.
 ---@param player_key string
 ---@param spirit_id string
 ---@param card_name string
+---@param killer_id string|nil
 ---@return fun(done: fun())
-function Legacies._last_wail_run(player_key, spirit_id, card_name)
+function Legacies._last_wail_run(player_key, spirit_id, card_name, killer_id)
     local function run(done)
         local done_called = false
         local function done_once()
@@ -7919,6 +8003,43 @@ function Legacies._last_wail_run(player_key, spirit_id, card_name)
             done()
         end
 
+        local lt = Legacies.liastrum_before_last_wail(spirit_id, player_key, killer_id)
+        if lt and Combat and Combat.ask_defeat_effect_order then
+            Combat.ask_defeat_effect_order({
+                seat = lt.seat,
+                unit_id = spirit_id,
+                card_name = card_name,
+                own_effect = "Liastrum Transmuter",
+                other_effect = "Last Wail",
+            }, function(first)
+                if first ~= lt.seat then
+                    Legacies._offer_last_wail(player_key, spirit_id, card_name, done_once)
+                    return
+                end
+                local su = State.units[spirit_id]
+                if su then
+                    su._liastrum_offered = lt.seat
+                end
+                lt.run(function()
+                    Legacies._offer_last_wail(player_key, spirit_id, card_name, done_once)
+                end)
+            end)
+            return
+        end
+        Legacies._offer_last_wail(player_key, spirit_id, card_name, done_once)
+    end
+    return run
+end
+
+---S266 / S290: Last Wail's offer and the spirit's action (the body of
+---Legacies._last_wail_run's continuation); `done_once` runs once, when the
+---player declines or the action ends.
+---@param player_key string
+---@param spirit_id string
+---@param card_name string
+---@param done_once fun()
+function Legacies._offer_last_wail(player_key, spirit_id, card_name, done_once)
+    do
         State.enqueue_decision({
             type = "last_wail",
             player_key = player_key,
@@ -8153,7 +8274,6 @@ function Legacies._last_wail_run(player_key, spirit_id, card_name)
             end,
         })
     end
-    return run
 end
 Legacies._handlers["Last Wail"] = Legacies._register_last_wail
 
