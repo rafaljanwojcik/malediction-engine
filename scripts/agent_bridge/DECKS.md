@@ -61,7 +61,7 @@ Deck: 15 channel, 15 unit, 1 legacy, 1 seeker. By its tags it is good at direct 
 
 Key cards (card text quoted from the data; the card itself is the authority):
 - Gift of Flesh (x3, channel, cost 1): Choose an ally you own. It is defeated, and your opponents gain half the mastery (rounded down) they would normally gain for defeating that unit instead. You gain echo equal to that amount.
-- Heartstab Blast (x3, channel, cost 2): Choose an ally. Deal 3 damage to all units nearby that ally. Push damaged units 2 inches away from it.
+- Heartstab Blast (x3, channel, cost 2): Choose an ally. Deal 3 damage to all other units nearby that ally. Push damaged units 2 inches away from it.
 - Adrenaline Rush (x3, channel, cost 3): An ally performs an action or uses an ability that costs 1AP.
 - Cursehost Boar (x3, unit, cost 2): skills: Clumsy, Death Throes 3, Dire
 - Spirit Shaman (x3, unit, cost 4): skills: Battle Cry, Heal 2
@@ -165,7 +165,7 @@ Deck: 15 unit, 8 channel, 6 swift, 1 attachment, 1 legacy, 1 seeker. By its tags
 
 Key cards (card text quoted from the data; the card itself is the authority):
 - Spell Plunder (x2, channel, cost 3): Play a basic or elite spell from an opponent's discard pile without spending echo. After resolving its effects, banish that spell. (Fact: it does nothing while no opponent's discard pile holds a basic or elite spell.)
-- Disembody (x2, swift, cost 2): As a hit is scored against an ally, treat that hit as a graze. If you do, at the end of this activation that ally may perform a move without provoking retaliation.
+- Disembody (x2, swift, cost 2): As a hit is scored against an ally, that hit becomes a graze. If it does, at the end of this activation that ally may perform a move without provoking retaliation.
 - Telekinesis (x2, channel, cost 3): Place a unit anywhere within 5 inches of its current position ignoring obstacles.
 - Umberland Shade (x3, unit, cost 3): skills: Flying, Phasing
 - Stitched Corpse (x3, unit, cost 2): skills: Clumsy, Resistance, Swarm 2
@@ -290,7 +290,7 @@ Deck: 15 unit, 8 channel, 5 swift, 2 attachment, 1 legacy, 1 seeker. By its tags
 
 Key cards (card text quoted from the data; the card itself is the authority):
 - Corpse Explosion (x3, channel, cost 2): Choose an ally you own. Deal 3 damage to all other units within 3 inches. That ally is defeated.
-- Price of Devotion (x2, swift, cost 2): As an ally would suffer lethal damage, choose another ally within 6 inches to be defeated. Prevent the damage that would be dealt to the original target, and it recovers 5 health.
+- Price of Devotion (x2, swift, cost 2): As an ally would suffer lethal damage, choose another ally within 6 inches to be defeated. If the chosen ally is defeated, prevent the damage that would be dealt to the original target and it recovers 5 health.
 - Forced March (x2, channel, cost 2): Deal 2 damage to a unit. During this activation, it gets +3 SPD
 - Stitched Corpse (x3, unit, cost 2): skills: Clumsy, Resistance, Swarm 2
 - Deadeye Archer (x3, unit, cost 3): skills: Deadly Shot, Persist, Ranged Only

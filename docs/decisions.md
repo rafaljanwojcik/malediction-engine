@@ -16,6 +16,188 @@ a charge or shift as "an action that costs up to 2 AP", charge range and shift t
 and 30, tall = 1 in); `docs/reference/faq_july2026_engine_check.md` (older rulings the FAQ overrode, owner calls of
 2026-11-15); `docs/dev/agent_bridge.md` (granted actions widened to charge and shift).
 
+December 2026 FAQ, batch 1 (2026-12-23, S288; the entries whose answer is unambiguous; FAQ text in
+`docs/reference/faq_december2026.md`; spec `spec/s288_december_faq_spec.lua`). Only each entry's literal case:
+- **ANDRAVON + Frailty (p19).** "Q: If an ally you own with the Frailty 2 ability would suffer 3 damage (before
+  applying Frailty), would using Andravon's Protection trigger Divine Retribution? A: Yes. Follow-up Question: If the
+  damage is fully prevented, does the unit still suffer the extra damage from Frailty? A: No." Frailty records its
+  extra (`payload.frailty_extra`); Andravon's Protection, draining after it, prevents up to 3 of the damage before
+  Frailty and on a full prevention removes the extra too (`Legacies._andravon_figures`). Was: 3 of the 5 prevented,
+  2 dealt, no Divine Retribution. **Scripted bots (stated 2026-12-24, S290):** the prompt's `prevent` is now what
+  the discard removes (Frailty's extra too on a full prevention), so the bot's two readers (`lua/bot.lua`
+  `M5.andravons_protection`: "the hit is lethal and the prevention saves the unit"; the plan helper's
+  `dmg <= prevent`, "a full prevention against an enemy attack with Divine Retribution") see a full prevention under
+  Frailty: the bot discards for Andravon's Protection more often against a Frailty unit. This follows the rule. The
+  HUD prompt states the outcome line's figures since S290 ("prevent 3 of 3 dmg ... (fully prevented: Frailty adds no
+  damage)"; `context.base` / `prevented` / `frailty_extra`).
+- **TRAMPLE THROUGH (p32).** "... do I consider the entire base of the shifting unit rather than only the traced LoS?
+  A: Yes." `Spells.trample_victims` uses Overrun's swept-base test (centre within both radii of the segment), nearest
+  first; was: centre within 0.5" of the line. The scripted bot's copy (`P.trample_passed`) now calls it.
+- **EMPOWER SPELL (p36) / WITCHCRAFT (p42).** "Q: Does this ability increase the damage dealt by spells that make a
+  unit perform an attack (such as Valorous Command)? A: No." Trial of Stone's two swings and Rebounding Throw's throw
+  carry `spell_attack` (their damage stays `source = "spell"` for its other readers); both handlers skip it. Was:
+  raised.
+- **ARK OF LAMENTATION + RUSH OF SALVATION (p52).** "Q: Does Warding Insight trigger when I play Rush of Salvation to
+  have another unit absorb damage from an attack? A: No." `rush_absorb` left `_PREVENTION_EFFECTS`.
+- **ENTRAP THE MIND + RING OF TIME (p44).** "Q: While controlling an enemy through Entrap the Mind, can I use Spell
+  Recall from a Ring of Time equipped to that enemy? A: Yes." Entrap's grant carries `entrap = true`;
+  `APSkills.grant_refusal` lets the discard-spell picker through for that grant only, and the granted loop runs the
+  action menu's own Spell Recall picker with a granted door (the pick spends the grant's 2 AP). Every other picker
+  ability, and Spell Recall in every other grant (Last Wail, Adrenaline Rush), stays refused.
+- **KNOCKBACK + SWARM (p51).** "... pushes the defender out of engagement with all other allies before dealing
+  damage, does the attacker still gain the [POW] bonus from Swarm? A: No." After the push the Swarm modifier is read
+  again and what it lost comes off the damage about to be dealt (`EffectRegistry._knockback_swarm_recheck`), with a
+  log line. Only Swarm; no other conditional POW is re-read.
+- **MYSTIC REVERBERATION + CRACKLING TRAP (p49).** "Q: If I play this spell while a unit with the Mystic
+  Reverberation ability (such as Kar-Mamok) is exhausted, can I deal damage to another unit within 6"? A: No."
+  Crackling Trap's class is "refused" (was "aoe"). Corpse Explosion, Heartstab Blast and Nature's Wrath keep "aoe":
+  the entry gives no reason that would reach them (left for the owner).
+- **TEMPEST SCEPTER + RECOIL (p50).** "Q: Does each individual ranged attack performed through Tempest Scepter
+  trigger Recoil? A: Yes." The path drain applies the bearer's Recoil after each path attack's outcome, before the
+  path unit's Counterattack / Riposte (`Templates.tempest_recoil_then`); a Recoil that defeats the bearer ends the
+  path. Trial of Stone, Rebounding Throw, Divine Retribution's attack and retaliations still trigger no Recoil.
+- **PULL + COUNTERATTACK (p52).** "Q: If an enemy with Counterattack is pulled into engagement with the attacker by
+  the attack that scored a hit against it, can that enemy retaliate through Counterattack? A: Yes." A Counterattack
+  defender out of reach at the hit, whose attacker has Pull, is offered its retaliation inside the Pull's own
+  continuation, right after the pull (`Templates.pull_may_bring_in`, `Templates.pull_counterattacks_then`;
+  `Combat.resolve_retaliation`'s resolution-time reach check decides). Order: a defender already in reach is
+  unchanged (its retaliation stays a section 14.4 trigger ordered with the Pull by initiative); the pulled one never
+  enters that choice, it always follows the Pull, so the initiative player cannot order it before the pull.
+- **Errata texts (pp4-8).** Price of Devotion (December), Disembody, Entrap the Mind, Enforce Balance and Heartstab
+  Blast now read as the errata cards in `data/card_database.json` (then `lua/cards.lua` by `scripts/gen_card_db.py`);
+  behaviour already followed them. Entrap the Mind's load-time text replacement (S121) is gone, the data carries it.
+- **Pins, no code change:** push / pull never provokes retaliation and Flying passes no obstacle when pushed or
+  pulled (p14); no item play / equip and no attachment swap in the action phase without an effect (p14); exhausting
+  through an ability is not activating, and an exhausted unit can perform a granted extra action (p11).
+
+December 2026 FAQ, batch 2: owner's rulings (2026-12-23, S289; the entries the owner ruled on; FAQ text in
+`docs/reference/faq_december2026.md`; spec `spec/s289_december_faq_rulings_spec.lua`):
+- **NEUTRALIZING WARD / REVERSION / RUNEFOLD WARD (pp27-29).** "Q: Can I play this spell after my opponent has declared
+  the target for an effect of a spell? A: No." Owner: the cast order becomes: check that a legal target exists ->
+  pay -> open the counter window (no targets in its context) -> choose targets -> resolve; a spell with no legal
+  target is still never paid for. **Built in part:** the `spell_play` window's context carries no targets on any
+  door (channel, proactive swift, reactive swift); `Spells.public_targets` is gone; the agent's swift prompt says
+  "its targets are not shown in this window" (they are still chosen before the payment; the window's context does
+  not carry them). No reader decided on the targets (the bots' counter choice reads the
+  spell's cost and name only; the HUD names caster and spell), so the scripted bots' play is unchanged. **Not built,
+  waiting for the owner:** moving the target walk after the counter window (see "Open" below).
+- **AMBLIS TRANSPOSITION (p18).** "Q: If a unit cannot fit in the position it would occupy after resolving Amblis
+  Transposition, must its owner place it in the nearest possible position where its base can fit? A: Yes." Owner: the
+  engine computes the nearest fitting point; Swap Spellbound changes the same way. `Movement.swap_points` /
+  `Movement.nearest_place_point` (fix round 2: coarse rings 0.65" apart out to 12", then a fine pass around the first
+  ring that fits -- the nearest point to within 0.05" -- at most about 1,300 fit tests where it was 18,277; a free
+  region narrower than 0.65" can be missed; the first unit's point is settled first, the second keeps clear of it); a
+  chat line names a unit placed off the other's spot. Refused only when no point within 12" fits. Overrules the S62
+  owner choice "refused, not searched".
+- **FOR HATE'S SAKE (p25).** "Q: If an enemy declares a charge and For Hate's Sake makes that charge impossible to
+  perform, does the enemy's charge end without being performed? A: Yes." / "Q: Can I play and resolve For Hate's Sake
+  before resolving the enemy Channel spell that triggered it? A: Yes." Owner: build both, for For Hate's Sake only.
+  Two new `proactive_swift_window` steps (`SpellsSwift.STEP_SWIFTS`, For Hate's Sake only, while its Quicken holds):
+  `enemy_channel`, offered to the caster's opponent after an enemy channel's counter window, before it resolves;
+  `charge_declared`, offered to the charger's opponent once a charge is declared (its AP spent), before its free hits
+  and move (`Phases.charge_declared_window`: the activation's charge and a granted charge). When something was cast
+  the charge is checked again (`Phases._charge_landing` on the declared landing): a charger gone is handed off, an
+  impossible charge ends with "<unit>'s charge ends without being performed (<reason>)." Builder's choice where the
+  ruling is silent: the declared charge's 2 AP stay spent (as a charge a free hit interrupts, R-S52-1). A bot seat is
+  not asked at either step (as at every step); Flow class B.
+- **IHRENIV, Last Wail + retaliation (p26).** "Q: Can a unit perform a move or charge that provokes retaliation while
+  resolving Last Wail? A: Yes. Follow-up Question: Does damage suffered from retaliation while a unit is resolving
+  Last Wail cause that unit to be defeated a second time? A: No." Owner: the action continues: the Spirit finishes its
+  move or charge and its attack. While the action lasts, retaliation damage (`source_context.retaliation`: free hits,
+  Counterattack, Riposte) cannot take the Spirit below 1 health (a floor, as Diehard's; Relentless census "kept"), with
+  "Last Wail: <card> is not defeated again by the retaliation; its action goes on". Other damage is unchanged.
+- **SHIFTING WINDS (p30).** "Q: After a ranged attack is redirected through Shifting Winds, can I play another Shifting
+  Winds in response to the declaration of the attack's new target? A: Yes." Owner: the new target's owner may play it,
+  measured from the new target (the card's normal condition). `Actions.follow_redirects`: after a redirect the
+  `attack_declared` window opens again for the new target (`redirected = true`: its owner answers whoever it is, only
+  Shifting Winds is offered), again after each further redirect; a redirect back onto a unit the attack already named
+  ends the chain there.
+- **TEMPEST SCEPTER (p31).** "Q: Do the extra attacks from this relic's effect trigger after checking if the target of
+  the attack is valid or after resolving the attack against the initial target? A: After checking if the target is
+  valid (within [RNG] and LoS)." Owner: the order does not matter (keep whichever needs the smaller change); the
+  extras happen only if the main attack still happens (bearer defeated before its attack -> no extras); "next attack"
+  effects stay on the main attack only. **No code change**: the engine keeps the declared target first and already
+  makes no extras when the bearer falls before its attack; pinned (TS1, TS2). Open: see below.
+- **DEVASTATE and REND (ATTACK p12).** "Q: Is extra damage added directly to an attack considered part of that attack's
+  damage? A: Yes." Owner: yes, they are part of the attack's damage: a defeated attacker's Devastate / Rend damage is
+  not dealt; Resistance / Shielded reduce the total once; one instance for wards and Protection. `Templates.attack_riders`
+  adds them to the attack's damage at its damage site (after the hit window's conversions), on the paths that paid
+  them before (the attack action, free and granted attacks, Fang, skill attacks; not retaliations, Divine
+  Retribution's attack, the Tempest path attacks or spell attacks), with "<unit>'s Devastate adds 2 damage to the
+  attack."; they left `on_attack_resolved` and its section 14.4 order. Followed: a Rush absorber takes them with the
+  attack; Caldera's Fist's destroyed-item recount takes off a Rend / Devastate the item gave
+  (`Legacies._attack_damage_now`); Stone's Dominance counts them as before; the bot's attack model and the agent's
+  defence model reduce them with the hit, once. Fix round 2: the levels are read with the attack's other numbers
+  (`Combat.resolve_attack`, `result.rider_levels`), so an attacker removed (not defeated) in its hit window deals them
+  with its attack (rulings 7 and 9 together); a defeated one deals neither.
+- **BOMBARDMENT's splash.** GUISE OF THE VIDERE p26: "Do effects or abilities that deal flat damage to a target apply to
+  determine Stone's Dominance's effect (such as Bombardment)? A: No." Owner: the splash is NOT the attack's damage: it
+  lands even when the attacker was defeated before the attack's damage. Reverts the S284 fix round's "no splash"
+  (s284 B1 amended; the owner-rulings entry below amended).
+- **An attacker removed without being defeated.** Owner: its attack's damage IS dealt (the ATTACK p12 entry says
+  "defeated"; ECHO OF SARSTAN p24: moving the enemy out of range does not stop the damage). `Combat.attacker_fallen`
+  judges only a defeat (0 health, a defeat under way, or gone through its defeat). s284 U1, U5, S2 amended.
+- **Two players' effects on the same defeat (p51)** (DEATH THROES + BACK FOR MORE: "If Death Throes and Back for More
+  are triggered by the same unit's defeat and are controlled by different players, does the player with initiative
+  determine which player's effect resolves first? A: Yes."; IHRENIV + LIENA, WHO DREAMS: "If a unit's defeat triggers
+  both Last Wail and an opponent's Liastrum Transmuter, does the player with initiative determine which player's
+  effect resolves first? A: Yes."). Owner: build it (a new decision for the initiative seat). **Built 2026-12-24
+  (S290, spec `spec/s290_december_faq_ordering_spec.lua`)**: the `defeat_effect_order` decision
+  (`Combat.ask_defeat_effect_order`; Flow class B; HUD "Mine first" / "Theirs first", the other seat sees the generic
+  wait; the agent's rows say what each order means; hand-gated for the agent's journal). Raised only when both effects
+  are really available on that defeat, for those two pairs only:
+  Death Throes + Back for More -- the defeated unit has Death Throes and the initiative seat's `enemy_defeated` window
+  would really offer Back for More (`SpellsSwift.offers_reaction`: hand, echo, a Fallen unit to bring back, reaction
+  prompts on). Back for More first: the window opens before `on_unit_defeated` fires (Death Throes takes its targets
+  when it fires), so the unit it deploys in the defeated unit's place is hit by Death Throes; the window is not opened
+  again. Back for More is then also ahead of every other `on_unit_defeated` trigger of that defeat (the player's
+  effects first, as section 14.4 reads).
+  Last Wail + Liastrum Transmuter -- at Last Wail's door (either door), when the initiative seat's Liastrum Transmuter
+  would be offered by this defeat (it defeated the Spirit by the reading the defeat makes, `Combat.defeat_killer_owner`;
+  an activation under way that has not used it; a spell the discount makes castable). Liastrum Transmuter first: its
+  offer runs before the Last Wail offer and the defeat does not offer it again (`unit._liastrum_offered`).
+  The other answer, a refused prompt and a bot seat keep the order before the ruling (the other player's effect first),
+  so the scripted bots' play does not change. The mechanism is not general: other pairs of opposing-owner effects on
+  one defeat are not offered. **Open (the FAQ entry does not settle it):** Back for More and Liastrum Transmuter are
+  gated by a card in their holder's hand, so the prompt is raised only when the initiative seat IS that holder. When
+  the initiative seat owns the Death Throes unit / the Spirit, asking it would tell it the other hand (S236's ruling of
+  2026-12-10 for hidden-gated triggers: no side question, the initiative side first); today's order is kept there, with
+  no prompt. Should that seat be asked (and the hand told), or the holder first declare its effect (as at a table), or
+  the order stay as it is?
+- **SOUL SACRIFICE + REGENERATION (p51).** "Q: When a unit with Soul Sacrifice and Regeneration is activated, can I use
+  Soul Sacrifice to play a Swift spell before resolving Regeneration? A: Yes." Owner: at activation start, before the
+  activation-start triggers (Regeneration), offer ALL of the active player's proactive swifts, not only Brutal
+  Outburst. `SpellsSwift.offer_activation_start_swifts`: the active seat is offered every proactive swift it could
+  cast; the other seat keeps Brutal Outburst only. A bot seat is not asked (as before). Fix round 2: the active seat
+  is offered only when at least one activation-start effect will apply to that activation
+  (`SpellsSwift.activation_start_effects_apply`: the unit's own Regeneration / Decaying, another unit's Noxious Fumes
+  / Dire / Bestow Regeneration / Unleash, Relentless Surge, Soul Tethering, Necrophage, Hazardous terrain; a source
+  whose gate is not known counts; inline flags such as Dash do not), as the order cannot matter otherwise (the same
+  swifts are castable from the action menu); this also drops the S133 Brutal Outburst offer to the active seat when
+  nothing triggers. A save and reload at the offer re-enters the step (`current_activation.start_triggers_pending`),
+  and the triggers fire exactly once (they were lost before).
+- **STORM'S EYE (p31).** The July answer ("the 3" move cannot be increased") is not printed in December (a layout
+  slip). Owner: keep the 3" cap. No code change.
+- **Channels from another zone (EXTRA CHANNELS p14).** "Does playing a channel spell from a zone other than my hand
+  inherently allow me to disregard the normal channel spell restrictions? A: No." Owner: Spell Recall stays an extra
+  channel (RING OF TIME p29 says so explicitly). Reclaim Spell, Spell Plunder, Expropriate: no change now; **open**,
+  waiting for an official answer (read strictly, "not inherently" would leave Spell Plunder, itself a channel, unable
+  to play a channel).
+- **Open for the owner (from this batch).** (1) Item 1's target walk after the counter window: which slots are
+  "targets" (unit and position slots; a mode, an X, a card from the hand?); how deep "a legal target exists" is
+  checked before payment (the first slot only, as the reaction offers do -- `Spells.spell_target_live` -- or a whole
+  legal set); what a paid cast does when a later slot then has no candidate (resolve on the answers it has, "ignore
+  invalid targets"?); and the bots and the agent, which send their targets with the cast in one request. (2) TEMPEST
+  SCEPTER: a bearer defeated AFTER its main attack (the declared target's Counterattack, Retribution): the main attack
+  happened, but with the declared target first the extras would be a defeated unit's; today none are made.
+  (3) FOR HATE'S SAKE: a charge it makes impossible keeps its 2 AP spent and `charged_this_activation` (Frenzied is
+  discharged) -- builder's choice. (4) SHIFTING WINDS: a redirect back onto a unit the attack already named ends the
+  chain there (no further window) -- builder's choice. (5) The swap's nearest points: `unit_a` gets its nearest point
+  first and `unit_b` keeps clear of it (not a joint nearest pair) -- builder's choice. (6) The `enemy_channel` step is
+  offered inside a nested cast too (`while_spell_resolves = true`: a channel cast while another spell resolves) --
+  builder's choice. (7) DEVASTATE: not paid on a retaliation's critical hit nor on Divine Retribution's attack (it
+  was not paid there before the ruling either, before or after the hit) -- unchanged, to confirm.
+
 Owner rulings:
 - **An attacker defeated before its attack's damage is dealt deals no damage, on every path.** Owner, 2026-12-23.
   July 2026 FAQ, WILL OF THE FORGE: "Follow-up Question: If this unit is attacking, since it was defeated, does it
@@ -24,8 +206,9 @@ Owner rulings:
   WILL OF THE FORGE + REBOUNDING THROW: "If I do destroy the item, does it return to my hand? A: No." Until now only
   the Caldera's Fist path applied it; an attacker defeated in a reaction window of its own attack (Echo of Sarstan
   revealing Somber Surrender, whose heal fed Essence Burst onto the attacker) still dealt its damage. Now an
-  attack's damage whose attacker is defeated (0 health, or its defeat under way) or no longer on the battlefield
-  when the damage would be dealt is not dealt, and `on_damage_prevented` does not fire; the log says why. Judged at
+  attack's damage whose attacker is defeated (0 health, or its defeat under way) ~~or no longer on the battlefield~~
+  (**amended 2026-12-23, S289, owner: an attacker removed without being defeated deals its damage**) when the damage
+  would be dealt is not dealt, and `on_damage_prevented` does not fire; the log says why. Judged at
   three points of `Combat.apply_damage` (`Combat.attacker_fallen`): at entry (no damage window is offered and no
   prevention pipeline runs), after the `damage_about_to_be_dealt` window (no pipeline runs), and after the
   pipeline's drain (the pipeline has run; the health write and its windows do not). A ward cast in that window for
@@ -34,14 +217,14 @@ Owner rulings:
   activation, that ally's health cannot be reduced below 1") is not tied to one damage and stays. It covers every
   attack: the attack action, free and granted attacks, retaliations and free hits, skill attacks, Fang, Overwatch,
   Divine Retribution's attack, the Tempest Scepter path attacks, Rebounding Throw and each Trial of Stone swing (a
-  swinger defeated first deals 0 to the comparison). Bombardment's splash ("On a hit, it deals 3 damage to each
-  other unit within 3 inches of the defender") is that attack's damage and is not dealt either: the fallen branch
-  marks the attack's result (`attacker_fell`) and the splash reads it. A Spirit that falls with Last Wail acts at 1
+  swinger defeated first deals 0 to the comparison). ~~Bombardment's splash is that attack's damage and is not dealt
+  either~~ -- **amended 2026-12-23 (S289, owner; GUISE OF THE VIDERE p26 calls it flat damage): the splash is not the
+  attack's damage and lands**; the `attacker_fell` mark is gone. A Spirit that falls with Last Wail acts at 1
   health (or its own health, defeated standing) and its Last Wail attack deals damage; the attack it was making
   when it fell deals none. A thrower or swinger that fell first is not recorded as having struck its target
   (`requested_damage`, Mystic Reverberation). Unchanged: an attacker defeated AFTER its damage (a Counterattack,
-  Retribution); Rend and Devastate (bearer skills on `on_attack_resolved`, deregistered when the fallen attacker is
-  removed -- on every path the spec drives it is removed before that fire; they read no `attacker_fell`); Thunderous
+  Retribution); ~~Rend and Devastate~~ (**amended 2026-12-23, S289: they are part of the attack's damage and are not
+  dealt with it**); Thunderous
   Devastation's push and the Tempest Scepter legacy (both skip an attacker no longer in `State.units`); the AP
   spent, the attack counting as made, the attack's `on_attack_resolved` / `on_attack_outcome` fires. Open for the
   owner: whether the attack's other effects (Knockback's push before damage, the hit-window results) should also
@@ -107,6 +290,10 @@ Owner rulings:
   reload during a held cast's counter window settles like any interrupted cast: the card is discarded, the echo
   stays spent and the effect is lost. Spec
   `spec/s276_cast_lines_spec.lua`, `spec/s276_held_walks_spec.lua`.
+  **Amended 2026-12-23 (S289, December 2026 FAQ pp27-29: no Ward "after my opponent has declared the target"):** the
+  counter window's context carries no targets; the owner's new order (legal target checked -> pay -> counter window
+  -> choose targets -> resolve) replaces "the targets a caster declares freely (asked before payment)", and the walk
+  itself has not moved yet (questions in "December 2026 FAQ, batch 2").
 - **The Last Wail action is an action, not an activation.** Owner, 2026-12-21. Protection: "Once per activation,
   this unit may absorb damage that would be dealt to a nearby ally." Last Wail: a defeated Spirit may "perform an
   action that costs up to 2 AP". The Last Wail action shares the per-activation counts of the activation it
@@ -1343,7 +1530,8 @@ home on a reload). Guarded by `spec/s223_jonru_expropriate_spec.lua` and `spec/s
   Weakness's hand card leaked the same way, and so did every spell with a card slot (a deck, hand or peek pick). Now
   every cast door gives the window `Spells.public_targets(targets)`: unit ids, mode words, positions and numbers
   stay; every card name reads `Spells.HIDDEN_CARD` (a discard pick too: no reader of the window reads a card name).
-  The spell itself still resolves with its own full list.
+  The spell itself still resolves with its own full list. **Superseded 2026-12-23 (S289):** the window carries no targets at all (December
+  2026 FAQ pp27-29); `Spells.public_targets` and `Spells.HIDDEN_CARD` are gone.
 - **The 3" is rim to rim with line of effect** (`Movement.is_within`). Rulebook p11 ("Every measurement also requires
   LoE"); the card says only "within 3 inches".
 - **"Any number" of other allies is asked in two steps**: "only that ally" or "also other allies", then the multi

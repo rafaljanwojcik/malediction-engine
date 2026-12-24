@@ -956,6 +956,8 @@ describe("S73 MR: the classes", function()
             "Answer the Call",
             "Barter",
             "Call to Arms",
+            -- S288 (December 2026 FAQ p49, MYSTIC REVERBERATION + CRACKLING TRAP: "A: No.")
+            "Crackling Trap",
             -- S78 F2 (ruling MR-g): was no_unit on a bearer-rank argument.
             "Deadly Bargain",
             "Disembody",

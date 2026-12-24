@@ -113,44 +113,31 @@ describe("S272 -- a skill's own damage carries the skill's name", function()
         _tts_mock.restore()
     end)
 
-    it("R1. Devastate's extra damage names Devastate, keeps its attacker, and still has no `source`", function()
+    -- S289 (December 2026 FAQ, ATTACK p12; owner): Devastate and Rend are part of the attack's damage, no damage of
+    -- their own -- what names them now is the attack result (`riders`) and the game log's line.
+    it("R1. Devastate's extra damage rides the attack: the result and the game log name Devastate", function()
         card_unit("M", "player1", { 0, 1, 0 }, ROGARTH)
         card_unit("D", "player2", { 1.6, 1, 0 }, GUARDIAN)
-        Events.fire("on_attack_resolved", {
-            attacker_id = "M",
-            target_id = "D",
-            attack_type = "melee",
-            result = { result_type = "crit_hit", is_critical = true, damage = 8 },
-        })
-        local c = named("D", "Devastate")
-        assert.is_not_nil(c, "the extra damage names Devastate")
-        assert.is_nil(c.source, "no `source`: the attack-only readers see the same apply")
-        assert.are.equal("M", c.source_unit_id)
-        local cause = GameLog.cause(c, "D")
-        assert.is_truthy(cause:find(" (Devastate) from ", 1, true), "the game log names it: " .. cause)
+        GameLog.reset()
+        local r = { result_type = "crit_hit", is_critical = true, damage = 8 }
+        assert.are.equal(2, Templates.attack_riders("M", "D", "melee", r))
+        assert.are.same({ { name = "Devastate", amount = 2 } }, r.riders)
+        assert.is_nil(named("D", "Devastate"), "no damage of its own")
+        assert.is_truthy(GameLog.text(5):find("Devastate adds 2 damage to the attack", 1, true), GameLog.text(5))
     end)
 
-    it("R2. Rend's extra damage names Rend", function()
+    it("R2. Rend's extra damage rides the second melee hit: the result names Rend", function()
         card_unit("M", "player1", { 0, 1, 0 }, MUQ)
         card_unit("D", "player2", { 1.6, 1, 0 }, GUARDIAN)
         State.units.D.health = 40
         State.activation_order = { last_player = "player2", player1_done = false, player2_done = false }
         assert.is_true(Actions.begin_activation("M").valid)
-        for _ = 1, 2 do
-            -- the emitter's order: the hit is counted, then on_attack_resolved fires
-            local r = { result_type = "hit", damage = 5 }
-            Actions.note_hit("M", "D", "melee", r)
-            Events.fire("on_attack_resolved", {
-                attacker_id = "M",
-                target_id = "D",
-                attack_type = "melee",
-                result = r,
-            })
-        end
-        local c = named("D", "Rend")
-        assert.is_not_nil(c, "the extra damage names Rend")
-        assert.is_nil(c.source)
-        assert.are.equal("M", c.source_unit_id)
+        local first = { result_type = "hit", damage = 5 }
+        assert.are.equal(0, Templates.attack_riders("M", "D", "melee", first), "the first hit: no Rend")
+        Actions.note_hit("M", "D", "melee", first)
+        local second = { result_type = "hit", damage = 5 }
+        assert.are.equal(5, Templates.attack_riders("M", "D", "melee", second))
+        assert.are.same({ { name = "Rend", amount = 5 } }, second.riders)
     end)
 
     it("R3. Recoil's damage to its bearer names Recoil", function()

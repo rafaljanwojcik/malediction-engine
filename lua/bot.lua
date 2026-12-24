@@ -1613,9 +1613,9 @@ do
     --   p5 an armed floor_health (Diehard): health cannot fall below floor.
     --   Devastate (crit hit) and Rend (the attacker's SECOND melee hit on
     --   this target this activation -- that hit only, not the third or a
-    --   later one: Actions.melee_hits_by == 1 before the swing) are separate
-    --   apply_damage instances AFTER the attack: each is mitigated on its own
-    --   (never by Phasing -- they carry no attack result).
+    --   later one: Actions.melee_hits_by == 1 before the swing) are part of
+    --   the attack's damage (S289, December 2026 FAQ ATTACK p12): added to
+    --   the swing before its reductions, one instance.
     -- NOT modelled (interactive or chosen at the table): Protection, Distract,
     -- Persist, Martyr's Vexillum, Andravon's Protection, Caldera's Fist, a
     -- swift the defender might still cast, Price of Devotion; Thunderous
@@ -1922,19 +1922,18 @@ do
         local cap = dfn.floor and math.max(0, hp - dfn.floor) or nil
 
         ---The damage of one swing of class `cls`, with `prevent` still armed.
+        ---S289 (December 2026 FAQ, ATTACK p12; owner): Devastate and Rend are part of the attack's damage
+        ---(Templates.attack_riders): added to the swing before its reductions, one instance.
         local function swing(cls, prevent)
             local result = (cls == "crit_graze" and cs) and "graze" or cls
-            local main, used = _mitigate(raw[cls], result, dfn, prevent)
-            local left = used and 0 or prevent
-            local total = main
+            local amount = raw[cls]
             if cls == "crit_hit" and devastate > 0 then
-                local x, u = _mitigate(devastate, nil, dfn, left)
-                total, left = total + x, u and 0 or left
+                amount = amount + devastate
             end
             if rend > 0 and (cls == "hit" or cls == "crit_hit") then
-                local x = _mitigate(rend, nil, dfn, left)
-                total = total + x
+                amount = amount + rend
             end
+            local total = _mitigate(amount, result, dfn, prevent)
             return total
         end
 
@@ -13723,6 +13722,10 @@ do
         -- the S81 SPECIFIC answer that sat here was dead code and is gone.
         -- If it were raised, nil is the callback's "initiative side first".
         concurrent_trigger_side = { Bot.NIL },
+        -- S290: census only, like concurrent_trigger_side -- the engine never
+        -- asks a bot initiative seat (Combat.death_throes_back_for_more,
+        -- Legacies.liastrum_before_last_wail); nil keeps today's order.
+        defeat_effect_order = { Bot.NIL },
         jinx_discard = { { auto = true } },
         persist = { { persist = false } },
         damage_absorb = { { absorb = false } },
@@ -19513,28 +19516,15 @@ do
     end
 
     ---The units Trample Through's resolver would trample on the line
-    ---origin -> dest: centre within 0.5" (TTS) of the segment, projection
-    ---0..1 -- effects/spells.lua _resolvers.trample_through, read for read.
+    ---origin -> dest: the resolver's own enumeration (Spells.trample_victims).
+    ---S288 (December 2026 FAQ p32): the whole base of the shifting ally counts,
+    ---so the bot reads the engine's swept-base test instead of keeping its own
+    ---copy of the old centre-line one (a rule change: the bot's count follows).
     function P.trample_passed(ally_id, origin, dest)
-        local ox, _, oz = _xz(origin)
-        local tx, _, tz = _xz(dest)
-        local dx, dz = tx - ox, tz - oz
-        local len = math.sqrt(dx * dx + dz * dz)
         local out = {}
-        if len <= 0.001 then
-            return out
-        end
-        local margin = Movement.to_tts(0.5)
-        for id, u in pairs(State.units) do
-            if id ~= ally_id and u.position then
-                local ux, _, uz = _xz(u.position)
-                local t = ((ux - ox) * dx + (uz - oz) * dz) / (len * len)
-                if t >= 0 and t <= 1 then
-                    local px, pz = ux - (ox + t * dx), uz - (oz + t * dz)
-                    if math.sqrt(px * px + pz * pz) <= margin then
-                        table.insert(out, id)
-                    end
-                end
+        if Spells and Spells.trample_victims then
+            for _, id in ipairs(Spells.trample_victims(ally_id, origin, dest)) do
+                table.insert(out, id)
             end
         end
         table.sort(out)

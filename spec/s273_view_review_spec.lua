@@ -607,7 +607,9 @@ describe("S273 F: menu rows and labels", function()
         assert.is_true(n > 0, "PRECONDITION: a snapped row")
     end)
 
-    it("F2. a Last Wail shooter engaged: the free hit BEFORE its shot can defeat it and cancel it: LETHAL", function()
+    -- S289 (December 2026 FAQ p26, IHRENIV; owner: the action continues): was "the free hit BEFORE its shot can
+    -- defeat it and cancel it: LETHAL".
+    it("F2. a Last Wail shooter engaged: the free hit BEFORE its shot cannot defeat it again: not LETHAL", function()
         card_unit("w", "player1", { 0, 1, 0 }, GREED, 1)
         card_unit("e1", "player2", { 1.6, 1, 0 }, RAIDER)
         card_unit("e2", "player2", { -8, 1, 0 }, MASHR)
@@ -622,9 +624,8 @@ describe("S273 F: menu rows and labels", function()
         local ans = AV.attack_answers("w", "e2", "ranged")
         assert.is_table(ans, "PRECONDITION: the free hit is named")
         assert.is_table(ans.free_hits)
-        assert.is_true(ans.lethal, AV.json(ans))
-        assert.is_nil(ans.text:find("nothing more to lose", 1, true), ans.text)
-        assert.truthy(ans.text:find("BEFORE its attack", 1, true), ans.text)
+        assert.is_falsy(ans.lethal, AV.json(ans))
+        assert.truthy(ans.text:find("BEFORE its attack but cannot defeat it again", 1, true), ans.text)
     end)
 
     it("F3. a charge that leaves the claimer it is engaged with no longer denies that claimer", function()

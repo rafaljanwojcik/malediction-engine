@@ -768,11 +768,12 @@ describe("S88 P1 fix 1 -- damage-time effects: the real attack deals what the pr
         assert.are.same({ crit_hit = 5, hit = 3, graze = 0, crit_graze = 1 }, p.dmg)
     end)
 
-    it("Devastate and Rend are separate instances: each is mitigated on its own", function()
+    -- S289 (December 2026 FAQ, ATTACK p12; owner): was "separate instances, each mitigated on its own".
+    it("Devastate is part of the attack's damage: mitigated once with it", function()
         seed_case(MITIGATION_CASES[12])
         local p = Bot.attack_profile("me", "foe", "melee", "Wild Strike")
-        -- crit: (4+2+2) - 1 = 7, Devastate 2 - 1 = 1 -> 8; hit: 4+2-1 = 5.
-        assert.are.same({ crit_hit = 8, hit = 5, graze = 1, crit_graze = 0 }, p.dmg)
+        -- crit: (4+2+2+2) - 1 = 9; hit: 4+2-1 = 5.
+        assert.are.same({ crit_hit = 9, hit = 5, graze = 1, crit_graze = 0 }, p.dmg)
     end)
 
     ---P(kill) measured by running the real attack on every face.

@@ -1238,6 +1238,16 @@ _skill_resolvers["spell_focus"] = function(_def, _unit_id, _level, _targets, cal
     callback({ valid = true })
 end
 
+---S289: an attack's Devastate / Rend (Templates.attack_riders), or 0 when Templates is not loaded (a spec that loads
+---part of the engine).
+---@return number extra
+local function _attack_riders(attacker_id, target_id, attack_type, result)
+    if Templates and Templates.attack_riders then
+        return Templates.attack_riders(attacker_id, target_id, attack_type, result)
+    end
+    return 0
+end
+
 ---Apply skill-attack damage through the full combat damage pipeline (so
 ---on_damage_about_to_be_dealt reactions — Distract, Protection, Resistance,
 ---Vexillum — fire on skill hits exactly as on a basic attack) and commit the
@@ -1271,6 +1281,10 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
             return
         end
         -- The amount carries the skill's extra damage; the result keeps its own.
+        -- S288: `amount` is read back from the pre-damage event (Knockback + Swarm: a push out of engagement
+        -- takes Swarm's +POW off).
+        -- S289 (December 2026 FAQ, ATTACK p12): Devastate / Rend are part of the attack's damage.
+        amount = (amount or 0) + _attack_riders(attacker_id, target_id, attack_type, result)
         Actions.apply_attack_damage(attacker_id, target_id, absorber_id, { damage = amount }, {
             source = "attack",
             source_unit_id = attacker_id,
@@ -1284,7 +1298,7 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
     -- Knockback ("whenever this unit scores a hit, it may push the defender"),
     -- which a skill attack's hit never offered before.
     if Actions and Actions.fire_pre_damage then
-        Actions.fire_pre_damage({
+        local pre = {
             attacker_id = attacker_id,
             target_id = target_id,
             -- S261: the attack's type (Combat.resolve_attack's result has no `attack_type`: this was always nil)
@@ -1294,7 +1308,11 @@ local function _apply_skill_attack_damage(attacker_id, target_id, amount, result
             -- are added to `amount`, not to result.damage): Knockback's prompt reads it as its pending damage
             damage = amount,
             continuations = {},
-        }, apply)
+        }
+        Actions.fire_pre_damage(pre, function()
+            amount = tonumber(pre.damage) or amount
+            apply()
+        end)
     else
         apply()
     end
@@ -1656,16 +1674,15 @@ _skill_resolvers["swap_spellbound"] = function(_def, unit_id, _level, targets, c
     local unit_pos = unit.position
     local target_pos = target.position
 
-    -- S62 (CA-17, review lens B): a §14.5 Swap needs room for EACH base at the
-    -- other's point (a wide caster cannot take a narrow ally's spot at the
-    -- edge, against a block or beside a model). Mirrors the target filter;
-    -- refused here with the reason, the AP comes back through use_skill.
-    if Movement.swap_fit_ok then
-        local fit, why = Movement.swap_fit_ok(unit_id, target_id)
-        if not fit then
-            callback({ valid = false, reason = why })
-            return
-        end
+    -- S62 (CA-17, review lens B), §14.5 Swap; S289 (December 2026 FAQ p18,
+    -- owner: Swap Spellbound as Amblis Transposition): each unit lands at the
+    -- other's point, or at the nearest point its base fits
+    -- (Movement.swap_points). Refused (the AP comes back through use_skill)
+    -- only when no such point exists.
+    local dest_unit, dest_target, why = Movement.swap_points(unit_id, target_id)
+    if not dest_unit then
+        callback({ valid = false, reason = why })
+        return
     end
 
     -- S205: Heavy -- a swap the caster's side makes; an enemy Heavy unit in it
@@ -1676,16 +1693,18 @@ _skill_resolvers["swap_spellbound"] = function(_def, unit_id, _level, targets, c
     end
 
     -- Swap positions
-    unit.position = target_pos
-    target.position = unit_pos
+    Spells._note_swap_shift("Swap Spellbound", unit_id, target_pos, dest_unit)
+    Spells._note_swap_shift("Swap Spellbound", target_id, unit_pos, dest_target)
+    unit.position = dest_unit
+    target.position = dest_target
 
     local obj1 = getObjectFromGUID(unit.guid)
     if obj1 then
-        obj1.setPositionSmooth(target_pos)
+        obj1.setPositionSmooth(dest_unit)
     end
     local obj2 = getObjectFromGUID(target.guid)
     if obj2 then
-        obj2.setPositionSmooth(unit_pos)
+        obj2.setPositionSmooth(dest_target)
     end
 
     if Engagement and Engagement.update then
@@ -1700,7 +1719,7 @@ _skill_resolvers["swap_spellbound"] = function(_def, unit_id, _level, targets, c
     -- S268: both ticks queue on `conts`, drained before the callback (a lethal
     -- landing's defeat, Last Wail's offer included, completes first).
     local conts = {}
-    Movement.fire_swap_moves(unit_id, unit_pos, target_pos, target_id, target_pos, unit_pos, conts)
+    Movement.fire_swap_moves(unit_id, unit_pos, dest_unit, target_id, target_pos, dest_target, conts)
 
     Events.drain_continuations(conts, function()
         callback({ valid = true })
@@ -1888,24 +1907,10 @@ _skill_resolvers["bombardment"] = function(_def, unit_id, _level, targets, callb
         kind = "Bombardment attack",
         after_damage = function(result, tid, absorbed_by)
             local rt = result.result_type
-            -- S284 fix round (owner's decision 2026-12-23; July 2026 FAQ, WILL OF
-            -- THE FORGE: an attacking unit that "was defeated" does not "deal
-            -- damage"): "On a hit, IT deals 3 damage to each other unit" -- the
-            -- splash is this attack's damage, dealt by the attacker. An attacker
-            -- that fell before the attack's damage (Combat.apply_damage marks the
-            -- result) deals no splash either.
-            if result.attacker_fell and (rt == "hit" or rt == "crit_hit") then
-                local line = "Bombardment: "
-                    .. tostring(unit and unit.card_name or unit_id)
-                    .. " fell before its attack's damage was dealt: no splash damage"
-                if printToAll then
-                    printToAll(line, { r = 0.85, g = 0.85, b = 0.85 })
-                end
-                if GameLog and GameLog.note then
-                    GameLog.note(line)
-                end
-                return
-            end
+            -- S289 (December 2026 FAQ, GUISE OF THE VIDERE p26 calls Bombardment's
+            -- splash "flat damage"; owner 2026-12-23: the splash is NOT the attack's
+            -- damage): it lands on a hit even when the attacker was defeated before
+            -- the attack's damage. Reverts the S284 fix round's "no splash".
             if (rt == "hit" or rt == "crit_hit") and State.units[tid] then
                 for uid in pairs(State.units) do
                     -- S259 (owner, 2026-12-17): the Rush of Salvation runner that
@@ -5085,7 +5090,12 @@ function APSkills.grant_refusal(def, ap_budget, grant)
     if (def.ap_cost or 0) > (ap_budget or 0) then
         return "over budget"
     end
-    if def.target_filter ~= nil and _GRANT_EXOTIC_TARGET[def.target_filter] then
+    -- S288 (December 2026 FAQ p44, ENTRAP THE MIND + RING OF TIME): "Q: While controlling an enemy through Entrap
+    -- the Mind, can I use Spell Recall from a Ring of Time equipped to that enemy? A: Yes." An Entrap grant
+    -- (`grant.entrap`) runs the discard-spell picker (Phases._run_granted_ap_action); every other picker, and the
+    -- discard-spell picker in every other grant, stays out.
+    local entrap_recall = type(grant) == "table" and grant.entrap == true and def.target_filter == "discard_spell"
+    if def.target_filter ~= nil and _GRANT_EXOTIC_TARGET[def.target_filter] and not entrap_recall then
         return "needs a picker, not available inside a granted action"
     end
     -- S76 Q1 (ruling GR-a): a multi-slot walk (Fervor, Soul Tithe) is a

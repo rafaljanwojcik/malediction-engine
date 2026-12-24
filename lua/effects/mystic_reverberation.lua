@@ -184,7 +184,12 @@ MysticReverberation.CLASS = {
     ["Spell Plunder"] = "no_unit", -- DELEGATING: the nested cast resolves (and reverberates) on its own
     -- S78 (pack_spells_a.lua): the pack channels P1 built. (Liastrum Decimation
     -- and Ymirian Rage are UNIQUE: no row.)
-    ["Crackling Trap"] = "aoe", -- every unit answer is a VICTIM (VICTIM_SLOTS)
+    -- S288 (December 2026 FAQ p49, MYSTIC REVERBERATION + CRACKLING TRAP): "Q: If I play this spell while a unit
+    -- with the Mystic Reverberation ability (such as Kar-Mamok) is exhausted, can I deal damage to another unit
+    -- within 6"? A: No." Was "aoe" (a struck bearer repeated the 4 on a substitute). Only this card: the other aoe
+    -- rows (Corpse Explosion, Heartstab Blast, Nature's Wrath) are not named by the entry and keep their class.
+    -- Its unit answers are still VICTIMS (VICTIM_SLOTS), so a struck bearer reads the refusal line.
+    ["Crackling Trap"] = "refused",
     ["Horrific Archery"] = "swap", -- Forced March's shape (2 damage, +6 RNG)
     ["Raptor's Lift"] = "swap", -- owned allies only
     -- S78 F1 (F-5): non-Seeker and refreshed -- never Kar-Mamok himself, but a

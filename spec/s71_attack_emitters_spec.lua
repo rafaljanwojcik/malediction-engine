@@ -159,6 +159,33 @@ local function driver(opts)
     return log
 end
 
+---S289 (December 2026 FAQ, ATTACK p12): Devastate and Rend are part of the attack's damage now
+---(Templates.attack_riders), no longer an on_attack_resolved trigger. The section 14.4 merge examples below used
+---Devastate as the attacker's owned trigger; this stand-in is that trigger as it was (an owned, priority-3
+---on_attack_resolved handler that queues `amount` damage on the defender on a critical hit), so the merge machinery
+---they pin keeps its cover.
+local function spec_rider(uid, amount)
+    local owner = State.units[uid] and State.units[uid].owner
+    Events.on("on_attack_resolved", function(data)
+        if data.attacker_id ~= uid or not (data.result and data.result.result_type == "crit_hit") then
+            return
+        end
+        local tid = data.target_id
+        if type(data.continuations) ~= "table" or not State.units[tid] then
+            return
+        end
+        table.insert(data.continuations, function(done)
+            Combat.apply_damage(tid, amount, { source_unit_id = uid }, function()
+                if State.units[tid] and Combat.check_defeat(tid) then
+                    Combat.process_defeat(tid, uid, done)
+                else
+                    done()
+                end
+            end)
+        end)
+    end, { source_id = "s71_spec_rider:" .. uid, owner = owner, priority = 3, description = "Spec rider" })
+end
+
 local function of_type(log, t)
     local out = {}
     for _, e in ipairs(log) do
@@ -382,12 +409,14 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
         assert.are.equal("s71_next_prompt", State.pending_decision and State.pending_decision.type)
     end)
 
-    describe("E12-E13. Devastate (attacker) vs Counterattack (defender) through Wild Strike", function()
+    -- S289: the attacker's owned trigger is the spec rider (Devastate as it was; see spec_rider).
+    describe("E12-E13. an attacker's owned trigger vs Counterattack (defender) through Wild Strike", function()
         local function setup()
             unit("T", "player1", {
-                skills = { { name = "Wild Strike", level = 1 }, { name = "Devastate", level = 3 } },
+                skills = { { name = "Wild Strike", level = 1 } },
                 card_name = "Thundersteps",
             })
+            spec_rider("T", 3)
             -- Wild Strike crit: 7 + 3 + 2 = 12 -> 15 HP leaves 3; Devastate's 3 kills
             unit("A", "player2", {
                 position = { 1, 1, 0 },
@@ -704,19 +733,11 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
     describe(
         "E22. Rend counts the ATTACKER's own hits (a granted ally's hit is not the activated unit's second)",
         function()
-            -- Drive the real Rend handler with a fired payload: `continuations`
-            -- grows by one exactly when Rend queues its bonus damage.
+            -- S289 (December 2026 FAQ, ATTACK p12): Rend is read at the attack's damage site
+            -- (Templates.attack_riders), BEFORE that hit is counted -- so each hit is asked before its note_hit.
             local function rend_fire(attacker, target)
-                local ev = {
-                    attacker_id = attacker,
-                    target_id = target,
-                    attack_type = "melee",
-                    result = { result_type = "hit", damage = 5 },
-                    retaliators = {},
-                    continuations = {},
-                }
-                Events.fire("on_attack_resolved", ev)
-                return #ev.continuations
+                local extra = Templates.attack_riders(attacker, target, "melee", { result_type = "hit", damage = 5 })
+                return (extra > 0) and 1 or 0
             end
 
             it("the activated unit's hit does not make a granted ally's FIRST hit a second", function()
@@ -725,10 +746,9 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 unit("A", "player2", { position = { 1, 1, 0 }, max_health = 40 })
                 activation("T")
                 Actions.note_hit("T", "A", "melee", { result_type = "hit" })
+                assert.are.equal(0, rend_fire("G", "A"), "G's first hit of its own: no Rend")
                 Actions.note_hit("G", "A", "melee", { result_type = "hit" })
-                assert.are.equal(0, rend_fire("G", "A"), "G has one hit of its own: no Rend")
-                Actions.note_hit("G", "A", "melee", { result_type = "hit" })
-                assert.are.equal(1, rend_fire("G", "A"), "G's own second hit: Rend queues")
+                assert.are.equal(1, rend_fire("G", "A"), "G's own second hit: Rend")
             end)
 
             it("a granted ally's hit does not make the activated Rend bearer's FIRST hit a second", function()
@@ -737,8 +757,7 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 unit("A", "player2", { position = { 1, 1, 0 }, max_health = 40 })
                 activation("T")
                 Actions.note_hit("G", "A", "melee", { result_type = "hit" })
-                Actions.note_hit("T", "A", "melee", { result_type = "hit" })
-                assert.are.equal(0, rend_fire("T", "A"), "T has one hit of its own: no Rend")
+                assert.are.equal(0, rend_fire("T", "A"), "T's first hit of its own: no Rend")
                 Actions.note_hit("T", "A", "melee", { result_type = "hit" })
                 assert.are.equal(1, rend_fire("T", "A"))
             end)
@@ -770,7 +789,7 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 health = dmg + 3,
             })
         end
-        local DEV = { name = "Devastate", level = 3 }
+        -- S289: the attacker's owned trigger is the spec rider (Devastate as it was; see spec_rider).
 
         local ROWS = {
             {
@@ -779,7 +798,8 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 attacker = "T",
                 hp = 20,
                 build = function()
-                    unit("T", "player1", { skills = { { name = "Smite", level = 1 }, DEV } })
+                    unit("T", "player1", { skills = { { name = "Smite", level = 1 } } })
+                    spec_rider("T", 3)
                     activation("T")
                 end,
                 go = function(cb)
@@ -792,7 +812,8 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 attacker = "T",
                 hp = 20,
                 build = function()
-                    unit("T", "player1", { skills = { { name = "Onslaught", level = 1 }, DEV } })
+                    unit("T", "player1", { skills = { { name = "Onslaught", level = 1 } } })
+                    spec_rider("T", 3)
                     activation("T")
                 end,
                 go = function(cb)
@@ -805,7 +826,8 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 attacker = "T",
                 hp = 20,
                 build = function()
-                    unit("T", "player1", { skills = { { name = "Sweep", level = 1 }, DEV } })
+                    unit("T", "player1", { skills = { { name = "Sweep", level = 1 } } })
+                    spec_rider("T", 3)
                     unit("B", "player2", { position = { -1, 1, 0 }, max_health = 40 })
                     activation("T")
                 end,
@@ -822,7 +844,8 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 free_hits = 1,
                 hp = 20 - 8,
                 build = function()
-                    unit("T", "player1", { skills = { { name = "Overwhelm", level = 1 }, DEV }, stats = { rng = 8 } })
+                    unit("T", "player1", { skills = { { name = "Overwhelm", level = 1 } }, stats = { rng = 8 } })
+                    spec_rider("T", 3)
                     activation("T")
                 end,
                 go = function(cb)
@@ -838,9 +861,10 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 hp = 17 - 8, -- the 3 splash lands on T, within 3" of the defender
                 build = function()
                     unit("T", "player1", {
-                        skills = { { name = "Bombardment", level = 1 }, DEV },
+                        skills = { { name = "Bombardment", level = 1 } },
                         stats = { rng = 8 },
                     })
+                    spec_rider("T", 3)
                     activation("T")
                 end,
                 go = function(cb)
@@ -861,9 +885,10 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 build = function()
                     unit("M", "player1", {
                         position = { -3, 1, 0 },
-                        skills = { { name = "Spirit Master", level = 1 }, DEV },
+                        skills = { { name = "Spirit Master", level = 1 } },
                     })
                     unit("P", "player1", { position = { 0, 1, 0 } })
+                    spec_rider("P", 3)
                     State.units.P.spirit_type = true
                     activation("M")
                 end,
@@ -878,7 +903,8 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
                 hp = 20,
                 build = function()
                     unit("X", "player1", { position = { -6, 1, 0 } })
-                    unit("G", "player1", { position = { 0, 1, 0 }, skills = { DEV } })
+                    unit("G", "player1", { position = { 0, 1, 0 } })
+                    spec_rider("G", 3)
                     activation("X")
                     table.insert(State.current_activation.granted_actions, {
                         unit_id = "G",
@@ -1250,10 +1276,12 @@ describe("S71 D-22 -- the eight on_attack_resolved emitters drain", function()
             -- own": the master's printed Devastate rides the proxy's attack.
             unit("M", "player1", {
                 position = { -3, 1, 0 },
-                skills = { { name = "Spirit Master", level = 1 }, { name = "Devastate", level = 3 } },
+                skills = { { name = "Spirit Master", level = 1 } },
             })
             unit("P", "player1", { position = { 0, 1, 0 } })
             State.units.P.spirit_type = true
+            -- S289: the spec rider stands in for Devastate (see spec_rider)
+            spec_rider("P", 3)
             bearer()
             activation("M")
             Combat._die_override = 20

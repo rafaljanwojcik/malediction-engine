@@ -346,7 +346,8 @@ describe("S284 -- an attacker defeated before its attack's damage is dealt deals
         end
     )
 
-    it("U1. an attacker no longer on the battlefield (not defeated): nothing dealt, the line says so", function()
+    -- S289 (owner 2026-12-23; FAQ ATTACK p12 says "defeated", ECHO OF SARSTAN p24): was "nothing dealt".
+    it("U1. an attacker no longer on the battlefield (not defeated): its attack's damage is dealt", function()
         card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
         card_unit("d", "player2", { 1.6, 1, 0 }, RESEARCHER)
         local result = Combat.resolve_attack("x", "d", "melee", 15)
@@ -359,9 +360,9 @@ describe("S284 -- an attacker defeated before its attack's damage is dealt deals
         }, function()
             done = done + 1
         end)
-        assert.are.equal(12, State.units.d.health, chat())
+        assert.are.equal(12 - result.damage, State.units.d.health, chat())
         assert.are.equal(1, done, "the caller's tail runs once")
-        assert.is_truthy(chat():find("The attacker is no longer on the battlefield", 1, true), chat())
+        assert.is_nil(chat():find("no longer on the battlefield", 1, true), chat())
     end)
 
     it("U3. an attacker at 0 health whose defeat has not been processed yet: nothing dealt", function()
@@ -394,32 +395,36 @@ describe("S284 -- an attacker defeated before its attack's damage is dealt deals
         assert.are.equal(12, State.units.d.health, chat())
     end)
 
-    it("U5. a unit id once defeated and used again by a new unit, then removed: not called 'defeated'", function()
-        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
-        card_unit("d", "player2", { 1.6, 1, 0 }, RESEARCHER)
-        State.units.x.health = 0
-        Combat.process_defeat("x", nil, function() end)
-        assert.is_nil(State.units.x, "fixture: the first x was defeated")
-        card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
-        local result = Combat.resolve_attack("x", "d", "melee", 15)
-        -- Blue's Ward of Valcaris window: while it is up, the new x leaves the table (not a defeat)
-        State.players.player2.hand = { "Ward of Valcaris" }
-        State._decision_auto_resolver = function(pd)
-            if pd.type == "swift_reaction" then
-                State.units.x = nil
+    -- S289: a removed (not defeated) attacker deals its damage; was "nothing dealt, 'no longer on the battlefield'".
+    it(
+        "U5. a unit id once defeated and used again by a new unit, then removed: not 'defeated', damage dealt",
+        function()
+            card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+            card_unit("d", "player2", { 1.6, 1, 0 }, RESEARCHER)
+            State.units.x.health = 0
+            Combat.process_defeat("x", nil, function() end)
+            assert.is_nil(State.units.x, "fixture: the first x was defeated")
+            card_unit("x", "player1", { 0, 1, 0 }, RAIDER)
+            local result = Combat.resolve_attack("x", "d", "melee", 15)
+            -- Blue's Ward of Valcaris window: while it is up, the new x leaves the table (not a defeat)
+            State.players.player2.hand = { "Ward of Valcaris" }
+            State._decision_auto_resolver = function(pd)
+                if pd.type == "swift_reaction" then
+                    State.units.x = nil
+                end
+                return nil
             end
-            return nil
+            Combat.apply_damage("d", result.damage, {
+                source = "attack",
+                source_unit_id = "x",
+                source_context = { attack_result = result.result_type, attack = result, attack_type = "melee" },
+            }, function() end)
+            drive()
+            assert.is_nil(State.units.x, "PRECONDITION: the window removed x: " .. chat())
+            assert.are.equal(12 - result.damage, State.units.d.health, chat())
+            assert.is_nil(chat():find("was defeated before", 1, true), chat())
         end
-        Combat.apply_damage("d", result.damage, {
-            source = "attack",
-            source_unit_id = "x",
-            source_context = { attack_result = result.result_type, attack = result, attack_type = "melee" },
-        }, function() end)
-        drive()
-        assert.is_nil(State.units.x, "PRECONDITION: the window removed x: " .. chat())
-        assert.are.equal(12, State.units.d.health, chat())
-        assert.is_truthy(chat():find("Boneclaw Raider is no longer on the battlefield", 1, true), chat())
-    end)
+    )
 
     it("U2. control: damage that names no attack (a rider, a spell) is not judged by the attacker", function()
         card_unit("d", "player2", { 1.6, 1, 0 }, RESEARCHER)
@@ -867,18 +872,16 @@ describe("S284 fix round -- Bombardment's splash", function()
         return log, got, table.concat(log.prompts, ", ") .. "\n" .. chat()
     end
 
-    it("B1. the attacker falls before its damage: no damage to the defender, no splash", function()
+    -- S289 (December 2026 FAQ, GUISE OF THE VIDERE p26: Bombardment's splash is "flat damage"; owner 2026-12-23: the
+    -- splash is not the attack's damage). Was: "no damage to the defender, no splash".
+    it("B1. the attacker falls before its damage: no damage to the defender, the splash still lands", function()
         local log, got, s = bomb(6)
         assert.are.equal(1, log.echo, "PRECONDITION: Echo of Sarstan cast: " .. s)
         assert.is_nil(State.units.x, "PRECONDITION: Essence Burst defeated the attacker: " .. s)
         assert.are.equal(8, State.units.d.health, "no damage to the defender: " .. s)
-        assert.are.equal(12 - 3, State.units.s.health, "only Somber Surrender's 3, no splash: " .. s)
+        assert.are.equal(12 - 3 - 3, State.units.s.health, "Somber Surrender's 3 and the splash's 3: " .. s)
         assert.are.equal(1, #got, s)
-        local _, n = chat():gsub("no splash damage", "")
-        assert.are.equal(1, n, "said once: " .. s)
-        local log_text = table.concat(GameLog.lines(), "\n")
-        local _, m = log_text:gsub("no splash damage", "")
-        assert.are.equal(1, m, "in the game log once: " .. log_text)
+        assert.is_nil(chat():find("no splash damage", 1, true), s)
     end)
 
     it("B2. control: the attacker survives -- the hit and the splash land", function()
@@ -940,7 +943,10 @@ describe("S284 fix round -- the rest", function()
             source_unit_id = "x",
             source_context = { attack_result = "hit", attack = result, attack_type = "melee" },
         }, function() end)
-        assert.is_truthy(chat():find("The attacker is no longer on the battlefield", 1, true), chat())
+        -- S289: an attacker gone with no defeat remembered reads as removed, not defeated, and removed attackers deal
+        -- their damage now (was: "The attacker is no longer on the battlefield", nothing dealt)
+        assert.is_nil(chat():find("was defeated before", 1, true), chat())
+        assert.are.equal(12 - 4, State.units.d.health, chat())
     end)
 
     it(

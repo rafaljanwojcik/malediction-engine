@@ -218,11 +218,13 @@ describe("S78 P1 -- the six defs leave the S34 stubs", function()
         end
     end)
 
-    it("D3. MR classes: TC / HA / RL swap, CT aoe with victim slots; the two uniques have none", function()
+    -- AMENDED S288 (December 2026 FAQ p49, MYSTIC REVERBERATION + CRACKLING TRAP: "... can I deal damage to another
+    -- unit within 6"? A: No."): CT is "refused" (was "aoe"); its unit answers stay victims (K8).
+    it("D3. MR classes: TC / HA / RL swap, CT refused with victim slots; the two uniques have none", function()
         assert.are.equal("swap", MysticReverberation.CLASS[TC])
         assert.are.equal("swap", MysticReverberation.CLASS[HA])
         assert.are.equal("swap", MysticReverberation.CLASS[RL])
-        assert.are.equal("aoe", MysticReverberation.CLASS[CT])
+        assert.are.equal("refused", MysticReverberation.CLASS[CT])
         assert.is_true(MysticReverberation.VICTIM_SLOTS[CT])
         assert.is_nil(MysticReverberation.CLASS[LD])
         assert.is_nil(MysticReverberation.CLASS[YR])

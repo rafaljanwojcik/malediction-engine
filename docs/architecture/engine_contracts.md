@@ -739,7 +739,9 @@ stays inside `resolve_attack` because only 4 of the 18 production call sites fir
 `on_attack_result`). Every `+N POW` effect goes through **`pow_mod`** (R-S52-5: applied ONCE on a
 crit — Overwatch and Rebounding Throw gave +4 until S53). `result.bonus_damage` is only the
 `on_compute_stat` channel: Smite's +5 is applied by its own resolver after the fact, and the
-template effect named `bonus_damage` (Devastate / Rend) is a separate post-hit `apply_damage`.
+template effect named `bonus_damage` (Devastate / Rend) is added to the attack's own damage at its damage site
+(`Templates.attack_riders`, S289; it was a separate post-hit `apply_damage` before), from the levels
+`resolve_attack` read with the attack's other numbers (`result.rider_levels`).
 **R-S53-5:** a Spirit Master proxy attack is the MASTER's attack — the proxy's `bonus_damage`
 (additive) and `pow_mod` (replace, priority 4 so the proxy's own skills cannot stack) forward
 lazily to the master with a context COPY naming the master as `attacker_id` and the proxy as
@@ -870,8 +872,10 @@ the old reading). A kill of the absorber is credited to the attacker (`killer_id
 Edge) exactly as a kill of the defender (A4).
 
 **R-S55-1d (session reading of R-S55-1, owner to confirm): Devastate / Rend extra damage follows the
-base damage onto the absorber.** Rites of Might's bonus is folded into `result.damage` and is
-absorbed; Devastate / Rend are a separate post-hit `apply_damage` on `data.target_id`, which until S55
+base damage onto the absorber.** (S289, December 2026 FAQ ATTACK p12: Devastate / Rend are now part of the
+attack's damage -- one apply with it, absorbed with it, `Templates.attack_riders`; the rest of this paragraph is
+history.) Rites of Might's bonus is folded into `result.damage` and is
+absorbed; Devastate / Rend were a separate post-hit `apply_damage` on `data.target_id`, which until S55
 followed the retarget onto the absorber. Splitting one hit's damage across two units has no reading
 in the card, so `bonus_damage` routes to `data.damage_absorber_id` when that unit still stands — same
 up-to-current-health split, overflow to the defender, same no-re-absorb marker — and to the defender
@@ -2321,7 +2325,9 @@ take it unasked); the physical card moves. "Your hand" excludes the card being c
 **Drops.** While the window is up its owner may drop an offered card to cast it (`main.lua:1048`); the active
 seat's own card drop is homed with "Wait — the opponent may cast a swift first."; a standee drag snaps back.
 
-**Reload.** `proactive_swift_window` is class A (re-entered through `_prompt_action`); `enforce_balance_discard` is
+**Reload.** `proactive_swift_window` is class A (re-entered through `_prompt_action`; S289 fix round: at the
+`activation_start` step, before the activation-start triggers fired -- `current_activation.start_triggers_pending` --
+Flow re-enters the step itself, `Actions._activation_start_step`, so the triggers fire once); `enforce_balance_discard` is
 class B. Census **94 = C 6 / A 16 / A\* 18 / B 54**.
 
 **Pinned by** `spec/s79_r28_spec.lua`, `s79_f1_spec.lua`, `s79_verifier_spec.lua`, `s79_rulings_spec.lua`

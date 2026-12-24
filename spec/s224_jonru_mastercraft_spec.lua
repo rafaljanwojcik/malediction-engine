@@ -1018,15 +1018,11 @@ describe("S224 FA -- no hidden card rides the counters' window", function()
         return n
     end
 
-    it("FA0. Spells.public_targets: units, positions, numbers and mode words stay; a card name does not", function()
-        board()
-        local pos = { x = 1, y = 1, z = 2 }
-        local out = Spells.public_targets({ "c1", "more", "c2", ATROCITY, pos, 3 })
-        assert.are.same({ "c1", "more", "c2", Spells.HIDDEN_CARD, pos, 3 }, out)
-        assert.are.same({}, Spells.public_targets(nil))
-        local list = { "c1", LEECH }
-        Spells.public_targets(list)
-        assert.are.same({ "c1", LEECH }, list, "a copy: the cast's own list is untouched")
+    -- S289 (December 2026 FAQ pp27-29): the counter window carries no targets at all, so Spells.public_targets (the
+    -- window's public copy of the list) is gone. Was FA0 "units, positions, numbers and mode words stay".
+    it("FA0. the public-targets helper is gone: no window carries a target list", function()
+        assert.is_nil(Spells.public_targets)
+        assert.is_nil(Spells.HIDDEN_CARD)
     end)
 
     it("FA1. Mastercraft's deck pick: not in the opponent's counter decision, its capture or the frame", function()
@@ -1043,7 +1039,7 @@ describe("S224 FA -- no hidden card rides the counters' window", function()
         assert.are.equal("swift_reaction", t, chat())
         assert.are.equal("player2", seat)
         local tc = State.pending_decision.context.trigger_context
-        assert.are.same({ "c1", "more", "c2", Spells.HIDDEN_CARD }, tc.targets, "the units stay, the pick does not")
+        assert.is_nil(tc.targets, "S289 (December 2026 FAQ pp27-29): no targets in the counter window")
         local with = occurrences(AgentSnapshot.capture({ seat = "player2" }), ATROCITY)
         local saved = State.pending_decision
         State.pending_decision = nil
@@ -1077,7 +1073,7 @@ describe("S224 FA -- no hidden card rides the counters' window", function()
         ResolutionStack.push = real_push
         assert(ok, err)
         assert.is_table(seen, chat())
-        assert.are.same({ "c1", "alone", Spells.HIDDEN_CARD }, seen.targets)
+        assert.is_nil(seen.targets, "S289 (December 2026 FAQ pp27-29): no targets in the counter window")
     end)
 end)
 

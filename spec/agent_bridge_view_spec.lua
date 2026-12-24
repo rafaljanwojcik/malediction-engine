@@ -2427,12 +2427,18 @@ describe("agent bridge: the seat's view", function()
                 local mine = ids_of("player1")[1]
                 local info = AB.prompt_info({ pk = "player1" }, { type = "swift_reaction" }, {
                     window_type = "spell_play",
-                    trigger_context = { card_name = "Twin Flames", player_key = "player2", targets = { mine } },
+                    trigger_context = { card_name = "Twin Flames", player_key = "player2" },
                 }, {})
+                -- S289 (December 2026 FAQ pp27-29): the counter window carries no declared targets
                 assert.truthy(
-                    info:find("THE ENEMY IS CASTING Twin Flames (channel, 2) on " .. AB.code(mine), 1, true),
+                    info:find(
+                        "THE ENEMY IS CASTING Twin Flames (channel, 2); its targets are not shown in this window",
+                        1,
+                        true
+                    ),
                     info
                 )
+                assert.is_nil(info:find(AB.code(mine), 1, true), info)
                 local ci = AB.legacy_prompt_info("player1", "chaotic_impulse", { card = "Twin Flames" })
                 assert.truthy(ci:find("It fired because a defeated unit entered your discard pile", 1, true), ci)
                 assert.truthy(ci:find("Twin Flames", 1, true), ci)

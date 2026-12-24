@@ -410,15 +410,15 @@ describe("S66 G1 -- same-name abilities do not stack", function()
             assert.are.equal(5, State.units.A.health, "the highest Regeneration heals once (2 + 3 = 7 was wrong)")
         end)
 
+        -- S289 (December 2026 FAQ, ATTACK p12): Rend is part of the attack's damage (Templates.attack_riders), read
+        -- at the damage site with the hit counter still at the hits before this one.
         it("N5. printed Rend 5 + Feral Gauntlets' Rend 3 -> 5 bonus damage, once", function()
             unit("A", "player1", { skills = { { name = "Rend", level = 5 } } })
             equip("A", "Feral Gauntlets")
             unit("D", "player2", { position = { 1, 1, 0 }, max_health = 20, health = 20 })
-            State.current_activation = { unit_id = "A", melee_hits = { D = 2 }, ap = 2 }
-            local ev = attack_event("A", "D")
-            Events.fire("on_attack_resolved", ev)
-            drain(ev.continuations)
-            assert.are.equal(15, State.units.D.health, "Rend 5 once, not 5 + 3")
+            State.current_activation = { unit_id = "A", melee_hits = { D = 1 }, ap = 2 }
+            local extra = Templates.attack_riders("A", "D", "melee", { result_type = "hit", damage = 4 })
+            assert.are.equal(5, extra, "Rend 5 once, not 5 + 3")
         end)
 
         it("N6. printed Pull 5 + Trapjaw Chain's Pull 6 -> one prompt, max 6 inches", function()

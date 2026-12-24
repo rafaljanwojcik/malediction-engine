@@ -70,8 +70,10 @@ class TestDeckGuide(unittest.TestCase):
         self.assertIn("Auric can run short first, and the side short first loses.", g)
 
     def test_decks_md_within_its_cap(self):
-        # test_r16's cap (39525 bytes): the S279 lines were paid for by dropping two lines that restated AP skill lines
-        self.assertLessEqual(len(DECKS_MD.encode("utf-8")), 39525)
+        # test_r16's cap: the S279 lines were paid for by dropping two lines that restated AP skill lines. S288: +32
+        # bytes (39525 -> 39557) for the December 2026 errata card texts (Price of Devotion, Disembody, Heartstab
+        # Blast), which the guide prints as the cards read.
+        self.assertLessEqual(len(DECKS_MD.encode("utf-8")), 39557)
 
     def test_decks_md_is_the_generated_file(self):
         out = ["# Seeker deck guides", "", decks.HEADER, ""]
