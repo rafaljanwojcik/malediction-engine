@@ -333,7 +333,7 @@ pinned the old behaviour (searched lua/test_harness.lua). HUD: the two prompts n
 | ANDRAVON: not on absorb / reduce / Resistance + Protection | FIXED | s125 DR5–DR7 | |
 | ANDRAVON: one card per Protection | MATCHES | legacies_spec "prevents no more than the incoming damage" | |
 | ANSWER THE CALL ×3 | MATCHES | effects/spells.lua; s109 | |
-| ARK OF LAMENTATION ×3 | MATCHES | effects/legacies.lua Ark's Vision / Warding Insight | no spec |
+| ARK OF LAMENTATION ×3 | MATCHES | effects/legacies.lua Ark's Vision / Warding Insight | s135 W1-W2; s286 (owner ruling 2026-12-23: the card Ark's Vision drew is not placed, no second look; a revealed card not drawn is placed top or bottom, the follow-up's "Yes"; docs/decisions.md) |
 | ASTARIAN PATHWAYS ×3 | MATCHES | movement.lua (bonus before doubling); terrain.lua | s66 stacking |
 | BACK FOR MORE: echo for the unit; a relic equip grants mastery | FIXED S126 | effects/spells_swift.lua (no unit echo charged; relic moved as `transfer`, no +10); s32 pins it | spells_swift.lua back_for_more charges the unit's echo (picker offers only an affordable unit) and the relic equip pays `RELIC_CLAIM_MASTERY_BONUS`. s126 BM1-BM2; s32 amended |
 | BACK FOR MORE: no attachment / swap | MATCHES | | |

@@ -759,9 +759,10 @@ describe("S135 W -- every look emitter WAITS for the reveal, then re-peeks the r
         assert.are.equal("arks_vision", pending_type())
         assert.is_false(finished)
         State.resolve_decision({ card_name = "1" })
-        assert.are.equal("warding_insight", pending_type())
-        assert.are.equal(PRIEST, State.pending_decision.context.card)
-        State.resolve_decision({ place = "top" })
+        -- owner ruling 2026-12-23 (spec/s286_warding_insight_after_arks_vision_spec.lua): Ark's Vision drew the card
+        -- looked at; Warding Insight stops (amended on purpose: this used to offer PRIEST, the next card)
+        assert.is_nil(State.pending_decision, "no warding_insight prompt for the next card")
+        assert.are.same({ PRIEST, "C3" }, State.players.player1.deck)
         assert.is_true(finished)
     end)
 

@@ -1,0 +1,374 @@
+{
+ "_source": "scripts/cache/seeker_runs/griza/games/<arm>/out/<n>.txt (read once, trimmed; the tests never read scripts/cache)",
+ "b11p_s21_282": {
+  "events": [
+   "Blue Momentum Weaver vs Griza, Lingering Wound — d20=15 + acc=3 = 18 vs def=16 → hit, damage=4",
+   "[moved] M6 (Griza, Lingering Wound) was pushed 1\" (-3.8,7.9) -> (-4.7,8.4)",
+   "[OPP] die_roll -> d20 virtual d20",
+   "[OPP] knockback_decision -> push 1 in 1",
+   "[OPP] pull_decision -> no pull 0",
+   "[spell] Blue casts Liastrum Discharge (channel) on M2 (Brighthold Custodian) {walk=9 played}",
+   "Blue casts Liastrum Discharge on Brighthold Custodian.",
+   "[damage] M2 (Brighthold Custodian) lost 2 health to a spell (Liastrum Discharge)",
+   "[OPP] action_choose_action -> cast Liastrum Discharge {walk=9}",
+   "[OPP] action_select_spell_target -> target M2 (for Liastrum Discharge) {walk=9}",
+   "[OPP] action_choose_action -> move to (-0.6,6.8)",
+   "[OPP] action_choose_action -> end activation end",
+   "[OPP] E2 (Momentum Weaver):",
+   "[spell] Blue casts Liastrum Discharge (channel) on M6 (Griza, Lingering Wound) {walk=10 played}",
+   "Blue casts Liastrum Discharge on Griza, Lingering Wound.",
+   "[damage] M6 (Griza, Lingering Wound) lost 2 health to a spell (Liastrum Discharge)",
+   "[banished] Runefold Acquisition: Blue banishes Liastrum Discharge from Blue's discard pile",
+   "[OPP] action_choose_action -> runefold (a spell from its discard) {walk=10}",
+   "[OPP] runefold_pick -> plays from its discard Liastrum Discharge  [revealed] {walk=10}",
+   "[OPP] molechs_augury -> reveals Spellbound Gargoyle: kept on top of its deck  [revealed]",
+   "[OPP] action_choose_action -> move to (1.2,6.7)",
+   "Blue Momentum Weaver vs Griza, Lingering Wound — d20=15 + acc=3 = 18 vs def=16 → hit, damage=4",
+   "Undo no longer available — something other than the move has happened.",
+   "[OPP] action_choose_action -> attack M6 (Griza, Lingering Wound)",
+   "[OPP] die_roll -> d20 virtual d20",
+   "[OPP] knockback_decision -> no push 0",
+   "[OPP] pull_decision -> no pull 0",
+   "[OPP] action_choose_action -> end activation end",
+   "[OPP] E3 (Conclave Scholar):",
+   "Blue Conclave Scholar vs Griza, Lingering Wound — d20=15 + acc=1 = 16 vs def=16 → hit, damage=4",
+   "[OPP] action_choose_action -> attack M6 (Griza, Lingering Wound)",
+   "[OPP] die_roll -> d20 virtual d20"
+  ],
+  "next": {
+   "id": 127,
+   "info": "LAST WAIL (your Legacy Ihreniv): M6 (Griza, Lingering Wound) is defeated by damage (it acts at 1 health for that action only); +10 mastery to the enemy when it is removed. Before removal it may take ONE action costing up to 2 AP (attack, move, charge, shift or skill); it is removed right after it: it cannot claim, deny or retaliate after it (a retaliation on its own attack still resolves but costs it nothing more; a free hit BEFORE its action (a ranged attack while engaged, a move or charge away) that defeats it ends it with no action). MASTERY PENDING (a defeat still resolving; the engine pays it when the defeat completes, after this prompt): M6 (Griza, Lingering Wound): +10 for the enemy (mastery now, before it: you 2, enemy 32)",
+   "options": [
+    {
+     "code": "1",
+     "kind": "legacy",
+     "label": "last_wail: one action of up to 2 AP, then it is removed"
+    },
+    {
+     "code": "2",
+     "kind": "decline",
+     "label": "decline (it is removed now)"
+    }
+   ],
+   "prompt": "Last Wail: your Spirit is defeated; it may take one action of up to 2 AP before it is removed",
+   "round": 5,
+   "seat": "player1",
+   "status": "decision",
+   "type": "last_wail",
+   "unit": "M6",
+   "unit_mine": true
+  }
+ },
+ "l11p_s27_278_282": {
+  "events": [
+   "Tragedy of Greed charges Polinore, Prime Archivist (granted charge).",
+   "Red Tragedy of Greed vs Polinore, Prime Archivist (granted charge) — d20=15 + acc=2 = 17 vs def=13 → hit, damage=4",
+   "[damage] M5 (Tragedy of Greed) lost 2 health to a spell (Twin Flames)",
+   "[OPP] jinx_discard -> auto",
+   "Jinx: player2 discards Neutralizing Ward.",
+   "[damage] M3 (Brighthold Custodian) lost 2 health to a spell (Twin Flames)",
+   "[banished] Runefold Acquisition: Blue banishes Twin Flames from Blue's discard pile",
+   "[Molech's Augury] player2 reveals Liastrum Stride (a spell): drawn",
+   "Blue Momentum Weaver vs Disgraced Kinship — d20=10 + acc=3 = 13 vs def=11 → hit, damage=4",
+   "[OPP] action_choose_action -> attack M2",
+   "[OPP] die_roll -> d20 virtual d20",
+   "[OPP] knockback_decision -> no push 0",
+   "Blue Momentum Weaver vs Brighthold Custodian — d20=4 + acc=3 = 7 vs def=11 → graze, damage=2",
+   "[OPP] action_choose_action -> attack M3",
+   "[OPP] die_roll -> d20 virtual d20",
+   "[OPP] action_choose_action -> end activation end",
+   "[OPP] E5 (Spellbound Bahig'udjin):",
+   "[spell] Blue casts Liastrum Stride (channel) on E3 (Momentum Weaver) {walk=7 played}",
+   "Blue casts Liastrum Stride on Momentum Weaver.",
+   "[OPP] action_choose_action -> cast Liastrum Stride {walk=7}",
+   "[OPP] action_select_spell_target -> target E3 (Momentum Weaver) (for Liastrum Stride) {walk=7}",
+   "[OPP] action_granted_move -> granted move",
+   "[OPP] action_choose_action -> move to (5.4,3.4)",
+   "[OPP] action_choose_action -> move to (6.3,3.7)",
+   "[OPP] action_choose_action -> end activation end",
+   "[OPP] E2 (Polinore, Prime Archivist):",
+   "[spell] Blue casts Liastrum Stride (channel) on E5 (Spellbound Bahig'udjin) {walk=8 played}",
+   "Blue casts Liastrum Stride on Spellbound Bahig'udjin.",
+   "[banished] Runefold Acquisition: Blue banishes Liastrum Stride from Blue's discard pile",
+   "[OPP] action_choose_action -> runefold (a spell from its discard) {walk=8}",
+   "[OPP] runefold_pick -> plays from its discard Liastrum Stride  [revealed] {walk=8}",
+   "[OPP] action_granted_move -> granted move",
+   "[OPP] molechs_augury -> reveals Akhenzan Shieldmage: kept on top of its deck  [revealed]",
+   "Blue Polinore, Prime Archivist vs Griza, Lingering Wound — d20=18 + acc=4 = 22 vs def=16 → hit, damage=5",
+   "[OPP] action_choose_action -> attack M4 (Griza, Lingering Wound)",
+   "[OPP] die_roll -> d20 virtual d20",
+   "Blue Polinore, Prime Archivist vs Griza, Lingering Wound — d20=10 + acc=4 = 14 vs def=16 → graze, damage=4",
+   "[OPP] action_choose_action -> attack M4 (Griza, Lingering Wound)",
+   "[OPP] die_roll -> d20 virtual d20",
+   "[OPP] action_choose_action -> end activation end",
+   "[OPP] relic_claim -> claim Everkeep Reliquary for E3 (Momentum Weaver) at husk_5",
+   "Blue claims Everkeep Reliquary with Momentum Weaver: +10 Mastery (now 36).",
+   "[OPP] initiative_bid_challenger -> a face-down bid (shown once you have answered yours)"
+  ]
+ },
+ "l11p_s26_262_264": {
+  "decision": {
+   "ap": 1,
+   "id": 120,
+   "info": "window: before damage is dealt",
+   "options": [
+    {
+     "card": "Echo of Sarstan",
+     "code": "1",
+     "kind": "swift",
+     "label": "cast Echo of Sarstan (3)"
+    },
+    {
+     "code": "2",
+     "kind": "decline",
+     "label": "decline"
+    }
+   ],
+   "own_activation": false,
+   "round": 5,
+   "seat": "player1",
+   "stakes": {
+    "attacker": "E7",
+    "attacks_left": 1,
+    "attacks_note": "pending: 4 -> 4, not lethal (not applied yet: it lands after this window); E7 has 1 more attack after this one this activation (1 AP left); it can attack M6 again (in reach now)",
+    "cost": 5,
+    "damage": 4,
+    "echo": 5,
+    "hp": 8,
+    "lethal": false,
+    "mine": true,
+    "pending": 4,
+    "pre_damage": true,
+    "unit": "M6",
+    "window": "damage_about_to_be_dealt",
+    "worth": 5
+   },
+   "status": "decision",
+   "swift_window": {
+    "kind": "damage",
+    "mine": true
+   },
+   "type": "swift_reaction",
+   "unit": "E7"
+  },
+  "events": [
+   "[swift] Red casts Echo of Sarstan",
+   "Blue plays Runefold Ward in response to Echo of Sarstan.",
+   "[OPP] pull_decision -> no pull 0",
+   "Blue Spellbound Devourer vs Brighthold Custodian — d20=5 + acc=4 = 9 vs def=11 → graze, damage=2",
+   "[Phasing] Brighthold Custodian prevents the graze damage (2 -> 0).",
+   "[OPP] action_choose_action -> attack M6 (Brighthold Custodian)",
+   "[OPP] die_roll -> d20 virtual d20",
+   "[OPP] action_choose_action -> end activation end"
+  ],
+  "next": {
+   "id": 121,
+   "options": [
+    {
+     "code": "1",
+     "kind": "answer",
+     "label": "activate M1 (Tragedy of the Wronged)",
+     "target": "M1"
+    },
+    {
+     "code": "2",
+     "kind": "answer",
+     "label": "activate M2 (Disgraced Kinship)",
+     "target": "M2"
+    },
+    {
+     "code": "3",
+     "kind": "answer",
+     "label": "activate M4 (Griza, Lingering Wound)",
+     "target": "M4"
+    },
+    {
+     "code": "4",
+     "kind": "answer",
+     "label": "activate M7 (Tragedy of Greed)",
+     "target": "M7"
+    }
+   ],
+   "own_activation": false,
+   "round": 5,
+   "seat": "player1",
+   "status": "decision",
+   "type": "action_select_unit"
+  }
+ },
+ "l11p_s30_20": {
+  "events": [
+   "[OPP] placement -> skips placing terrain",
+   "Player 2 (Blue) wishes to end terrain placement. Player 1 (Red): click Skip rest to confirm, or place a piece to continue."
+  ],
+  "decision": {
+   "id": 7,
+   "options": [
+    {
+     "code": "1",
+     "kind": "answer",
+     "label": "terrain at -3,-13 yaw 0 (spread)",
+     "text": "little effect on any corner"
+    },
+    {
+     "code": "2",
+     "kind": "answer",
+     "label": "terrain at 5,13 yaw 0",
+     "text": "little effect on any corner"
+    },
+    {
+     "code": "3",
+     "kind": "answer",
+     "label": "terrain at 12,-2 yaw 0",
+     "text": "little effect on any corner"
+    },
+    {
+     "code": "4",
+     "kind": "answer",
+     "label": "terrain at 13,-3 yaw 90",
+     "text": "little effect on any corner"
+    }
+   ],
+   "own_activation": false,
+   "round": 1,
+   "seat": "player1",
+   "status": "decision",
+   "type": "turn:placement:terrain_4"
+  }
+ },
+ "b11p_s27_251_252": {
+  "menu": {
+   "about": "Disgraced Kinship",
+   "about_text": "[skills: Onslaught]",
+   "ap": 2,
+   "gated": [
+    {
+     "kind": "spell",
+     "label": "cast Deadly Bargain",
+     "reason": "costs 2, echo 0"
+    }
+   ],
+   "id": 113,
+   "options": [
+    {
+     "ap": 0,
+     "code": "1",
+     "kind": "move",
+     "label": "move",
+     "x": 4.4,
+     "z": -7.9
+    },
+    {
+     "ap": 0,
+     "code": "2",
+     "kind": "move",
+     "label": "move",
+     "x": 8.7,
+     "z": -0.9
+    },
+    {
+     "ap": 0,
+     "code": "3",
+     "kind": "move",
+     "label": "move",
+     "snap_dest": [
+      9.5,
+      1.1,
+      -6.4
+     ],
+     "x": 9.5,
+     "z": -6.4
+    },
+    {
+     "ap": 0,
+     "code": "4",
+     "kind": "move",
+     "label": "move",
+     "snap_dest": [
+      10.1,
+      1.1,
+      -4.9
+     ],
+     "x": 10.1,
+     "z": -4.9
+    },
+    {
+     "ap": 0,
+     "code": "5",
+     "kind": "move",
+     "label": "move",
+     "snap_dest": [
+      10.1,
+      1.1,
+      -1.8
+     ],
+     "x": 10.1,
+     "z": -1.8
+    },
+    {
+     "ap": 0,
+     "code": "6",
+     "kind": "move",
+     "label": "move",
+     "snap_dest": [
+      10.3,
+      1.1,
+      -3.4
+     ],
+     "x": 10.3,
+     "z": -3.4
+    },
+    {
+     "ap": 2,
+     "code": "7",
+     "kind": "skill",
+     "label": "skill Onslaught",
+     "multi": {
+      "distinct": false,
+      "max": 3,
+      "min": 1
+     },
+     "skill": "Onslaught",
+     "useful": false,
+     "why_not": "no enemy in melee reach from where it stands"
+    },
+    {
+     "ap": 0,
+     "code": "8",
+     "kind": "end",
+     "label": "end activation"
+    }
+   ],
+   "own_activation": true,
+   "round": 4,
+   "seat": "player1",
+   "status": "decision",
+   "type": "action_choose_action",
+   "unit": "M1",
+   "unit_mine": true
+  },
+  "reach_point": {
+   "attack_type": "melee",
+   "closer": true,
+   "dash": {
+    "x": 5.5,
+    "z": 2
+   },
+   "dash_stops": [],
+   "exposed": [
+    "E4",
+    "E2",
+    "E5"
+   ],
+   "final_stops": [],
+   "gain": 2.9,
+   "goal_after": 2.2,
+   "goal_now": 5.1,
+   "move": 3,
+   "progress": "this move ends at (2.5,2.5), 2.2\" from the goal in a straight line (now 5.1\")",
+   "text": "reach: the free move (Dash) to (5.5,2), then move to (2.5,2.5)",
+   "x": 2.5,
+   "z": 2.5
+  }
+ }
+}

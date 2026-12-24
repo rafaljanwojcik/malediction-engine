@@ -114,12 +114,12 @@ TOOLS = [
     {
         "name": "state",
         "title": "The board now",
-        "description": "Your seat's public view now: detail 'full' (everything; the terrain once a game), 'brief' (what changed) or 'terrain' (the terrain list). A 'full' "
+        "description": "Your seat's public view now: detail 'full' (everything; the terrain once a game), 'brief' (what changed), 'terrain' (the terrain list) or 'events' (every line of the last EVENTS block). A 'full' "
         "unchanged since your last one is one line; force true sends it all again.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "detail": {"type": "string", "enum": ["full", "brief", "terrain"]},
+                "detail": {"type": "string", "enum": ["full", "brief", "terrain", "events"]},
                 "force": {"type": "boolean"},
             },
             "additionalProperties": False,

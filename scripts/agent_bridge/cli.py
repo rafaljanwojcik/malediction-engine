@@ -452,7 +452,7 @@ def main(argv=None) -> int:
     st = sub.add_parser("state")
     # round 11 (review8 B10): `state full` (the handbook's form) and `state brief`, as MCP's detail
     # round 13: `state full!` sends the whole view even when it is unchanged since the last `state full`
-    st.add_argument("detail", nargs="?", default="full", choices=["full", "full!", "brief", "terrain"])
+    st.add_argument("detail", nargs="?", default="full", choices=["full", "full!", "brief", "terrain", "events"])
     st.add_argument("--brief", action="store_true")
     rc = sub.add_parser("reach")
     rc.add_argument("unit", nargs="?", default=None)

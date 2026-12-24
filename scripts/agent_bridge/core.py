@@ -133,6 +133,60 @@ def lua_hand_gated(path: Path | None = None) -> set[str] | None:
     return names or None
 
 
+def lua_ap_costs(path: Path | None = None) -> dict:
+    """Faults of runs 10-11 (item 14): the engine's flat action costs (lua/config.lua Config.AP_COST_ATTACK / MOVE /
+    CHARGE / SHIFT), read from the file; the printed defaults where it is not there."""
+    out = {"attack": 1, "move": 1, "charge": 2, "shift": 2}
+    try:
+        src = (path or ROOT / "lua" / "config.lua").read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for k in list(out):
+        m = re.search(rf"(?m)^Config\.AP_COST_{k.upper()}\s*=\s*(\d+)", src)
+        if m:
+            out[k] = int(m.group(1))
+    return out
+
+
+AP_COSTS = lua_ap_costs()
+_QUIET_ONLY: dict | None = None
+# fix round (review of item 9: a regex over lua/effects/*.lua missed the three swifts defined as
+# `Spells.DEFINITIONS[JonruSpells.X] = {`): the list is the Lua side's own table, pinned against the engine
+
+
+def lua_quiet_swifts(path: Path | None = None) -> set[str] | None:
+    """The card names of lua/agent_view.lua's AB.QUIET_SWIFTS table (the swifts SpellsSwift.is_reaction_only calls
+    false: no timing.window, or a proactive one; spec/s291_faults9_review_spec.lua compares the table with the
+    engine), read as lua_hand_gated reads AB.HAND_GATED; None when the file or the table is not there."""
+    try:
+        src = (path or LUA_VIEW).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    names: set[str] = set()
+    lines = src.splitlines()
+    for i, ln in enumerate(lines):
+        if not re.match(r"^\s*AB\.QUIET_SWIFTS\s*=\s*\{", ln):
+            continue
+        for body in lines[i + 1 :]:
+            code = body.split("--", 1)[0]
+            names.update(re.findall(r'\[\s*"([^"]+)"\s*\]\s*=\s*true\b', code))
+            if "}" in code:
+                break
+    return names or None
+
+
+def quiet_only_swift(name: str) -> str | None:
+    """Faults of runs 10-11 (item 9): the card's engine name when the engine makes it a swift with no reaction window
+    (lua/agent_view.lua AB.QUIET_SWIFTS, pinned against SpellsSwift.is_reaction_only). Such a swift is never offered
+    inside an attack's reaction window (spells_swift.lua offers a window only the cards whose timing.window is that
+    window's), only at quiet points. None when it has a window, is no swift, or the table is not found (then nothing
+    is judged). `name` in any case."""
+    global _QUIET_ONLY
+    if _QUIET_ONLY is None:
+        _QUIET_ONLY = {n.lower(): n for n in lua_quiet_swifts() or ()}
+    return _QUIET_ONLY.get(str(name or "").strip().lower())
+
+
 # the Lua table is the source; the constant keeps the filter working where the Lua file is not beside this one (a
 # type is never dropped: the union)
 HAND_GATED = tuple(sorted(set(HAND_GATED_FALLBACK) | (lua_hand_gated() or set())))
@@ -1989,6 +2043,17 @@ class Orders:
                     else:
                         conds = []
                         break
+                quiet = quiet_only_swift(m.group(1))
+                if conds and quiet:
+                    # faults of runs 10-11 (item 9, l11p_s24 row 143: 'swift somber surrender if lethal' accepted): an
+                    # 'if' order is judged at an attack's reaction window, where a swift with no window never comes
+                    refused.append(
+                        f"'{raw.strip()}': {quiet} has no reaction window (the engine offers it only at quiet points, "
+                        "never inside an attack's windows), so this order would never fire; what works there: "
+                        f"'swift {quiet} at quiet points' (asks you at each quiet point where it is castable)"
+                    )
+                    self.failed.add(ln0)
+                    continue
                 real = declared_window_card(m.group(1))
                 if conds and real and any(c[0] in ("lethal", "dmg") for c in conds):
                     # fix round 4 (b3p_s9, h3p_s9: every window declined, the killing hit included): the card's only
@@ -2807,6 +2872,9 @@ class Core:
         self.auto_by_type: dict = {}
         self.sizes: dict = {"full": [], "update": [], "act": []}
         self.events: list[str] = []
+        self.events_all: list = []  # faults of runs 10-11 (5a): the last shown EVENTS block whole ('state events')
+        # faults of runs 10-11 (5a): every card of this seat's units seen this game (an event names a unit by card)
+        self.own_cards_seen: set = set()
         self.over: dict | None = None
         self.link_epoch: int | None = None  # the mod adapter's hello counter at the last decision (None: console)
         self.reconnect_note = False  # the next view says the game reconnected
@@ -2816,6 +2884,7 @@ class Core:
         self.steps_shown = 0
         self.mastery_by_round: dict = {}
         self._extra_steps: list = []
+        self._plan_after: list = []  # faults of runs 10-11 (item 14): the plan's steps after the one being matched
         self.orders = Orders()
         self.orders.quiet_risk = self._quiet_no_roll  # Griza run 4 (item 12)
         self._quiet_deck: tuple | None = None  # its own `deck enemy` read (the hints' _low_deck is left as it is)
@@ -4570,8 +4639,16 @@ class Core:
         # S189 (item 4d): beside the risk figures, the score when the seat is behind on mastery
         behind = ""
         mm, om = me.get("mastery"), op.get("mastery")
+        # faults of runs 10-11 (item 7, l11p_s24 row 156: "behind on mastery, 25 to 29" beside RACE's "15 ... 32" with
+        # a Last Wail defeat pending): the RACE line's figures (the pending defeats counted), said so
+        rcx = v.get("race") if isinstance(v.get("race"), dict) else {}
+        rme, rop = rcx.get("me") or {}, rcx.get("opp") or {}
+        pend = ""
+        if (rme.get("pending") or rop.get("pending")) and _number(rme.get("mastery")) and _number(rop.get("mastery")):
+            mm, om = rme["mastery"], rop["mastery"]
+            pend = f" with the pending defeats counted, as in RACE (now {_num(me.get('mastery'))} to {_num(op.get('mastery'))})"
         if isinstance(mm, int | float) and isinstance(om, int | float) and mm < om:
-            behind = f"; you are behind on mastery, {_num(mm)} to {_num(om)}"
+            behind = f"; you are behind on mastery, {_num(mm)} to {_num(om)}{pend}"
         L["k:behind"] = behind
         if xs:
             L["exposure"] = f"EXPOSURE (your units{behind}): " + " | ".join(xs)
@@ -4703,6 +4780,10 @@ class Core:
             )
         # the last view's units (round 10: a reaction's outcome is read from them)
         self.units_now = {u["id"]: u for u in v.get("units") or [] if u.get("id")}
+        # faults of runs 10-11 (5a): every card of this seat's units seen this game (an event names a unit by card)
+        self.own_cards_seen.update(
+            str(u.get("card")) for u in self.units_now.values() if u.get("mine") and u.get("card")
+        )
         self._dmg_seen = {}  # Griza run 4 (item 5): the damage seen since this view (Core._rolled_damage)
         self._heal_seen = {}  # fix round (view_verify A5): and the health recovered since it
         self.view_now = v  # the lookups read the last view (Core._lookup)
@@ -4740,7 +4821,11 @@ class Core:
         a, b = side(me, "M"), side(op, "E")
         if a is None and b is None:
             return ""
-        return f" | to activate this round: you {a or 0}, enemy {b or 0}"
+        # faults of runs 10-11 (item 6, b11p_s23 row 62: "you 0" while M3, activated for the seat in that reply, was
+        # ACTIVE with 2 AP): an active unit is no longer one to activate; with none left besides it, said so
+        act = [str(u["id"]) for u in v.get("units") or [] if u.get("active") and str(u.get("id", "")).startswith("M")]
+        tail = f" (besides {', '.join(act)}, active now)" if act and str(a or 0) == "0" else ""
+        return f" | to activate this round: you {a or 0}{tail}, enemy {b or 0}"
 
     def _terrain_lines(self, v: dict) -> list[str]:
         out = []
@@ -4998,11 +5083,11 @@ class Core:
                     + (f" to R{rnd - 1}" if rnd - prev_round > 1 else "")
                     + f" into R{rnd}):"
                 )
-                out += ["  " + you_words(str(e), self.seat) for e in self._event_lines()]
+                out += ["  " + you_words(str(e), self.seat) for e in self._event_lines(d)]
                 out.append(f"  -- now R{rnd} --")
             else:
                 out.append("EVENTS:")
-                out += ["  " + you_words(str(e), self.seat) for e in self._event_lines()]
+                out += ["  " + you_words(str(e), self.seat) for e in self._event_lines(d)]
             self.events = []
         pl = self._play_line(d, v, lines)
         if pl:
@@ -6726,17 +6811,144 @@ class Core:
             "turns nothing. This stop comes once a round"
         )
 
-    def _event_lines(self) -> list:
-        """The last 25 events; a bridge fact line "(...)" said twice in one reply is said once (round 16, review13b
-        F16: "(place at ...)" twice, the place check and the step both made it)."""
+    def _reach_leg_ap(self, d: dict, unit, tgt_id: str, force: bool, step: dict) -> tuple[str, str | None]:
+        """Faults of runs 10-11 (item 14, b11p_s27 row 94: ['activate M1', 'move to reach E5 melee', 'skill Onslaught on
+        E5'] spent the free Dash leg and a paid second leg, then Onslaught (2 AP) was not legal with 1 AP left): the AP
+        of a 'move to reach' with two legs (the free Dash leg 0, the second a move: Config.AP_COST_MOVE) and the AP left
+        after it, said before it is sent; with a later step of this plan (before its 'end') whose cost is known (the
+        menu's own AP for a skill; Config's for an attack, charge, move or shift) and the sum over the AP the unit has,
+        the step is stopped with nothing sent ('!' sends it). (" ...", None) or ("", the stop)."""
+        ap = d.get("ap")
+        if not _number(ap):
+            return "", None
+        move = AP_COSTS["move"]
+        left = ap - move
+        txt = f"; the free (Dash) leg 0 AP, then a move {_num(move)} AP: {_num(ap)} AP -> {_num(left)} left"
+        need = []
+        for s in self._plan_after or []:
+            if not isinstance(s, str):
+                break
+            t = s.strip().rstrip("!").strip()
+            low = t.lower()
+            if re.match(r"^(?:end|done|activate)\b", low):
+                break
+            cost = None
+            ms = re.match(r"^skill\s+(.+?)(?:\s+(?:on\s+)?(?:[me]\d+|\d+(?:\.\d+)?\s*,).*)?$", low)
+            if ms:
+                o = next(
+                    (
+                        o
+                        for o in d.get("options") or []
+                        if o.get("kind") == "skill" and str(o.get("skill") or "").lower() == ms.group(1).strip()
+                    ),
+                    None,
+                )
+                cost = o.get("ap") if o else None
+            else:
+                mk = re.match(r"^(attack|charge|move|shift)\b", low)
+                cost = AP_COSTS.get(mk.group(1)) if mk else None
+            if _number(cost) and cost > 0:
+                need.append((t, cost))
+        total = move + sum(c for _, c in need)
+        if force or not need or total <= ap:
+            return txt, None
+        again = f"move to reach {tgt_id}" + (f" {step['kind']}" if step.get("kind") else "")
+        steps = "; ".join(f"'{t}' needs {_num(c)} AP" for t, c in need)
+        return "", (
+            f"'{again}' takes the free (Dash) leg (0 AP) and then a move ({_num(move)} AP): {unit} would have "
+            f"{_num(left)} AP left of {_num(ap)}; {steps}: {_num(total)} AP in all (nothing was sent: {unit} keeps its "
+            f"AP and its free move; '{again}!' sends it)"
+        )
+
+    EVENT_CAP = 25
+    # faults of runs 10-11 (5a, 13) and its fix round (review: every key line was kept, so 70 lines, 60 of them naming
+    # M1, showed 61): past EVENT_CAP lines, the lines kept first, by rank (Core._event_rank)
+    KEY_EVENT = re.compile(r"\bdefeat|\bremoved\b|\bclaim|\brelic\b|\bmastery\b|\bLast Wail\b|\bhusk_\d", re.I)
+    OWN_UNIT = re.compile(r"\b[Mm]\d+\b")
+    EVENT_RANKS = (
+        "defeats, claims, relics and mastery",
+        "your bridge notes '(...)'",
+        "your units' and your own lines",
+        "the others",
+    )
+
+    def _event_rank(self, s: str) -> int:
+        """Faults of runs 10-11 (5a, 13) and its fix round: the rank of an event line when they are cut (0 kept first):
+        0 a defeat, a claim, a relic or a mastery change (an enemy answer line "[OPP] ..." only for those: its attack
+        and move lines repeat the roll lines); 1 this seat's own bridge note "(...)" ("(place at 3,4)", "(move to reach
+        ...: ... AP)"); 2 a line about this seat's own units (by id, or by card in a roll or cast line) or this seat's
+        own action; 3 any other."""
+        if s.startswith("[OPP]"):
+            return 0 if re.search(r"\b(?:claim|relic|defeat)", s, re.I) else 3
+        if s.startswith("("):
+            return 1
+        if self.KEY_EVENT.search(s):
+            return 0
+        if self.OWN_UNIT.search(s):
+            return 2
+        if self.seat in SEAT_WORDS and re.match(rf"^(?:\[\w+\] )?{SEAT_WORDS[self.seat][0]}\b", s):
+            return 2
+        if any(
+            f"vs {c} " in s or f"vs {c}." in s or f" on {c}." in s or f"free-hits {c} " in s
+            for c in self.own_cards_seen
+        ):
+            return 2
+        return 3
+
+    def _event_lines(self, d: dict | None = None) -> list:
+        """The events of this reply; a bridge fact line "(...)" said twice in one reply is said once (round 16,
+        review13b F16: "(place at ...)" twice, the place check and the step both made it). Faults of runs 10-11 (5a,
+        13: the last 25 only, the answered attack's roll and two defeats cut with no mark) and its fix round (the cap
+        was no cap: every key line was kept): past EVENT_CAP lines, EVENT_CAP are kept, by rank (Core._event_rank) and
+        within a rank the latest first, shown in their order; what is left out is counted on a first line, and 'state
+        events' lists them all (Core.events_all). `d`: the decision shown below, for the terrain skip line (A3)."""
         out, seen = [], set()
-        for e in self.events[-25:]:
+        for e in self.events:
             s = str(e)
             if s.startswith("(") and s in seen:
                 continue
             seen.add(s)
-            out.append(e)
-        return out
+            out.append(self._skip_terrain_line(e, d))
+        self.events_all = list(out)
+        if len(out) <= self.EVENT_CAP:
+            return out
+        ranks = [self._event_rank(str(e)) for e in out]
+        keep: set = set()
+        for rank in range(len(self.EVENT_RANKS)):
+            for i in range(len(out) - 1, -1, -1):
+                if len(keep) >= self.EVENT_CAP:
+                    break
+                if ranks[i] == rank:
+                    keep.add(i)
+        cut = len(out) - len(keep)
+        return [
+            f"({cut} of these {len(out)} event lines not shown ({len(keep)} kept, chosen in this order, the latest "
+            f"first within each: {'; '.join(self.EVENT_RANKS)}): 'state events' lists them all)"
+        ] + [e for i, e in enumerate(out) if i in keep]
+
+    SKIP_ASK = "answer 'skip terrain' to confirm, or place a piece to continue"
+
+    @classmethod
+    def _skip_terrain_line(cls, e, d: dict | None):
+        """Faults of runs 10-11 (8, l11p_s30 row 18: "answer 'skip terrain' to confirm" while the option was not
+        listed: a piece of the seat's fits, lua AB placement options): the answer is invited only when the decision
+        below lists it."""
+        if not isinstance(e, str) or cls.SKIP_ASK not in e:
+            return e
+        labels = [str(o.get("label")) for o in (d or {}).get("options") or [] if isinstance(o, dict)]
+        if "skip terrain" in labels:
+            return e
+        if d is None:
+            return e.replace(
+                cls.SKIP_ASK,
+                "answer 'skip terrain' to confirm when it is listed (only when no piece of yours fits), or place a "
+                "piece to continue",
+            )
+        return e.replace(
+            cls.SKIP_ASK,
+            "'skip terrain' is not listed: a piece of yours still fits, so place a piece to continue (the skip is "
+            "listed only when none fits)",
+        )
 
     def _round_turn(self, v: dict) -> str | None:
         """Round 16 (review13c G9: 'end all!' crossed into R5 and the R4 end phase passed with no line): the first view
@@ -8431,9 +8643,12 @@ class Core:
                         # M1 ends engaged with E4"): the landing's engagement with the melee target was judged with
                         # both legs above (the Lua reach_point's own `target`); the second leg's check names it too
                         leg.reach_melee = tgt_id
+                    ap_txt, ap_stop = self._reach_leg_ap(d, unit, tgt_id, force_r, step)
+                    if ap_stop:
+                        return None, None, ap_stop
                     self._extra_steps = [leg]
                     self.events.append(
-                        f"(move to reach {str(step['move_reach']).upper()}: {q.get('text') or 'Dash first'})"
+                        f"(move to reach {str(step['move_reach']).upper()}: {q.get('text') or 'Dash first'}{ap_txt})"
                     )
                     q = {"x": dq["x"], "z": dq["z"], "via_dash": True}
             else:
@@ -9925,7 +10140,9 @@ class Core:
             self._want_target = None
             n_m = len(self.events)  # (round 5, L4) the step's own plan lines start here
             self._plan_sent = sent  # faults7 review P4: the last view's echo and hand may be stale after a sent step
+            self._plan_after = [x for x in plan[i + 1 :]]  # faults of runs 10-11 (item 14): the steps after this one
             code, value, err = self._match(step, d, first=(i == 0 and d is self.cur) or chain)
+            self._plan_after = []
             self._melee_next, self._melee_cost = None, None
             if not err and d.get("type") == "deploy_place":
                 err = self._excluded(step, d, code, value, excl)
@@ -11071,6 +11288,8 @@ class Core:
     DAMAGE_LINE = re.compile(r"^\[damage\] ([ME]\d+) \([^()]*\) lost (\d+) health to (.+)$")
 
     ROLL_RESULT = re.compile(r"(?:→|->) (\w+), (?:damage=|rolled damage )\d+")
+    # the bridge's own tail on a roll line (Core._rolled_damage): "rolled damage 2, 0 after Phasing"
+    AFTER_CUT = re.compile(r"^, (\d+) after (\w[\w' ]*?)(?=[;,.)]|$)")
     RESULT_WORDS = {"hit": "a hit", "crit_hit": "a critical hit", "graze": "a graze", "crit_graze": "a critical graze"}
 
     def _after_split(
@@ -11105,7 +11324,14 @@ class Core:
             line = str(e)
             m = self.ATTACK_LINE.search(line)
             if m and card and m.group(1).strip().lower() == card:
-                if int(m.group(2)) <= 0:
+                rolled, dealt, cut = int(m.group(2)), int(m.group(2)), None
+                # faults of runs 10-11 (5b, l11p_s26 row 122: "2 from a later attack (a graze)" whose line read
+                # "rolled damage 2, 0 after Phasing"): the damage dealt, with what reduced it, where the record has it
+                # (the raw "[Phasing] ... (2 -> 0)" line is folded into the roll line by Core._rolled_damage first)
+                ma = self.AFTER_CUT.search(line[m.end() :])
+                if ma:
+                    dealt, cut = int(ma.group(1)), ma.group(2)
+                if dealt <= 0:
                     continue
                 # faults7 #29 (Griza n6p_s9 #103: a later hit on M8, another Brighthold Custodian, said as M7's): the
                 # opponent's own action line after the roll ("[OPP] action_choose_action -> attack M8 (...)") names
@@ -11127,7 +11353,12 @@ class Core:
                 mr = self.ROLL_RESULT.search(line)
                 res = self.RESULT_WORDS.get(mr.group(1)) if mr else None
                 on = f" on a {m.group(1).strip()} (another unit has that card too)" if shared and not tgt else ""
-                later.append(f"{m.group(2)} from a later attack" + (f" ({res})" if res else "") + on)
+                how = f"; rolled {rolled}, {dealt} after {cut}" if cut and dealt != rolled else ""
+                later.append(
+                    f"{dealt} from a later attack"
+                    + (f" ({res}{how})" if res else (f" ({how[2:]})" if how else ""))
+                    + on
+                )
                 continue
             md = self.DAMAGE_LINE.match(line)
             if md and md.group(1) == unit:
@@ -12627,6 +12858,13 @@ class Core:
             return self.deck()
         if detail == "deck enemy":
             return self.enemy_deck()
+        if detail == "events":
+            # faults of runs 10-11 (5a): every line of the last EVENTS block, those it left out included
+            if not self.events_all:
+                return "EVENTS: none shown yet"
+            return "EVENTS (the whole of the last EVENTS block shown):\n" + "\n".join(
+                "  " + you_words(str(e), self.seat) for e in self.events_all
+            )
         if self.cur is None:
             self.cur = self.adapter.decision(1.0)
         if str(detail).rstrip("!") == "terrain":

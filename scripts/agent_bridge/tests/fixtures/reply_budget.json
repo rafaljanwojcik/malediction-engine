@@ -8,7 +8,7 @@
   },
   "action_choose_action": {
    "full": 12577,
-   "update": 11685
+   "update": 11710
   },
   "action_first_activator": {
    "full": 11280,
@@ -19,7 +19,7 @@
    "update": 3671
   },
   "action_granted_attack_target": {
-   "full": 10736,
+   "full": 10761,
    "update": 818
   },
   "action_granted_choose": {
@@ -225,22 +225,22 @@
  },
  "sequences": {
   "v43-player2": {
-   "chars": 358691,
+   "chars": 358911,
    "measured": {
-    "chars": 326082,
-    "per_step": 1988.3,
+    "chars": 326282,
+    "per_step": 1989.5,
     "steps": 164
    },
-   "per_step": 2187.1
+   "per_step": 2188.5
   },
   "v44-player1": {
-   "chars": 133276,
+   "chars": 133593,
    "measured": {
-    "chars": 121160,
-    "per_step": 1682.8,
+    "chars": 121448,
+    "per_step": 1686.8,
     "steps": 72
    },
-   "per_step": 1851.1
+   "per_step": 1855.5
   }
  },
  "types": {
@@ -250,7 +250,7 @@
   },
   "action_choose_action": {
    "full": 13835,
-   "update": 12854
+   "update": 12881
   },
   "action_first_activator": {
    "full": 12408,
@@ -261,7 +261,7 @@
    "update": 4039
   },
   "action_granted_attack_target": {
-   "full": 11810,
+   "full": 11838,
    "update": 900
   },
   "action_granted_choose": {

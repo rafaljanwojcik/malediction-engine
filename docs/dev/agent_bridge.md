@@ -4078,3 +4078,68 @@ first prompt. Until it ends the human has nothing to answer.
   seats does not exist yet; the connector side keys on the decision type alone and needs no change for a second seat.
 
 Tests: `spec/s285_agent_planning_step_spec.lua`, `scripts/agent_bridge/tests/test_planning_step.py`.
+
+## The faults of runs 10 and 11 (2026-12-23)
+
+Griza runs 10 and 11 (the pilot reports triaged against the game records). Text and plan handling, plus one engine
+ruling (Warding Insight, below); nothing changes how the built-in bot plays.
+
+- **Events cut with no mark (items 5a, 13).** Was: only the last 25 event lines, so after a long enemy turn the
+  answered attack's own roll, deaths and hits were gone. Now: past 25 lines, 25 are kept, chosen by rank and the latest
+  first within a rank: defeats, claims, relics and mastery (an enemy answer line only for those); your own bridge notes
+  ("(place at 3,4)", "(move to reach ...: ... AP)"); the lines about your units (by code, or by card in a roll or cast
+  line) and your own actions; then the others. A first line says "(N of these M event lines not shown (25 kept, chosen
+  in this order ...): 'state events' lists them all)" (a new `state` detail: the whole of the last EVENTS block).
+- **A later graze quoted at its rolled damage (item 5b).** Was: "2 from a later attack (a graze)" for a graze Phasing
+  made 0. Now: the damage dealt is quoted, with what reduced it when the line says it ("3 from a later attack (a hit;
+  rolled 4, 3 after Shielded)"); a hit reduced to 0 is no later damage.
+- **"answer 'skip terrain' to confirm" (item 8).** Was: said whenever the opponent skipped, though the option is
+  listed only when no piece of yours fits. Now: said only when the decision lists it; else "'skip terrain' is not
+  listed: a piece of yours still fits, so place a piece to continue".
+- **The on-activation heal preview (item 11).** Was: "hp 2 -> 4" for Griza with Tear of Gold (the heal was 2 -> 5).
+  Now: each heal goes through the engine's own heal pipeline (`on_heal_amount`, where Empower Healing and any other
+  bonus add), the bonus named ("+2 (+1 Empower Healing)").
+- **Rush of Salvation (item 4).** Was: offered when no ally could land; "nearby" never defined; landing rows silent on
+  engagement. Now: not listed only when the card's own ally check (slot 1's candidate filter, which refuses only on
+  proof: beyond twice its SPD plus the nearby slack, no SPD, or boxed in by bases, `Spells._rush_enclosed`) refuses
+  every ally ("NOT LISTED (castable, but of no use now): cast Rush of Salvation (no ally of yours can end nearby M5
+  ...)"); when the view's probe (rings round the defender and the engine's landing sample) finds no point but some ally
+  is not proven out, the cast stays listed and its row says "the view's probe found no landing point nearby M5 ... the
+  cast is legal and the drop's full search decides"; the landing prompt says
+  "nearby = within 1" of the defender, rim to rim, and in line of effect" and the ally's 2x SPD; each landing row
+  says "(ends engaged with the attacker E3)" or "(not engaged with the attacker E3)".
+- **A win line that cannot happen this round (item 10).** Was: "YOUR WIN BY CLAIMS ... with E1 10 Seeker -> you 40
+  (E1 not attackable this round)". Now: a claims-plus-defeat line needs an attack on that unit this round, and its
+  heading is "YOUR WIN BY CLAIMS PLUS A DEFEAT". A defeat line keeps S189's listing of a defeat no unit can attack this
+  round ("(E1 not attackable this round)"); when no listed defeat can be attacked this round (and no claim line is
+  listed), its heading is "YOUR WIN BY DEFEATS IN A LATER ROUND (none of these can be attacked this round)".
+- **'move to reach' spending the free move and a paid one (item 14).** Was: both legs sent, then a 2-AP skill was not
+  legal. Now: the AP of each leg and the AP left are said ("the free (Dash) leg 0 AP, then a move 1 AP: 2 AP -> 1
+  left"); a later step of the plan whose cost (the menu's own, or the engine's flat costs) no longer fits stops it
+  before anything is sent ('!' sends it).
+- **Last Wail (item 12).** Was: retreat rows for a unit removed right after; "charge E2 (no line of sight to target)".
+  Now: no retreat rows unless it carries a relic; a refused charge names the blockers on the centre line.
+- **Standing order on a swift with no window (item 9).** Was: 'swift Somber Surrender if lethal' accepted, never able
+  to fire. Now: refused for every swift with no reaction window in the engine's own definition (`SpellsSwift.
+  is_reaction_only` false: no `timing.window`, or a proactive one such as `any_time`: Body Harvest, Brutal Outburst,
+  Chimer Improvement, Death Undone, Drown in Oblivion, Endless Rage, Enforce Balance, Ritual of the Bloodfruit, Somber
+  Surrender), naming 'swift <card> at quiet points'. The list is `AB.QUIET_SWIFTS` in `lua/agent_view.lua`, read by
+  core.py (`lua_quiet_swifts`) and compared with the engine by `spec/s291_faults9_review_spec.lua`.
+- **EXPOSURE's mastery (item 7).** Was: "behind on mastery, 25 to 29" beside RACE's 15 to 32 with a defeat pending.
+  Now: RACE's figures, said so ("15 to 32 with the pending defeats counted, as in RACE (now 25 to 29)"). The Lua
+  side's risk words beside a step ("You are behind on mastery, A to B ...", `AB.losing_risk_words`, `AB.behind_words`)
+  read the same figures (`AB.race_mastery`): "25 to 32 (with the pending defeats counted, as in RACE; now 25 to 29)".
+- **Small gaps (items 1, 6, 15).** "destination overlaps obstacle Astarian Pathways" now names the block ("the tall
+  block @(0.8,0.1) r1.8 of Astarian Pathways (only its tall and short blocks are obstacles, not the whole piece)"; the
+  tail is left out for a piece whose block is its whole footprint) and a
+  refused 'move to reach' gives the nearest legal point toward the target within the move; "to activate this round:
+  you 0" beside an active unit says "(besides M3, active now)"; Spell Recall's menu row says "(one of 6 spells it can
+  recall now: ...; its next prompt asks which)", counting distinct names (one spell in both discards is one).
+- **Warding Insight after Ark's Vision (owner ruling).** Was: when Ark's Vision drew the card looked at, Warding
+  Insight showed the next card. Now: it stops there, with a log line; a revealed card that is not drawn is still placed
+  top or bottom. The ruling named Warding Insight only: Death's Whisper keeps showing the new top card (open for the
+  owner, with Molech's Augury and Chaotic Impulse). `docs/decisions.md`.
+
+Tests: `scripts/agent_bridge/tests/test_faults9.py` (the recorded shapes in `tests/fixtures/faults9_real.json`),
+`spec/s287_faults8_view_spec.lua`, `spec/s286_warding_insight_after_arks_vision_spec.lua`; the review's fix round:
+`scripts/agent_bridge/tests/test_faults9_review.py`, `spec/s291_faults9_review_spec.lua`.
