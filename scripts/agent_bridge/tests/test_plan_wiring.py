@@ -364,6 +364,22 @@ class TestFixRoundRules(EnvCase):
         c.act(["1"])
         self.assertEqual(ad.answers, [(60, "1", None)], "only the step the pilot ordered is sent")
 
+    def test_a_landing_stop_leaves_no_later_leg_queued(self):
+        """A game of the paired run (2026-12-25): 'move toward E1 all' was stopped by a landing warning (no plan rule
+        involved), its second leg stayed queued, and the next act's own move was followed by that leg, unordered."""
+        reply = {
+            "x": 2.0, "z": 2.0, "moved": 1.5, "gain": 1.5, "left": 3.0, "exposed": ["E1"],
+            "denier_stop": "M1 is the last unit denying husk_2 (+10 to the enemy at the End Phase)",
+            "legs": [{"x": 2.0, "z": 2.0, "moved": 1.5, "left": 3.0}, {"x": 3.0, "z": 3.0, "moved": 1.5, "left": 1.5}],
+        }  # fmt: skip
+        c, ad = self.toward(reply, [])
+        out = c.act(["move toward 5,5 all"])
+        self.assertIn("this step would land at (2,2)", out)
+        self.assertEqual(ad.answers, [], "the stopped step was not sent")
+        self.assertEqual(c._extra_steps, [], "nothing of a step that was not sent stays queued")
+        c.act(["1"])
+        self.assertEqual(ad.answers, [(60, "1", None)], "only the step the pilot ordered is sent")
+
     def test_a_landing_stop_and_a_rule_make_one_stop_and_its_resend_is_no_override(self):
         reply = {
             "x": 2.0, "z": 2.0, "moved": 3, "gain": 3, "left": 3.0, "exposed": ["E1"],
