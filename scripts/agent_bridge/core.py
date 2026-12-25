@@ -8081,6 +8081,18 @@ class Core:
         return str(err).replace("nothing was sent", "this step was not sent") if sent else str(err)
 
     def _match(self, step, d: dict, first: bool, gate: bool = True) -> tuple[str | None, object | None, str | None]:
+        """_match_rules, and (2026-12-25, a game of the paired run) nothing of a step that is not sent stays queued:
+        the later legs 'move toward X all' or a 'move to reach' Dash leg queue while matching are dropped when the
+        step comes back with a stop (a landing warning, an illegal point, a plan rule). Before, the next act's own
+        step was followed by that leg, a move nobody ordered."""
+        code, value, err = self._match_rules(step, d, first, gate)
+        if err:
+            self._extra_steps = []
+        return code, value, err
+
+    def _match_rules(
+        self, step, d: dict, first: bool, gate: bool = True
+    ) -> tuple[str | None, object | None, str | None]:
         """_match_core, then (2026-12-24) the game plan's rules (docs/dev/agent_game_plan.md "Plan rules"): a step
         that breaks one is stopped once per rule per round before it is sent ('!' does not skip that stop); the same
         step sent again goes through (rule_override), a later breach that round is sent with a one-line event
