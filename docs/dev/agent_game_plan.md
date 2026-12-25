@@ -4,16 +4,188 @@ Two connector features for the Hard level (the agent playing a seat through the 
 default. With them off, every reply, the handbook, the summary and the MCP tool list are byte-for-byte what they
 were. The owner's spec is in `docs/TODO.md` ("The agent's own game plan", "Lessons from earlier games").
 
-- **The game plan.** Before it acts, the agent writes its own game plan in three parts. It can read it back and
-  amend it during play.
+- **The game plan.** The agent writes two plans with fields: the setup plan at its first decision and the game plan
+  at its first deploy decision of R1. From R2 a round check asks it once a round to keep the plan or amend it, and
+  up to five rule lines are checked before each step it sends.
 - **Lessons.** After a game, the agent writes a few lines on what decided it. They are kept per matchup in a local
   file, and the agent can read them when it writes its next game plan.
 
-Code: `scripts/agent_bridge/game_plan.py` (the parts, the caps, the refusals, the material's text, the lessons
-file) and `core.py` (the switches, the lines in the replies, the commands, the record); `session.py` (a re-pairing,
-a concede); `two_seats.py` and `cli.py` (the per-seat switches of a two-agent game). Tests: `tests/test_game_plan.py`,
-`tests/test_lessons.py`, `tests/test_lessons_decks.py`, `tests/test_seat_plan.py` and
-`spec/s280_enemy_starting_list_spec.lua`.
+Code: `scripts/agent_bridge/game_plan.py` (the plans and their checks, the plan book, the material's text, the
+lessons file), `plan_rules.py` (the rule lines' grammar and checks), `card_facts.py` (the card facts a note states)
+and `core.py` (the switches, the lines in the replies, the commands, the round check, the rule stops, the record;
+docs/dev/agent_bridge.md "The game plan rework"); `session.py` (a re-pairing, a concede, the table's narration);
+`two_seats.py` and `cli.py` (the per-seat switches of a two-agent game). Tests: `tests/test_game_plan.py`,
+`tests/test_plan_rules.py`, `tests/test_plan_wiring.py`, `tests/test_planning_step.py`, `tests/test_card_facts.py`,
+`tests/test_lessons.py`, `tests/test_lessons_decks.py`, `tests/test_seat_plan.py`, `spec/s280_enemy_starting_list_spec.lua`
+and `spec/s293_rule_facts_spec.lua`.
+
+## Two plans (2026-12-24)
+
+The older three free-text parts (plan / combos / threats) are replaced by two plans with fields. The model is in
+`game_plan.py`; core.py wires it. Evidence: the 72 recorded plan games of 2026-12-24 (`planeval`), reports A-D. An
+older connector's three-part plan carried over by a re-pairing is kept as `legacy` (version 0) and shown by `plan`.
+
+**The setup plan**, at the seat's first decision (the TTS `agent_plan` step, or the first headless decision,
+`turn:placement:terrain_1`). The board, the husks and the hand are empty then (the mulligan comes after placement).
+One command, one field a line:
+
+```
+plan setup
+terrain: tall pieces between the centre husks and corner 4's exits
+husks: one central, one 8" from each long edge; never all on one diagonal
+bid: max 2
+corner: win -> initiative; lose -> no preference
+r1: two cheap fast units to the two nearest husks
+```
+
+- `bid:` (`max <N>`, an echo cost, a reason may follow), `corner:` (names `zone`, `corner`, `initiative` or `either`)
+  and `r1:` are required; `terrain:` and `husks:` are optional. 600 characters in all, 160 a field.
+- `bid: max N` becomes rule 0, `bid at most N` (plan_rules form 8), checked at the setup bid.
+- A `terrain:` or `husks:` field naming "my corner" / "our side" is stored with one more reply line: `the corner is
+  decided by the setup bid after husk placement: plan husks for either corner` (53 of 72 recorded plans did this).
+- Reply: `plan setup: stored as v1 (246 of 600 characters; rule 0: bid at most 2, checked at the setup bid)`.
+
+**The game plan**, at the seat's first `deploy_order` / `deploy_select` decision of R1 (`GAME_DECISIONS`): terrain,
+husks, corner and hand are known; own units have no M-codes yet.
+
+```
+plan game
+win: claims on husk_2 and husk_4 plus the Sigrith kill, 40 by R6
+targets: Sigrith Andravos, Citadel Crossbowman
+carrier: Cabra Mauler
+echo: keep 3 for Rebounding Throw
+husks: take husk_2, husk_4; deny husk_1
+rule: carriers no lone charge
+rule: keep 3 echo
+rule: Seeker out of reach of Armored Revenant
+```
+
+Reply: `plan game: stored as v2 (203 of 1,200 characters; 3 rules: 1 carriers no lone charge | 2 keep 3 echo | 3
+Seeker out of reach of Armored Revenant)`. A refused write stores nothing and names the field:
+`plan game: REFUSED, nothing stored: targets: names no enemy unit or card (an E-code, or a card of the enemy list:
+plan material enemy)`.
+
+In a text of several lines a field starts a line (a `terrain:` inside a sentence stays text); a line that starts
+with a lower-case word and a colon that is no field is refused (`unknown field 'combos'`). A text of one line may hold
+several fields one after the other.
+
+### The fields and their anchors
+
+| field | required anchor | cap |
+|---|---|---|
+| `win` (required) | a round R2-R13, and a husk id, a card or a number besides the round | 200 |
+| `targets` | 1-3 enemy anchors: an E-code, or a card of the enemy list or its Seeker (any card when the list is hidden) | 160 |
+| `carrier` | 1-2 own anchors: an M-code or a card of the own list, or `none` | 80 |
+| `echo` | `keep <N>` and an own card or the word `counter` | 100 |
+| `husks` | a husk id on the table (`husk_1` ...) | 160 |
+| `rule` | 0-5 lines, each parsed by `plan_rules.parse` | 90 each |
+| `note` | none | 160 |
+
+The plan without its rules is capped at 1,200 characters. A unit code that names no unit on the table now is
+refused. A mirror allows the same names on both sides.
+
+Names are read as a pilot writes them (`PlanCtx.loose_names`, any case, while that deck list is known): a card's
+whole name, each word also in the plural ("Citadel Crossbowmen", "their Knights of Astaris"); the part before a
+name's comma ("Polinore"); a Seeker's short name, each capitalised word of 4 letters or more before its comma
+("Sigrith", "Jonru"); a unit card by its first or last word of 5 letters or more after an article ("the Maulers").
+Unit codes (`M3`, `E2`) count for `targets` and `carrier`. A husk is `husk_2`, `husk 2`, `Husk_2` or `husk2`. The
+`echo` field takes a card of either list: echo kept to answer an enemy card is of this game too (its refusal:
+`echo: names no card to keep it for (yours, or the enemy card it answers; or the word counter)`).
+
+A rule line is parsed against the two lists. While one of them is not known (an imported deck), every name parses,
+and a rule whose name matches no card is stored with a note in the reply:
+`rule 1 stored, but cannot be checked: "E2 and E4" names no card` (`unchecked_said`, after `plan game: stored ...` or
+`plan amended: ...`).
+
+### The refusal test (two text checks, every field but `rule`)
+
+1. **Anchorless sentences.** A sentence (split after `.;!?` and a space, and at line breaks) that names nothing of
+   this game is generic. Anchors: a card name, a skill one of the two decks prints, a word of a Seeker's own name
+   ("Sigrith"), a unit code, a husk id, a round, any number. A field may hold one generic sentence.
+   - Measured on the 72 recorded PLAN parts: median 44% of sentences generic with these anchors (the skills and
+     Seeker names make it lower than a cards-only count); **67 of 72 parts would be refused**. The five that pass
+     (003, 008, 014, 022, 025) name a card, a skill or a number in all but one sentence.
+2. **Copied text.** 35% or more of the field's word 3-grams found in HANDBOOK.md + the seat's DECKS.md section + its
+   sheet (`ctx`) refuses it. A field of fewer than 5 3-grams is not judged. Measured on the 72 parts: median 1.1%,
+   p90 2.8%, max 4.4%: it refuses pasting only.
+
+`ctx` (core builds it) is `{lists: {own, enemy, own_seeker, own_legacy, enemy_seeker, enemy_legacy}, husks, units:
+{code: card}, handbook_text, guide_text, sheet_text}`; a key left out is not checked.
+
+### The plan book (`PlanBook`, core's `self.plan`)
+
+- `versions`: every write and change appends `{v, kind, round, decision, fields, rules}`; setup is v1, the game plan
+  the next.
+- `amend(field, text, ctx, rnd, dno)`: the field replaced whole and checked as a write (the game plan's field while
+  it is written, else the setup plan's). `set_rule(n, text, ...)`, `rule_off(n, ...)` (the rules after it move up).
+  At most 3 changes a round: the fourth says `plan amend: 3 changes this round already; the plan is kept as v4`
+  (`plan rule <n>: 3 changes ...` for a rule). Nothing changes; an open round check is closed as a keep, recorded
+  `keep {how: limit}`, so the next act is not stopped.
+- `keep(rnd, dno, how)` answers the open round check (`how`: `explicit` for `plan keep`, `implicit` for an act sent
+  past the stop, `limit` for the change limit). While no check is open, `plan keep` replies
+  `plan keep: no check is open (nothing to answer)` and counts and records nothing. An amend, a rule set or off,
+  and a whole new `plan game` also answer an open check.
+- `apply(text, ctx, rnd, dno)` takes every form: `plan keep`, `plan amend <field>: <text>`, `plan rule <n>: <rule>`,
+  `plan rule <n> off`, `plan setup ...`, `plan game ...`. `split_plan_steps(steps)` splits an act's leading plan
+  steps from the rest.
+- `first_act_stop(kind)`: the first act's one stop per plan kind and game (`SETUP_FIRST_ACT_STOP`,
+  `GAME_FIRST_ACT_STOP`), never once that plan is written.
+- `rules()`: every rule in force, `{n, text, form, rule, kind}` (n 0 is the setup bid's).
+- `events` (drained by `drain_events()`): the trail rows `setup_write`, `game_write`, `refused`, `check_shown`,
+  `keep`, `amend`, `rule_set`, `rule_off`, `rule_nudge`, `rule_override`, `rule_again`, each with `round` and
+  `decision`. Core adds its own rows: `start`, `first_act_stop`, `check_stop`, `skip`.
+- `summary()`: `{versions, setup_at, game_at, keeps{explicit, implicit; limit once one is counted}, amends,
+  rules_set, nudges{by_form}, overrides{by_form}, refused, reads, material_reads}`.
+- `to_dict()` / `from_dict()`, and `adopt(obj)` for what a re-paired connector carries in PLAN_STATE: a book as it
+  is, its data, or an older connector's three-part `Plan` (kept as `legacy`, version 0, shown by `plan`).
+
+### The round check
+
+From R2, at the seat's first non-reaction decision of each round (`check_due(rnd)`), core shows
+`open_check(snapshot, rnd, dno)` = `check_block(book, now, then)`, measured on game 002's R2-R3 views:
+
+```
+GAME PLAN CHECK (R3, plan v2; put "plan keep" first in your next act, or "plan amend <field>: <text>" / "plan rule <n>: <rule>" / "plan rule <n> off"):
+  win: claims on husk_2 and husk_4 plus the Sigrith kill, 40 by R6
+  targets: Sigrith Andravos (E4), Citadel Crossbowman (E2, E3)
+  carrier: Cabra Mauler (M3) | echo: keep 3 for Rebounding Throw | husks: take husk_2, husk_4; deny husk_1
+  rules: 1 carriers no lone charge | 2 keep 3 echo | 3 Seeker out of reach of Armored Revenant (E1)
+SINCE R2: enemy new: E5 Warfront Commander; enemy gone: none; you lost: M2 Twinblades Skirmisher (carrier);
+  mastery lead -14 (R2 +10); echo you 12, enemy 8; deck clock: both short at the R13 Refresh (unchanged)
+  rule nudges in R2: rule 1 at 'charge E1' (sent again: overridden)
+```
+
+- Unit card names get their current codes; a named unit no longer on the table, or a code, reads `(gone)`.
+- `snapshot(view)` = `{round, enemy: {code: card}, own: {code: card}, carriers: [codes], lead, echo_me, echo_opp,
+  deck_short: {me, opp}}` (the deck clock's short rounds from the view's `clock`).
+- An act without an answer is stopped once a round (`act_gate`: `CHECK_STOP`, nothing sent:
+  `GAME PLAN CHECK: nothing was sent: put "plan keep" first in your act, or amend (plan amend <field>: <text>); send
+  the act again to play on with the plan as it is.`); the same act again goes through and is recorded
+  `keep {how: implicit}` (its reply starts with `CHECK_IMPLICIT`, `GAME PLAN CHECK: counted as keep (send "plan keep"
+  or an amend first in an act)`). An act that starts with a plan step is never stopped.
+- The check is answered by `plan keep`, an amend, `plan rule <n>: ...`, `plan rule <n> off`, a whole new `plan game`,
+  or the change limit (the fourth change of the round: closed as a keep, `how: limit`).
+- An act whose leading plan step is refused (an amend with no anchor, a rule that does not parse, the fourth change
+  of a round) sends none of its game steps: the reply gives the refusal, then `PLAN_STEP_REFUSED`: `NOT SENT: a plan
+  step of this act was refused (its reason is above), so the act's game steps were not sent; fix the plan step, or
+  send the act without it`. A refused step answers no check, except the change limit's, which closes it as a keep.
+
+### The help
+
+The handbook's sections are short (`help_text`): the plan's (`PLAN_HELP_SHORT`, 283 characters) names the two
+commands, the check and its answers and `plan help`; the lessons' (`LESSONS_HELP_SHORT`, 247 characters) names
+`lessons`, `lessons write`, `lessons consolidate`, that relics come from the shared relic deck, and `lessons help`.
+`lessons help` answers with the whole lessons text (`LESSONS_HELP`, 759 characters); an unknown `lessons` form's
+usage points to it.
+`plan_help_full()` has every form, the caps, the rule forms, and the setup bid's facts: "the winner picks the corner
+or round-1 initiative and the other seat gets the other; every bid card is banished. The setup-bid winner won 35 of
+72 recorded agent games." That figure is in exactly two places, both in `game_plan.py`: this help and the lessons'
+FACT line.
+
+`plan material` no longer holds the Seeker's sheet (it is in the seat's first decision reply; `combos sheet` shows it
+again, for any seat); `plan material sheet` says so. Bare `combos` answers as before the rework: with the lookups
+switch off, the game side's answer (the active unit's spells, skills, relic and legacy verbs); with the lookups on,
+the sheet (the old answer when the Seeker has none).
 
 ## The switches
 
@@ -77,84 +249,82 @@ A seat that has stopped or conceded keeps its own handbook section (the switches
 its Core is gone). `mine_games.py` reads a two-agent folder per seat and reports its switches (see
 `seeker_guides_framework.md`, "How to run a plan-against-no-plan pairing").
 
-**Lessons in a two-agent game.** The seat with the lessons writes its note under its own pairing key,
-`<my seeker>_vs_<enemy seeker>`, as in a game against the bot. A mirror is stored as e.g. `griza_vs_griza`, with
-both decks' fingerprints recorded (each side's list is known). If both seats of one game have the lessons and share
-a file, both notes go under the same key; give parallel games their own `--lessons-file`.
+**Lessons in a two-agent game.** The seat with the lessons writes its note under the matchup's pair key (below,
+"Both sides of a matchup"), with `side` its own Seeker and `opponent` `agent`. A mirror is stored as `griza~griza`,
+with both decks' fingerprints recorded (each side's list is known). Give parallel games their own `--lessons-file`.
 
 ## The commands (as a pilot types them)
 
 ```
-cli.py plan                                  all three parts
-cli.py plan <plan|combos|threats>            one part
-cli.py plan write <plan|combos|threats> <text>   store a part (replaces it)
-cli.py plan amend <part> <text>              add a line marked [R<round>]
+cli.py plan                                  the stored plans (setup, game, the rules in force)
+cli.py plan help                             every form, the fields' anchors and caps, the rule forms
+cli.py plan setup "<fields, one a line>"     the setup plan (bid: max <N>, corner:, r1:; terrain:, husks:)
+cli.py plan game "<fields, one a line>"      the game plan (win:, targets:, carrier:, echo:, husks:, rule:, note:)
+cli.py plan keep                             answer the round check: the plan stays
+cli.py plan amend <field>: <text>            replace one field (at most 3 changes a round)
+cli.py plan rule <n>: <rule>                 set rule n (at most 5)
+cli.py plan rule <n> off                     drop rule n (the rules after it move up)
 cli.py plan material [mine|enemy|threats|sheet|table]
+cli.py plan skip                             the TTS planning step only: start the game without a setup plan
 cli.py lessons                               notes for this matchup
 cli.py lessons write <text>                  once the game is over, conceded or stopped
 cli.py lessons consolidate "<text>"          once a game, when a write's reply asks (one note per line)
 cli.py lessons-import --from <file> --my-seeker X --enemy-seeker Y [--lessons-file PATH]   offline
 ```
 
+`plan keep`, `plan amend ...` and `plan rule ...` also go first in an act: `act "plan keep" "pass the bid"`. They are
+applied in order, each with its reply line, and then the act's game steps are sent; an act of plan steps alone sends
+nothing. `plan help` is not an act step. The old `plan write <part> <text>` is answered with the new forms.
+
 The MCP tools `plan` and `lessons` take the same words in `args`. The command names stay `plan`; the text the
 agent reads says "game plan", because the connector already calls an act's list of steps "a plan".
 
-The parts:
-- `plan`: the whole game. How it means to win and by which round, terrain and husk placement, the bid and the
-  corner, deployment order, the first rounds, which relics and objectives to go for.
-- `combos`: its own combos and strong plays for this game.
-- `threats`: the weaknesses to guard, both its own deck's and what the enemy can punish.
-
-The connector writes no advice of its own. Beyond naming the parts, the help and the empty `plan` reply name the
-fields of our own sheets (`game_plan.SHEET_SHAPES`: combos as How it wins / plays with Do, Needs, Fails / Watch;
-threats as one line per effect class with its cards). Free text is accepted; nothing is checked.
+The connector writes no advice of its own: the plans' fields are checked for anchors and copies (above), never for
+whether the plan is good.
 
 ## What the agent sees
 
-- **In a TTS game the agent plans before anyone plays** (2026-12-23, below: "When the agent plans"). Its first
-  decision is the table's planning step, `agent_plan`, which shows `game_plan.step_line` in place of the start block.
-- **The start block** comes at the seat's first decision of the game, while round 1 is in setup (a headless game,
-  or a TTS game whose connector started late). It is one line
-  (`game_plan.START_LINE`), plus `START_LESSONS` when the lessons are on. The line asks for all three parts and
-  names the command for each (`plan write plan <text>`, `plan write combos <text>`, `plan write threats <text>`): in
-  the ten test games of 2026-12-22, 6 of 10 agents wrote only the `plan` part.
-- **The first act** of the game, while no game plan is written, is stopped once with `game_plan.FIRST_ACT_STOP`.
-  Nothing is sent. Sending the act again goes through. A forced step (`!`, or a dict step with `force: true`) also
-  goes through, but the stop does not suggest it, since `!` also overrides the connector's other stops.
-- **A Core made later in a game** (a connector restart after setup) shows no start block and never stops an act. If
-  no game plan is written, it shows `game_plan.LATE_LINE` once.
-- **The round block** shows the whole stored game plan once a round, at the round's first decision shown: the
-  text `plan` prints (all three parts, the amend lines, a part not written yet named with its command), its head
-  naming the amend command (`Plan.shown_text`). It is shown only while a game plan is written, first in the round
-  after the one it was first written in, never in the start block's round and in no other reply. It replaced a
-  reminder that only named the command (``your game plan: `plan` ``): in the ten test games that reminder led to one
-  read in all ten games, and no agent ever amended. A showing is not a read: `summary.game_plan.shown` counts them
-  apart from `reads` (the agent's own `plan` calls). Example:
-
-  ```
-  YOUR GAME PLAN (first written at decision #3, R1; 1 amend; amend: `plan amend <part> <text>`):
-  PLAN: Win on relics by round 5; terrain on the left; bid low for the second corner.
-  [R2] Their Seeker came out early: hold the centre.
-  COMBOS: Somber Surrender twice on the same unit.
-  THREATS: (not written: `plan write threats <text>`)
-  ```
+- **The Seeker sheet** comes once in the seat's first decision reply of a game, for every agent seat
+  (`YOUR SEEKER'S SHEET (once a game; ...)`); `combos sheet` shows it again.
+- **In a TTS game the agent plans its setup before anyone plays** (below: "When the agent plans"). Its first decision
+  is the table's planning step, `agent_plan`, which shows `game_plan.setup_step_line`.
+- **The setup start line** (`SETUP_START_LINE`) comes at the seat's first decision of a headless game
+  (`turn:placement:terrain_1`), plus `START_LESSONS` when the lessons are on. The first act while no setup plan is
+  stored is stopped once (`SETUP_FIRST_ACT_STOP`; nothing is sent); sending it again goes through. A forced step (`!`,
+  or a dict step with `force: true`) also goes through, but the stop does not suggest it, since `!` also overrides the
+  connector's other stops.
+- **The game start line** (`GAME_START_LINE`) comes at the seat's first R1 `deploy_order` / `deploy_select`
+  decision, with one stop of the first act there while no game plan is stored (`GAME_FIRST_ACT_STOP`).
+- **A Core made later in a game** (a connector restart after setup) shows `GAME_LATE_LINE` once while no game plan is
+  stored, and never stops an act.
+- **A Core made during R1 setup or deploy after the seat's first decision** (a connector started again, nothing
+  carried) cannot know whether a plan was written: it shows the start lines as they fall due (`SETUP_START_LINE` in
+  setup, `GAME_START_LINE` at the first deploy decision) but stops no act.
+- **The round check** (above) from R2: the block `GAME PLAN CHECK (...)` with the stored plan, the rules and the
+  changes since the last check, at the seat's first decision of the round that is not a reaction inside the enemy's
+  activation. A game plan written in a round is first checked in the next.
+- **The rule stops.** Before a step is sent, its facts are checked against the rules in force (`plan_rules.check_all`).
+  The first breach of a rule in a round stops the step: `STOPPED at step N ('...'): PLAN RULE n ("..."): ...` (`!`
+  does not skip it). The same step sent again goes (`rule_override`); a later breach that round is sent with a
+  one-line note (`rule_again`): `(plan rule n broken again at '...': stopped once this round already, so sent)`. The
+  nudges are keyed on the rule's own text, so a rule renumbered by `plan rule <n> off`, or a new rule written in its
+  place, is a rule of its own. The setup plan's `bid: max N` (rule 0) is checked at the setup bid only. With no rule
+  written nothing changes.
+  - A focus rule (form 7, `focus <enemy> [with <who>]`) is judged when the activation ends: at an `end` / `end all`,
+    at the step that spends the unit's last AP, or at a step that attacks another enemy while the focus target is
+    offered. It is never judged at the act's start, and an activation that attacked the target is not stopped.
+  - The echo rule (form 1, `keep <N> echo`) sees stages, casts and items. A paid skill (Fervor: the skill step
+    carries no cost, its echo is chosen at a later amount prompt) is not seen by it.
 - **The end-of-game line** `game_plan.LESSONS_END_LINE` comes in the game-over reply, with the lessons on. A game
   conceded or stopped before it is over ends its `concede` / `stop` reply with the same line.
 
 The cost:
-- the start block: 232 added characters a game (the line and its line break);
-- the round block: the game plan's own length plus about 100 characters (its head), once in each round after the
-  one it was written in. At the caps (three parts of 2,000) that is at most about 6,100 characters a round. In the
-  ten test games the plans were 300 to 1,700 characters in all, so about 400 to 1,800 a round;
-- the two recorded games (`tests/fixtures/recorded_prompts.json.xz`) have 8 and 4 rounds: a game plan written at
-  the start is shown 7 and 3 times;
+- the start lines: one line each, at two decisions of a game;
+- the round check: the plan's fields (the game plan holds at most 1,200 characters, plus five rules of at most 90),
+  the rule list and one or two SINCE lines, once a round from R2;
 - the consolidation's ask (lessons on, at most once a game, in the reply to a `lessons write` after the game): its
   head (about 750 characters) and at most 15 note lines of at most 700 characters each, so at most 11,500 characters
   (`game_plan.ASK_MAX_CHARS`; 15 notes of 600 characters measure 10,607).
-
-This costs more than the old reminder (23 characters a round) on purpose: a plan nobody reads back cannot guide
-play, and the test games had one read in ten games. `TestMeasured` pins the sum over a recorded game and the bound
-at the caps.
 
 ## When the agent plans
 
@@ -164,20 +334,23 @@ the whole of it.
 
 - **A TTS game.** With the game plan on, the connector's hello says `game_plan: true` and the mod opens the game with
   the planning step: after Start the Game, before the terrain-order roll, one decision of the agent's seat
-  (`agent_plan`). The table waits. The agent reads `lessons`, `plan material` and writes the three parts; when the
-  third is stored the connector tells the table (`plan_done`) and the game starts by itself, so the agent calls
-  `wait` next. `plan skip` starts the game without a plan; an `act` on the step sends nothing. The step's text, its
-  ends and the popup are in `docs/dev/agent_bridge.md` ("The planning step").
-- **A headless game** (the play console, `serve --two-seats`) has no table: no step, and the agent plans at its first
-  decision as before (the start block and the first act's one stop).
+  (`agent_plan`). The table waits. The agent reads `lessons` and `plan material` and stores its setup plan (`plan
+  setup`); once it is stored the connector tells the table (`plan_done`, with `plan_stage` `setup`) and the game
+  starts by itself, so the agent calls `wait` next. `plan skip` starts the game without a setup plan; an `act` on the
+  step sends nothing; `plan game` is refused there while no setup plan is stored (`SETUP_STEP_GAME`: `plan game:
+  REFUSED, nothing stored: the table's planning step waits for your setup plan (plan setup ...) or plan skip; the
+  game plan comes at your first deploy decision`). The game plan, once stored, is told to the table as `plan_stage`
+  `game` alone. The step's text, its ends and the popup are in `docs/dev/agent_bridge.md` ("The planning step").
+- **A headless game** (the play console, `serve --two-seats`) has no table: no step, and the agent writes its setup
+  plan at its first decision (the setup start line and the first act's one stop).
 - The material read at the step is the same as at a first decision in setup: the hand is empty before the mulligan,
   so the own starting list is the `deck` answer alone, and it is the whole list (`plan_own_full`).
 
 ## Caps and refusals
 
-- **A part** holds at most 2,000 characters, amends and their `[R<n>] ` marks included, so all three parts hold
-  about 6,000. A write or amend over the cap is refused with the count, and nothing is stored.
-- **A card in neither deck list** is refused by name.
+- **The plans** hold at most 600 characters (setup, 160 a field) and 1,200 (game, without its rules; the field caps
+  above). A write or amend over a cap is refused with the count, and nothing is stored.
+- **A card in neither deck list** is refused by name (in a plan field, a lesson and a consolidation).
   - Names are matched exactly against `data/card_database.json`: case and spelling as printed, a curly apostrophe
     reads as a straight one, whole words only.
   - Skill names are taken out first.
@@ -250,14 +423,17 @@ its Seeker and Legacy only.
 
 - **The trail.** Every call is in the trail as before (`agent_trail.jsonl`: kind = the command, `args` as sent,
   the reply). Besides that, each event writes its own row of kind `plan` or `lessons` whose `args` hold an `event`
-  field: `write`, `amend`, `read`, `material`, `first_act_stop`, `shown`. Each event row has its round and decision
-  number (the `DECISION #N` the seat reads), except `shown` (a round block shown), which has its round only and not
-  the text; a write or amend also has the text and whether it was stored. A `lessons
-  write` row is written for every write, stored or refused (with `why`), including one refused because the game is
-  not over.
-- **`summary.game_plan`**: written (yes or no, at which decision and round), characters per part, writes, amends,
-  reads (the agent's own `plan` calls), round blocks shown (`shown`), material reads, refusals, and whether the
-  first act was stopped.
+  field, with its round and decision number (the `DECISION #N` the seat reads). The plan's rows: `start` (the plan
+  parts on), `first_act_stop` (with its kind, setup or game), `setup_write`, `game_write`, `refused`, `check_shown`
+  (with the changes since the last check), `check_stop`, `keep` (with `how`: explicit, implicit or limit; written
+  only while a check is open), `amend`,
+  `rule_set`, `rule_off`, `rule_nudge` (the rule, its form, the step, the unit), `rule_override` (with
+  `nudge_decision`), `rule_again`, `skip`. A plan write also has a row with the call's own text and whether it was
+  stored (no `event`). A `lessons write` row is written for every write, stored or refused (with `why`), including
+  one refused because the game is not over. docs/dev/game_metrics.md (H) reads these rows.
+- **`summary.game_plan`** (`PlanBook.summary`): `versions`, `setup_at` and `game_at` (round and decision), `keeps`
+  (explicit, implicit), `amends`, `rules_set`, `nudges` and `overrides` by form, `refused`, `reads` (the agent's own
+  `plan` calls), `material_reads`, plus core's `first_act_stopped` and `parts`.
 - **`summary.lessons`**: reads, writes, refusals and consolidations.
 - **The lessons rows** hold enough to rebuild what was shown: a `read` row has this game's two fingerprints
   (`my_deck`, `enemy_deck`), the shown notes' places in the matchup's stored list by group (`same`, `other`), how
@@ -277,9 +453,11 @@ untracked: this data stays local. In the Claude Desktop bundle that default sits
 which an update of the extension may replace; the bundle keeps its game folders there too, and has no per-user
 data folder. To keep lessons across updates there, name a file outside it with `--lessons-file`.
 
-It is plain JSON, indented: `{"about", "matchups": {"<mine>_vs_<enemy>": [entry]}, "archive": [entry]}`. Each
-entry has `date`, `my_seeker`, `enemy_seeker`, `result`, `score` (yours-theirs), `round`, `text`, `source` (`game`,
-`import` or `consolidated`) and the two decks' fingerprints `my_deck` and `enemy_deck` (below). A `result` is `win`,
+It is plain JSON, indented: `{"about", "matchups": {"<a>~<b>": [entry]}, "archive": [entry]}` (files written before
+2026-12-24 hold `<mine>_vs_<enemy>` keys: still read, never rewritten). Each entry has `date`, `my_seeker`,
+`enemy_seeker`, `side` (the writer's Seeker), `opponent` (`agent`, `human` or null), `result`, `score`
+(yours-theirs), `round`, `text`, `source` (`game`, `import` or `consolidated`), `checked` (card facts checked) and the
+two decks' fingerprints `my_deck` and `enemy_deck` (below). A `result` is `win`,
 `loss`, `draw`, `conceded` or `stopped`. Files written before the fingerprints have no deck fields; they load and
 show as they are, each note marked "(deck not recorded)". The `archive` (written by the first consolidation) holds
 the notes a consolidation replaced, each with `archived` (the day) and `matchup`.
@@ -300,6 +478,32 @@ are never deleted from the file.
 checks, against the two Seekers' standard lists. A text already stored for the matchup, or archived from it by a
 consolidation, is skipped, so running it twice adds nothing and a merged note never comes back. It exits 1 when any lesson was refused. Imported notes record no decks (both fields `null`):
 they are shown "(deck not recorded)".
+
+## Both sides of a matchup (2026-12-24)
+
+- **Key.** New notes go under `pair_key(a, b)` = the two Seeker keys sorted, joined by `~` (`auric~sigrith`). A read
+  takes the pair key and both legacy keys (`auric_vs_sigrith`, `sigrith_vs_auric`); a legacy note's side is its
+  `my_seeker`. The planeval file had 24 keys for 12 pairings: each reader saw half the notes (report D).
+- **Display.** `LESSONS for auric vs sigrith (both sides of this matchup; 4 notes: 2 from your side (auric), 2 from
+  the sigrith side; 0 with these two decks, then 4 with another or unrecorded deck; ...)`. Each line starts `[your
+  side, ...]` or `[sigrith side, ...]`; notes of one date alternate between the sides, the reader's first. A note's
+  decks are compared from its writer's side (the other side's `my_deck` is this seat's enemy deck). A note from a game
+  against an agent shown in a live game gets `(vs an agent)` (`lessons_view(..., live=True)`).
+- **Relics.** Each relic a note names is shown followed once by `(relic: only if claimed)`; the stored text is
+  unchanged.
+- **Card facts.** `check_lesson` refuses a note whose card facts `card_facts.check` finds wrong, naming the claim. At
+  display, a stored note it refuses is left out with the footer `(+N not shown: a card fact in them is wrong)`;
+  nothing stored is changed. Without `card_facts.py` nothing is checked.
+- **The setup bid.** When a shown note names the setup bid (or a bid and the corner), the line
+  `FACT: setup-bid winners won 35 of 72 recorded agent games.` follows the notes.
+- **Provenance.** The consolidation's ask numbers its notes `[1]`..`[15]`, each with its side and result. Each line
+  of `lessons consolidate` must end with its sources, `[1,3]`; a line without them, or with a number the ask did not
+  show, is refused. The stored note gets `games` (a game note counts 1, a consolidated source its own `games`),
+  `results` and `by_side` (`{win, loss, draw, unknown}`, each from its writer's side), `sides {seeker: games}`,
+  `sources` (`date`, `side`, `result` of each) and `unrecorded` (older consolidated sources, whose games are not
+  known). Shown as `[your side, 2026-12-24, consolidated: 4 games, 0-4, auric side]`; an older consolidated note shows
+  `consolidated: results not recorded`. Every note the ask showed is replaced, whichever key held it; the archive
+  row keeps that key.
 
 ## Decks and consolidation
 
@@ -391,8 +595,7 @@ and says "consolidated" only after the new notes and the archive are read back. 
 showed, and only while all of them are still there; two connectors consolidating the same notes at once store one
 consolidation, and the other is refused.
 
-## Not checked yet in a live game
+## The planning step's cost
 
-The mod offers a seat to the built-in bot after 90 seconds idle, the planning step included. The agent's planning
-costs reading `plan material` (about 10,000 characters) and three writes, measured at 22 to 32 s in recorded games;
-the planning step itself has not been driven in TTS yet.
+The mod offers a seat to the built-in bot after 90 seconds idle, the planning step included. The agent's setup
+planning costs reading `lessons` and `plan material` (about 10,000 characters) and one `plan setup` write.

@@ -21920,7 +21920,10 @@ do
                 .. 'Winner chooses first; the other gets what remains." "Tie in setup bid -> roll a die to decide." The '
                 .. "bid card is banished (out of play). Highest echo cost wins. "
                 -- round 10 (review7 d5 item 4): what the zone choice is worth, restated at the bid that decides it
-                .. "AT STAKE (the zone choice): "
+                -- S293 (the game plan rework, 2.5): the mechanism, not a push to win it (both outcomes are a choice
+                -- for one seat and the other for the other)
+                .. "AT STAKE: the winner picks the corner OR round-1 initiative, the other seat gets the other; your "
+                .. "bid card is banished either way. "
                 .. corners_info()
                 -- round 15 (review12b B19): the same bid facts as the initiative prompts (own highest bid card)
                 .. ". "
@@ -27306,10 +27309,15 @@ do
         local bw = (not lw) and AB.behind_words(u.owner) or nil
         local okx, extras = pcall(AB.exposure_extras, uid, d3[1], d3[3])
         extras = okx and extras or nil
+        -- S293: the landing figure's structured numbers (the stop's text prints the same), for core.py's plan rules
+        local kn, kx, att = AB.exposure_figures(land)
         return {
             kind = "exposure",
             -- S292 fix round X1: the round the next Refresh ends the game in (core.py reads it on the stop)
             no_next_round = no_next,
+            kill_now = kn,
+            kill_next = kx,
+            attackers = att,
             text = land.text
                 .. two
                 .. string.format(
@@ -29942,7 +29950,8 @@ do
     end
 
     AB.NOT_STARTED = "the game has not reached your first decision yet (call wait first)"
-    AB.HELPER_OPS = { kill_plan = true, odds = true, threats = true, combos = true, husks = true }
+    -- S293: rule_facts too (it reads State.units as they do)
+    AB.HELPER_OPS = { kill_plan = true, odds = true, threats = true, combos = true, husks = true, rule_facts = true }
 
     function AB.query(req)
         if req.op == "deck" and (req.side == "enemy" or req.name == "enemy" or req.unit == "enemy") then
@@ -30317,9 +30326,8 @@ do
                     local oke, ex = pcall(AB.exposed_at, uid, dest[1], dest[3], nil)
                     res.exposed = (oke and type(ex) == "table" and #ex > 0) and ex or nil
                     local okx, xp = pcall(AB.exposure, uid, dest[1], dest[3])
-                    res.exposure = (okx and type(xp) == "table")
-                            and { text = xp.text, no_next_round = xp.no_next_round }
-                        or nil
+                    -- S293: the structured kill figures beside the text (AB.exposure_reply)
+                    res.exposure = (okx and type(xp) == "table") and AB.exposure_reply(xp) or nil
                 end
                 -- round 17 (review14c M7 / review14d M7): a move ending inside Hazardous: its damage again when its
                 -- next activation starts
@@ -30540,9 +30548,8 @@ do
                         local oke, ex = pcall(AB.exposed_at, uid, res.x, res.z, nil)
                         res.exposed = (oke and type(ex) == "table" and #ex > 0) and ex or nil
                         local okx, xp = pcall(AB.exposure, uid, res.x, res.z)
-                        res.exposure = (okx and type(xp) == "table")
-                                and { text = xp.text, no_next_round = xp.no_next_round }
-                            or nil
+                        -- S293: the structured kill figures beside the text (AB.exposure_reply)
+                        res.exposure = (okx and type(xp) == "table") and AB.exposure_reply(xp) or nil
                         local okhz, hz = pcall(AB.hazard_end_note, uid, { res.x, 1.1, res.z })
                         if okhz and type(hz) == "string" then
                             res.warning = res.warning and (res.warning .. "; " .. hz) or hz
@@ -30648,6 +30655,18 @@ do
                 end
             end
             return tres
+        elseif req.op == "rule_facts" then
+            -- S293 (the game plan rework): the facts a plan rule is checked on at a landing (AB.rule_facts); the point
+            -- as `x`, `z` or `target` [x, z], the distance as `within` or `max` (the keys the bridge's adapter forwards)
+            local uid = AB.uid_of(tostring(req.unit or ""))
+            if not uid then
+                return { error = "no unit " .. tostring(req.unit) }
+            end
+            local px, pz = tonumber(req.x), tonumber(req.z)
+            if not (px and pz) and type(req.target) == "table" then
+                px, pz = tonumber(req.target[1]), tonumber(req.target[2])
+            end
+            return AB.rule_facts(uid, px, pz, req.within or req.max)
         elseif req.op == "check_place" then
             -- round 9 (review6 c13): a custom 'place X,Z' in Hazardous terrain stops before it is sent (the deploy
             -- list's own flag, Bot.hazard_at: the damage at the unit's first activation start)
@@ -30702,6 +30721,23 @@ do
                     res.engaged = f.engaged
                     res.reach = (#f.reach > 0) and f.reach or nil
                     res.stops = f.stops
+                    -- S293 (plan rules): the enemy codes engaged with it on landing or covering it, as plain codes (a
+                    -- staged unit has no unit yet, so no kill figure here)
+                    local ex, seen = {}, {}
+                    for _, s in ipairs(f.engaged or {}) do
+                        local c = tostring(s):match("^(%S+)")
+                        if c and not seen[c] then
+                            seen[c] = true
+                            ex[#ex + 1] = c
+                        end
+                    end
+                    for _, c in ipairs(f.reach or {}) do
+                        if not seen[c] then
+                            seen[c] = true
+                            ex[#ex + 1] = c
+                        end
+                    end
+                    res.exposed = (#ex > 0) and ex or nil
                 end
                 res.card = entry.card_name
                 -- round 17 (review14b K2): a typed point that closes in own units or the placed unit itself
@@ -33234,6 +33270,123 @@ do
             AB._exp_cache.v[ck] = res or false
         end
         return res or nil
+    end
+
+    ---S293 (the game plan rework, package L): an exposure figure's structured numbers for a plan rule (core.py's
+    ---plan_rules): `kill_now` / `kill_next` (whole percent, AB.pct_n of `now.pkill` / `next.pkill`: the numbers the
+    ---text prints; 0 for a part no enemy attack reaches) and `attackers` (the enemy codes counted, sorted).
+    function AB.exposure_figures(xp)
+        if type(xp) ~= "table" then
+            return 0, 0, {}
+        end
+        local function pk(part)
+            return (type(part) == "table" and tonumber(part.pkill)) and AB.pct_n(part.pkill) or 0
+        end
+        local att = {}
+        for c in pairs(type(xp.attackers) == "table" and xp.attackers or {}) do
+            att[#att + 1] = tostring(c)
+        end
+        table.sort(att)
+        return pk(xp.now), pk(xp["next"]), att
+    end
+
+    ---S293: the `exposure` a reply carries (check_move, the toward / reach landings): the text, `no_next_round`, and
+    ---the structured figures (AB.exposure_figures) beside them. nil when `xp` is none.
+    function AB.exposure_reply(xp)
+        if type(xp) ~= "table" then
+            return nil
+        end
+        local kn, kx, att = AB.exposure_figures(xp)
+        return { text = xp.text, no_next_round = xp.no_next_round, kill_now = kn, kill_next = kx, attackers = att }
+    end
+
+    ---S293: the facts a plan rule is checked on at a landing (`x`, `z`) of `uid` (query op `rule_facts`): the
+    ---unit's own side's other units with their rim distances there (`allies`, each one; `allies_within`, those the
+    ---engine's own Movement.is_within counts as within `within` inches, line of effect included), the enemies that
+    ---can attack it there this round (`exposed`, AB.exposed_at) and the kill figures (AB.exposure, AB.exposure_figures).
+    ---The unit is put on the point for the reading and put back. Never raises: a gone unit or a point off the board
+    ---is an `error` with `gone` / `off_board`.
+    function AB.rule_facts(uid, x, z, within)
+        local u = State.units[uid]
+        local code = AB.code(uid)
+        if not (u and u.position and (tonumber(u.health) or 0) > 0) then
+            return { error = code .. " is not on the board", gone = true, unit = code }
+        end
+        x, z = tonumber(x), tonumber(z)
+        if not (x and z) or x ~= x or z ~= z then
+            return { error = "rule_facts needs a point (x, z)", unit = code }
+        end
+        local b = Config and Config.BATTLEFIELD_BOUNDS or {}
+        if
+            (b.min_x and x < b.min_x)
+            or (b.max_x and x > b.max_x)
+            or (b.min_z and z < b.min_z)
+            or (b.max_z and z > b.max_z)
+        then
+            return {
+                error = string.format("(%s,%s) is off the board", AB.num(r1(x)), AB.num(r1(z))),
+                off_board = true,
+                unit = code,
+            }
+        end
+        within = tonumber(within) or 3
+        if within ~= within or within < 0 then
+            within = 3
+        end
+        local res = {
+            unit = code,
+            x = r1(x),
+            z = r1(z),
+            within = within,
+            -- an activation exhausts its unit at its start: `exhausted` is said only for a unit not acting now
+            exhausted = (u.exhausted and not (State.current_activation and State.current_activation.unit_id == uid))
+                or nil,
+            hp = u.health,
+        }
+        local function two(v)
+            return math.floor(v * 100 + 0.5) / 100
+        end
+        local allies, near = {}, {}
+        local old = u.position
+        local ok, err = pcall(function()
+            probe_put(u, { x, (old[2] or old.y or 1.1), z })
+            for _, oid in ipairs(all_ids_sorted()) do
+                local o = State.units[oid]
+                if oid ~= uid and o.owner == u.owner and o.position and (tonumber(o.health) or 0) > 0 then
+                    local d = nil
+                    if Bridge and Bridge.rim_distance_inches then
+                        d = tonumber(Bridge.rim_distance_inches(uid, oid))
+                    end
+                    d = d or rim(u, o)
+                    if d and d < math.huge then
+                        local c = AB.code(oid)
+                        allies[c] = two(math.max(0, d))
+                        local okw, w = pcall(Movement.is_within, uid, oid, within)
+                        if okw and w then
+                            near[c] = allies[c]
+                        end
+                    end
+                end
+            end
+        end)
+        u.position = old
+        if not ok then
+            return { error = "rule_facts: " .. tostring(err), unit = code }
+        end
+        res.allies, res.allies_within = allies, near
+        -- fix round (review lua #2): a reading that fails is left out (core reads a missing field as "not known":
+        -- no stop on it), never sent as "no enemy reaches here"
+        local oke, ex = pcall(AB.exposed_at, uid, x, z, nil)
+        if oke then
+            res.exposed = (type(ex) == "table") and ex or {}
+        end
+        local okx, xp = pcall(AB.exposure, uid, x, z)
+        if okx then
+            xp = (type(xp) == "table") and xp or nil
+            res.kill_now, res.kill_next, res.attackers = AB.exposure_figures(xp)
+            res.no_next_round = xp and xp.no_next_round or nil
+        end
+        return res
     end
 
     ---Round 16b (review13d H7 (2)): the seat's own units a base of radius `r` for `card` at point `p` would leave with

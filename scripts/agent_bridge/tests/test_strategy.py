@@ -50,6 +50,15 @@ def view(rnd=2, seeker="griza", **kw):
     return v
 
 
+def drop_sheet(text: str, key: str) -> str:
+    """A reply less the Seeker's sheet (2026-12-24: every agent seat's first decision reply carries it, core.SHEET_HEAD
+    and combos.sheet; the strategy layer's tests read the rest)."""
+    import combos
+
+    sheet = combos.sheet(key)
+    return text.replace("\n" + C.SHEET_HEAD + "\n" + sheet, "") if sheet else text
+
+
 def strip_notes(text: str) -> str:
     """A reply less the strategy card and every hint line (the hints share one budget across both groups, so with the
     per-Seeker group on, which general lines show may differ)."""
@@ -347,7 +356,8 @@ class TestRoundCard(On):
             v2["me"]["seeker_key"] = NO_ENTRY
             c2 = self.core([menu(1), menu(2)], v=v2)
             t2 = c2.wait_for_turn(1) + c2.state("full")
-        self.assertEqual(t, t2)
+        # (2026-12-24) each seat's first reply carries its own Seeker's sheet; the rest is the same
+        self.assertEqual(drop_sheet(t, "griza"), drop_sheet(t2, NO_ENTRY))
 
     @staticmethod
     def _all_triggers_view():
@@ -1618,7 +1628,10 @@ class TestGoldens(unittest.TestCase):
         # the orientation block (core.ORIENTATION_HINT_ROWS) reads the seat's own deck: a recorded seat replayed as
         # Griza against a ranged deck gets `melee_vs_ranged` its own Seeker did not (twice at most: rounds 1 and 2)
         self.assertLessEqual(sum(t.count(C.MELEE_VS_RANGED) for t in out), 2)
-        return [t.replace("\n" + C.MELEE_VS_RANGED, "") for t in out]
+        # (2026-12-24) the Seeker's sheet: once, in the seat's first decision reply; the goldens predate it
+        first = next(i for i, t in enumerate(out) if "DECISION #" in t)
+        self.assertEqual([i for i, t in enumerate(out) if C.SHEET_HEAD in t], [first])
+        return [drop_sheet(t, "griza").replace("\n" + C.MELEE_VS_RANGED, "") for t in out]
 
     def test_off_is_the_golden_text(self):
         with mock.patch.dict(os.environ, {"AGENT_BRIDGE_STRATEGY": "0"}):

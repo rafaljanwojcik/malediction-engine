@@ -1443,6 +1443,32 @@ def handbook_text(
     return hb.rstrip("\n") + "\n" + ph if ph else hb
 
 
+_HB_RAW: str | None = None
+
+
+def _handbook_raw() -> str:
+    """HANDBOOK.md as written (the game plan's copy check reads it; read once)."""
+    global _HB_RAW
+    if _HB_RAW is None:
+        try:
+            _HB_RAW = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        except OSError:
+            _HB_RAW = ""
+    return _HB_RAW
+
+
+def _deck_guide(seeker: str | None) -> str:
+    """The Seeker's DECKS.md section ("" when there is none)."""
+    key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
+    decks = HERE / "DECKS.md"
+    if not key or not decks.exists():
+        return ""
+    for p in re.split(r"(?m)^(?=## )", decks.read_text(encoding="utf-8")):
+        if p.split("\n", 1)[0].strip().lower() == "## " + key:
+            return p
+    return ""
+
+
 def seat_handbook_kw(core) -> dict:
     """The handbook's switches for one seat: {} (the host's switches, as before) unless the seat's Core was given its
     own (Core.set_seat_switches: `serve --two-seats --game-plan-seat / --lessons-seat`), then that seat's."""
@@ -1535,6 +1561,28 @@ def lessons_on() -> bool:
 def _game_plan_module():
     """game_plan.py, or None (an install without it answers the commands with "not installed")."""
     return _lookup_module("game_plan")
+
+
+def _plan_rules_module():
+    """plan_rules.py (the rule lines' checks), or None (an install without it checks no rule)."""
+    return _lookup_module("plan_rules")
+
+
+# (2026-12-24) the parts of the game plan a seat with the switch on gets: the setup plan, the game plan, the round check
+# and the rule checks (all four by default). A hidden ablation switch for later runs, AGENT_BRIDGE_PLAN_PARTS=setup,
+# game,check,rules (any subset; unknown words are ignored); recorded in the trail's plan `start` row and the summary.
+PLAN_PARTS = ("setup", "game", "check", "rules")
+
+
+def plan_parts() -> frozenset:
+    """The plan parts on (PLAN_PARTS, AGENT_BRIDGE_PLAN_PARTS; unset: all)."""
+    raw = os.environ.get("AGENT_BRIDGE_PLAN_PARTS")
+    if raw is None:
+        return frozenset(PLAN_PARTS)
+    return frozenset(w for w in re.split(r"[\s,]+", raw.strip().lower()) if w in PLAN_PARTS)
+
+
+SHEET_HEAD = "YOUR SEEKER'S SHEET (once a game; `combos sheet` shows it again):"
 
 
 def plan_help(plan: bool | None = None, lessons: bool | None = None) -> str:
@@ -3309,13 +3357,20 @@ class Core:
         # the switches were set for this seat alone (set_seat_switches; a two-agent host's --game-plan-seat /
         # --lessons-seat): the handbook then reads them, not the host's (seat_handbook_kw)
         self.seat_switched = False
+        self.plan_parts = plan_parts()
         self.plan = None
         self._ensure_plan()
         self.plan_started = False
         self.plan_start_round = None
         self.plan_stop_said = False
         self.plan_first_stop = False
-        self.plan_remind_round = None
+        # (2026-12-24) the game plan's start line said (the seat's first R1 deploy decision); a Core made later in the
+        # game (no plan stop, one line); the rule nudges (plan_rules.Nudges.to_dict: once per rule per round); the
+        # Seeker's sheet shown (once a game, every agent seat)
+        self.plan_game_said = False
+        self.plan_late = False
+        self.plan_nudges: dict = {}
+        self.sheet_said = False
         self.plan_own: dict | None = None
         self.plan_own_full = False  # plan_own read before any card left the deck and hand (the lessons' fingerprint)
         self._plan_lists_cache: dict | None = None
@@ -3370,7 +3425,10 @@ class Core:
         "plan_start_round",
         "plan_stop_said",
         "plan_first_stop",
-        "plan_remind_round",
+        "plan_game_said",
+        "plan_late",
+        "plan_nudges",
+        "sheet_said",
         "plan_own",
         "plan_own_full",
         "_plan_lists_cache",
@@ -3390,7 +3448,10 @@ class Core:
         self.plan_start_round = None
         self.plan_stop_said = False
         self.plan_first_stop = False
-        self.plan_remind_round = None
+        self.plan_game_said = False
+        self.plan_late = False
+        self.plan_nudges = {}
+        self.sheet_said = False
         self.plan_own = None
         self.plan_own_full = False
         self._plan_lists_cache = None
@@ -3411,10 +3472,31 @@ class Core:
         self._ensure_plan()
 
     def _ensure_plan(self) -> None:
-        """A fresh plan while the game plan's switch is on and game_plan.py is installed (None otherwise)."""
+        """A fresh plan book (game_plan.PlanBook: the setup plan, the game plan, their versions, the round check)
+        while the game plan's switch is on and game_plan.py is installed (None otherwise)."""
         if self.plan_switch and self.plan is None:
             mod = _game_plan_module()
-            self.plan = mod.Plan() if mod is not None else None
+            self.plan = mod.PlanBook() if mod is not None else None
+
+    def _book(self):
+        """The plan book, or None while the switch is off. What a re-paired connector carried (PLAN_STATE) is taken
+        as a book (game_plan.PlanBook.adopt: a book, its to_dict data, an older three-part plan)."""
+        p = self.plan
+        if p is None:
+            return None
+        mod = _game_plan_module()
+        if mod is not None and not isinstance(p, mod.PlanBook):
+            self.plan = p = mod.PlanBook.adopt(p)
+        return p
+
+    def _plan_flush(self) -> None:
+        """The plan book's queued trail rows (kind `plan`, docs/dev/agent_game_plan.md "What is recorded") written."""
+        book = self.plan
+        drain = getattr(book, "drain_events", None)
+        if not callable(drain):
+            return
+        for ev in drain():
+            self.trail("plan", ev, "")
 
     def _new_game(self) -> None:
         """S-D: a decision after this seat's game ended, or from another TTS game id (the player started a new game
@@ -5361,7 +5443,8 @@ class Core:
         # the strategy layer's round card (switch on) and the hints (docs/dev/agent_hints.md): after the reply's facts
         hl = self._hint_lines(d, v)
         sl = (
-            (self._strategy_lines(d, v) if self.strategy else [])
+            self._sheet_lines(d, v)
+            + (self._strategy_lines(d, v) if self.strategy else [])
             + self._orientation_lines(d, v)
             + self._lookup_start_lines(d, v)
             + self._plan_lines(d, v)
@@ -5580,11 +5663,32 @@ class Core:
                 line += " " + str(extra).strip()
         return [line]
 
+    def _sheet_lines(self, d: dict, v: dict) -> list[str]:
+        """(2026-12-24) the Seeker's sheet (combos.py) in the seat's first decision reply of a game, for every agent
+        seat whatever its switches (the game plan, the lessons, the lookups): SHEET_HEAD, then the sheet; once a game
+        (carried with a re-paired connector of the same game: PLAN_STATE). Nothing for a Seeker with no sheet."""
+        if self.sheet_said or d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
+            return []
+        if not self.my_seeker:
+            return []
+        self.sheet_said = True
+        mod = _combos_module()
+        try:
+            text = mod.sheet(self.my_seeker) if mod is not None else None
+        except Exception:  # the sheet never breaks a reply: counted, shown nowhere
+            self._trigger_failed("combos")
+            return []
+        return [SHEET_HEAD, *str(text).split("\n")] if text else []
+
     def _plan_lines(self, d: dict, v: dict) -> list[str]:
-        """The game plan's and the lessons' lines (docs/dev/agent_game_plan.md; [] while both switches are off): the
-        start block once a game at the seat's first decision (its own starting list read then, in setup); the whole
-        game plan (Plan.shown_text) once a round at the round's first decision shown, only while a plan is written and
-        not in the start block's round; the lessons line once, in the game-over reply."""
+        """The game plan's and the lessons' lines (docs/dev/agent_game_plan.md; [] while both switches are off):
+        - the setup plan's start line once a game at the seat's first decision while the game is in setup (its own
+          starting list read then), or the table's planning step's line each time it is shown;
+        - the game plan's start line at the seat's first decision of R1 deploy (deploy_order / deploy_select);
+        - from R2, the round check (game_plan.check_block) at the seat's first decision of each round that is not a
+          reaction inside the enemy's activation (DEFER_AT);
+        - a Core made later in the game: one line while no game plan is written, no stop;
+        - the lessons' start line once, and their end line once in the game-over reply."""
         if not (self.plan_switch or self.lessons_switch):
             return []
         gp = _game_plan_module()
@@ -5598,45 +5702,86 @@ class Core:
         if d.get("status") != "decision" or not isinstance(v, dict) or v.get("phase") == "game_over":
             return []
         rnd = v.get("round")
-        if self.plan is not None and prompt_key(d) == gp.STEP_TYPE:
-            # (2026-12-23) the table's planning step: its line each time it is shown (the start block's place)
-            out = [gp.STEP_DONE_LINE if self.plan.complete() else gp.step_line(self.lessons_switch)]
+        book = self._book()
+        parts = self.plan_parts
+        if book is not None and prompt_key(d) == gp.STEP_TYPE:
+            # (2026-12-23) the table's planning step: its line each time it is shown (the setup plan's start line's
+            # place); the step is the setup plan's one stop
+            book.stops_said.add("setup")
+            out = [gp.SETUP_STEP_DONE_LINE if book.complete() else gp.setup_step_line(self.lessons_switch)]
             if not self.plan_started:
                 self.plan_started = True
                 self.plan_start_round = rnd
                 self._capture_own_list(v)
+                self._plan_start_row(rnd)
                 if self.lessons_switch:
                     out.append(gp.START_LESSONS)
             return out
+        out: list = []
         if not self.plan_started:
             self.plan_started = True
             self.plan_start_round = rnd
-            out = []
             self._capture_own_list(v)
-            if self.plan is not None:
-                if self._in_setup(v):
-                    out.append(gp.START_LINE)
+            if book is not None:
+                self._plan_start_row(rnd)
+                if self._in_setup(v) and self._past_first_decision(d, v):
+                    # fix round (review lifecycle #6): a Core first made after the seat's first decision of R1 setup
+                    # or deploy (a connector started again, nothing carried) cannot know a plan was not written: the
+                    # start lines as due, no first-act stop
+                    book.stops_said |= {"setup", "game"}
+                if rnd == 1 and v.get("phase") == "setup":
+                    if "setup" in parts and not book.written("setup"):
+                        out.append(gp.SETUP_START_LINE)
+                    else:
+                        book.stops_said.add("setup")
+                elif self._in_setup(v):
+                    book.stops_said.add("setup")  # first seen at deploy: the setup is over, the game plan comes
                 else:
                     # a Core made later in the game (a connector restart): no stop; one line while nothing is written
+                    self.plan_late = True
                     self.plan_stop_said = True
-                    if not self.plan.written():
-                        out.append(gp.LATE_LINE)
+                    book.stops_said |= {"setup", "game"}
+                    if "game" in parts and not book.written("game"):
+                        out.append(gp.GAME_LATE_LINE)
             if self.lessons_switch:
                 out.append(gp.START_LESSONS)
+        if book is None:
             return out
         if (
-            self.plan is not None
-            and self.plan.written()
-            and isinstance(rnd, int)
-            and rnd != self.plan_start_round
-            and rnd != self.plan_remind_round
+            "game" in parts
+            and not self.plan_game_said
+            and not self.plan_late
+            and rnd == 1
+            and str(d.get("type")) in gp.GAME_DECISIONS
         ):
-            self.plan_remind_round = rnd
-            # the whole game plan (a ten-game test: a reminder naming `plan` was read once in ten games); not a read
-            self.plan.shown += 1
-            self.trail("plan", {"event": "shown", "round": rnd}, "")
-            return self.plan.shown_text().split("\n")
-        return []
+            self.plan_game_said = True
+            if not book.written("game"):
+                out.append(gp.GAME_START_LINE)
+        if "check" in parts and book.check_due(rnd) and not (str(d.get("type")) in DEFER_AT and self._out_of_turn(d)):
+            try:
+                snap = gp.snapshot(v)
+                out += book.open_check(snap, rnd, self._plan_where()["decision"]).split("\n")
+            except Exception:  # the plan never breaks a reply: counted, shown nowhere
+                self._trigger_failed("game_plan")
+            self._plan_flush()
+        return out
+
+    def _plan_start_row(self, rnd) -> None:
+        """The trail's plan `start` row: the parts on (AGENT_BRIDGE_PLAN_PARTS) and the round, once a game."""
+        self.trail("plan", {"event": "start", "round": rnd, "decision": None, "parts": sorted(self.plan_parts)}, "")
+
+    @staticmethod
+    def _past_first_decision(d: dict, v: dict) -> bool:
+        """Is decision d (R1 setup or deploy) later than the seat's first decision of the game? Every seat's first is
+        the table's planning step or its first terrain placement (piece 1 for the seat that won the terrain roll,
+        piece 2 for the other); any later prompt, and every deploy prompt, is past it."""
+        if v.get("phase") != "setup":
+            return True
+        k = str(prompt_key(d) or d.get("type") or "")
+        if k == "agent_plan":
+            return False
+        m = re.match(r"^turn:placement:terrain_(\d+)$", k)
+        return not (m and int(m.group(1)) <= 2)
 
     @staticmethod
     def _in_setup(v: dict) -> bool:
@@ -7893,7 +8038,7 @@ class Core:
             gp = _game_plan_module()
             if self.plan is not None and gp is not None and prompt_key(d) == gp.STEP_TYPE:
                 # (2026-12-23 fix round) the table's planning step is answered by planning, never by an act
-                return gp.STEP_DONE_LINE if self.plan.complete() else gp.step_line(self.lessons_switch)
+                return gp.SETUP_STEP_DONE_LINE if self._book().complete() else gp.setup_step_line(self.lessons_switch)
             return (
                 f"DECISION #{self._shown_no(d)} {d.get('type')} is the one your last reply showed, unchanged ('state brief' "
                 "shows it again); answer it with act"
@@ -7935,7 +8080,399 @@ class Core:
         step says that step was not sent."""
         return str(err).replace("nothing was sent", "this step was not sent") if sent else str(err)
 
-    def _match(self, step, d: dict, first: bool) -> tuple[str | None, object | None, str | None]:
+    def _match(self, step, d: dict, first: bool, gate: bool = True) -> tuple[str | None, object | None, str | None]:
+        """_match_core, then (2026-12-24) the game plan's rules (docs/dev/agent_game_plan.md "Plan rules"): a step
+        that breaks one is stopped once per rule per round before it is sent ('!' does not skip that stop); the same
+        step sent again goes through (rule_override), a later breach that round is sent with a one-line event
+        (rule_again). A seat with no rule written matches exactly as before. `gate` False (fix round: a probe of a
+        step that is not about to be sent, the look-ahead at a new prompt and the paused plan's resume check): the
+        matching only; the rules are judged once, when the step is matched to be sent."""
+        if getattr(self, "_rule_busy", False) or self.plan is None:
+            return self._match_core(step, d, first)
+        if not gate:
+            self._rule_busy = True
+            try:
+                return self._match_core(step, d, first)
+            finally:
+                self._rule_busy = False
+        self._rule_busy = True
+        self._rule_land = None
+        self._rule_cost = 0
+        # fix round (review rules #1): what the matching queues for this step (the later legs of 'move toward X all'
+        # or a 'move to reach' Dash leg, its event lines, the target and card picks) is dropped when a rule stops it:
+        # nothing of a step that was not sent reaches a later act
+        n_ev = len(self.events)
+        pick0 = getattr(self, "_pick_card", None)
+        try:
+            code, value, err = self._match_core(step, d, first)
+            try:
+                stop = self._rule_gate(step, d, code, err)
+            except StepUnavailable:
+                stop = None
+            except Exception:  # a rule check never breaks a step: counted, the step goes on as matched
+                self._trigger_failed("plan_rules")
+                stop = None
+        finally:
+            self._rule_busy = False
+            self._rule_land = None
+        if stop:
+            del self.events[n_ev:]
+            self._extra_steps = []
+            self._want_target = None
+            self._pick_card = pick0
+            self._rule_cost = 0
+            return None, None, stop
+        return code, value, err
+
+    # ---------------------------------------------------------------------------------- the plan rules' facts
+    def _rule_list(self) -> list:
+        """[(n, plan_rules.Rule)] in force (the setup plan's bid rule is n 0), [] while the rules part is off."""
+        book = self._book()
+        if book is None or "rules" not in self.plan_parts:
+            return []
+        return [(r["n"], r["rule"]) for r in book.rules() if r.get("rule") is not None]
+
+    def _rule_hits(self, facts: dict, rules: list | None = None) -> list:
+        """plan_rules.check_all over `rules` (default: the rules in force): [(n, rule, violation)]."""
+        pr = _plan_rules_module()
+        rules = self._rule_list() if rules is None else rules
+        if pr is None or not rules or not facts:
+            return []
+        return pr.check_all(rules, facts, self.view_now if isinstance(self.view_now, dict) else {})
+
+    def _rule_verdict(self, hits: list, facts: dict, step: str, step_no, landing: str | None = None) -> str | None:
+        """The nudge, once per rule per round (plan_rules.Nudges, kept as PLAN_STATE's plan_nudges; keyed on the
+        rule's own text, so a rule renumbered by `plan rule <n> off` or a new rule in its place is a rule of its own):
+        the rules this step breaks for the first time this round stop it (the stop's text, after "STOPPED at step N
+        (...): "); a resend of the stopped step (or another step at the same decision) is an override, any other later
+        breach a rule_again with its one-line event. None: the step goes. `landing`: the landing stop that refuses the
+        step as well (its '!' is the one instruction)."""
+        pr = _plan_rules_module()
+        book = self._book()
+        nd = pr.Nudges.from_dict(self.plan_nudges)
+        rnd = facts.get("round") if isinstance(facts.get("round"), int) else (self.round_now or 0)
+        dno = self._plan_where()["decision"]
+        stops, agains = [], []
+        for h in hits:
+            how = nd.decide(rnd, h[0], step=step, decision=dno, step_no=step_no, key=h[1].text)
+            (stops if how == "stop" else agains).append(h)
+        self.plan_nudges = nd.to_dict()
+        if stops:
+            for n, r, viol in stops:
+                book.note_nudge(
+                    rnd,
+                    n,
+                    form=r.form,
+                    step=step,
+                    decision=dno,
+                    step_no=step_no,
+                    text=r.text,
+                    unit=viol.unit,
+                    kind=facts.get("kind"),
+                    facts=viol.facts,
+                )
+            self._plan_flush()
+            return pr.stop_text(stops, step_no if getattr(self, "_plan_sent", False) else None, landing=landing)
+        # (a step a landing stop refuses comes here only with rules it breaks for the first time: _rule_gate)
+        for n, r, _viol in agains:
+            info = nd.again_info(rnd, n, step, dno, key=r.text) or {}
+            # fix round 2 (verify #4): one override per nudge: a stop already overridden (a second rule of the same
+            # text, the act's next step breaking it too) is a breach again
+            rec = nd._stops.get(nd._key(rnd, n, r.text))
+            if info.get("override") and rec is not None and not rec.get("overridden"):
+                rec["overridden"] = True
+                book.note_override(
+                    rnd,
+                    n,
+                    step=step,
+                    dno=dno,
+                    same_step=bool(info.get("same_step")),
+                    nudge_decision=info.get("nudge_decision"),
+                    text=r.text,
+                )
+            else:
+                book._event("rule_again", rnd, dno, n=n, step=step)
+                self.events.append(pr.again_text(n, step))
+        self.plan_nudges = nd.to_dict()
+        self._plan_flush()
+        return None
+
+    @staticmethod
+    def _rule_step_words(step) -> str:
+        if isinstance(step, str):
+            return step.strip()
+        if isinstance(step, dict):
+            return ", ".join(f"{k} {v}" for k, v in step.items())
+        return str(step)
+
+    def _rule_gate(self, step, d: dict, code, err) -> str | None:
+        """The rule stop's text for this matched step, or None (no rule, nothing broken, the nudge said already). A
+        step the matching refused is judged only when a landing stop refused it (the rule is said first)."""
+        rules = self._rule_list()
+        if str(d.get("type") or "") != "setup_bid":
+            # the setup plan's `bid: max N` (rule 0) is the setup bid's ceiling, not the initiative bids'
+            rules = [(n, r) for n, r in rules if n != 0]
+        if not rules:
+            return None
+        land = self._rule_land
+        if err and not (land and land.get("stopped")):
+            return None
+        facts = self._step_facts(step, d, code, land, rules)
+        if not facts:
+            return None
+        ff = facts.pop("_focus", None)
+        hits = self._rule_hits(facts, rules)
+        if isinstance(ff, dict):
+            # a step that spends the unit's last AP also ends its activation: form 7 judges that end
+            seen = {h[0] for h in hits}
+            hits += [h for h in self._rule_hits(ff, rules) if h[1].form == 7 and h[0] not in seen]
+        if err:
+            # fix round (review rules #3): a step a landing stop refuses is not sent, so no rule is overridden or
+            # broken "again" by it; a rule it breaks for the first time this round is said with the landing's stop
+            # (one stop, one instruction: the landing's '!'), and the '!' resend is then the rule's override
+            nd = _plan_rules_module().Nudges.from_dict(self.plan_nudges)
+            rnd = facts.get("round") if isinstance(facts.get("round"), int) else (self.round_now or 0)
+            hits = [h for h in hits if nd.stopped(rnd, h[0], key=h[1].text) is None]
+            if not hits:
+                return None
+            txt = self._rule_verdict(hits, facts, self._rule_step_words(step), getattr(self, "_step_no", None), err)
+            return txt or None
+        txt = self._rule_verdict(hits, facts, self._rule_step_words(step), getattr(self, "_step_no", None))
+        if txt:
+            return txt
+        if facts.get("kind") in ("stage", "cast", "item") and isinstance(facts.get("cost"), int | float):
+            # counted once the step is sent (_act_run): a step matched and then not sent spends no echo
+            self._rule_cost = facts["cost"]
+        return None
+
+    def _step_facts(self, step, d: dict, code, land, rules: list) -> dict | None:
+        """The step's facts for plan_rules.check (plan_rules' StepFacts): from the landing a check reply gave (a typed
+        move, a toward, a reach, a typed place), else from the option the step resolved to (a stage, a cast, an
+        item, a payment with health, a bid, a relic claim, a charge or move row, an 'end')."""
+        pr = _plan_rules_module()
+        if pr is None:
+            return None
+        ty = str(d.get("type") or "")
+        rnd = d.get("round") or self.round_now
+        words = self._rule_step_words(step)
+        no = getattr(self, "_step_no", None)
+        unit = d.get("unit")
+        o = next((x for x in d.get("options") or [] if code is not None and x.get("code") == code), None)
+        f = None
+        if land is not None:
+            q = land["q"]
+            if land["kind"] == "place":
+                card = land.get("card")
+                f = {
+                    "kind": "place",
+                    "step": words,
+                    "x": land.get("x"),
+                    "z": land.get("z"),
+                    "card": card,
+                    "seeker": bool(card) and card in SEEKER_CARDS and card not in SEEKER_LEGACIES,
+                }
+                for k in ("exposed", "exposure", "stops", "kill_now", "kill_next"):
+                    if q.get(k) is not None:
+                        f[k] = q[k]
+            elif land["kind"] == "charge":
+                f = pr.charge_facts(q, land.get("unit"), step=words, step_no=no, round_no=rnd)
+            else:
+                f = pr.move_facts(q, land.get("unit"), step=words, step_no=no, round_no=rnd)
+                if getattr(self, "_melee_next", None) and self._melee_after_move(land.get("unit")):
+                    f["melee_landing"] = True
+                if q.get("rerouted"):
+                    f["rerouted"] = True
+        elif o is not None:
+            kind = str(o.get("kind") or "")
+            lab = str(o.get("label") or "")
+            low = lab.lower()
+            echo = (self.echo_now or 0) - getattr(self, "_act_spent", 0) if _number(self.echo_now) else None
+            if ty == "soul_sacrifice":
+                f = pr.sacrifice_facts(lab, step=words, step_no=no, round_no=rnd)
+            elif ty in ("setup_bid", "initiative_bid_challenger", "initiative_bid_holder"):
+                f = pr.bid_facts(o, step=words, step_no=no, round_no=rnd)
+            elif ty == "relic_claim":
+                f = pr.claim_facts(o, d.get("options") or [], step=words, step_no=no, round_no=rnd)
+            elif ty == "deploy_select" and low.startswith("stage"):
+                f = pr.stage_facts(o, echo, step=words, step_no=no, round_no=rnd)
+            elif kind == "charge" and o.get("x") is not None:
+                f = pr.charge_facts(o, unit, step=words, step_no=no, round_no=rnd)
+            elif kind == "move" and o.get("x") is not None:
+                f = pr.move_facts(o, unit, step=words, step_no=no, round_no=rnd)
+            elif kind in ("spell", "swift", "cast") or low.startswith("cast "):
+                f = {
+                    "kind": "cast",
+                    "step": words,
+                    "step_no": no,
+                    "round": rnd,
+                    "card": o.get("card"),
+                    "echo": echo,
+                    "cost": pr.label_cost(lab),
+                    "what": lab,
+                }
+            elif kind in ("item", "equip") or ty == "deploy_equip_select":
+                f = {
+                    "kind": "item",
+                    "step": words,
+                    "step_no": no,
+                    "round": rnd,
+                    "card": o.get("card"),
+                    "echo": echo,
+                    "cost": pr.label_cost(lab),
+                    "what": lab,
+                }
+            elif (kind == "end" or low.startswith("end")) and ty == "action_choose_action" and unit:
+                f = pr.end_facts(
+                    [str(unit)], self._focus_offers(d, str(unit)), step=words, step_no=no, round_no=rnd,
+                    focus_done=self._focus_done(d),
+                )  # fmt: skip
+            elif ty == "deploy_place" and o.get("x") is not None and any(r.form in (4, 5, 6) for _, r in rules):
+                card = self._place_card(o) if hasattr(self, "_place_card") else o.get("card")
+                q = self._step_query("check_place", target=[o["x"], o["z"]], **({"name": card} if card else {}))
+                q = q if isinstance(q, dict) else {}
+                f = {
+                    "kind": "place",
+                    "step": words,
+                    "x": o["x"],
+                    "z": o["z"],
+                    "card": card,
+                    "seeker": bool(card) and card in SEEKER_CARDS and card not in SEEKER_LEGACIES,
+                }
+                for k in ("exposed", "exposure", "stops"):
+                    if q.get(k) is not None:
+                        f[k] = q[k]
+        if ty == "action_choose_action" and unit and any(r.form == 7 for _, r in rules):
+            f = self._focus_facts(f, step, d, o, land, words, no, rnd)
+        if f is None:
+            return None
+        f.setdefault("round", rnd)
+        f.setdefault("step", words)
+        if no is not None:
+            f.setdefault("step_no", no)
+        f["out_of_turn"] = self._out_of_turn(d)
+        self._rule_landing_facts(f, rules)
+        return f
+
+    # fix round (review rules #5): a focus rule (form 7) is judged when the activation ENDS ('end', or a step that
+    # spends the unit's last AP) or when it goes for another enemy, never at the activation's start: an act often
+    # holds only part of the activation, and the menu (not the unit choice) has the codes of its attacks
+    _FOCUS_KINDS = ("attack", "charge", "skill", "spell", "swift", "cast")
+    _FOCUS_STEP = re.compile(r"^\s*(?:attack|charge|skill|cast|spell|shoot)\b", re.I)
+
+    def _focus_targets(self, step, o) -> list:
+        """The enemies a step attacks: its option's E-code `target` (an attack / charge / skill / cast), else the
+        E-codes a typed 'attack | charge | skill | cast ... E2' names."""
+        tgt = str((o or {}).get("target") or "")
+        if (o or {}).get("kind") in self._FOCUS_KINDS and re.match(r"^E\d+$", tgt, re.I):
+            return [tgt.upper()]
+        if isinstance(step, str) and self._FOCUS_STEP.match(step):
+            return [c.upper() for c in re.findall(r"\b(E\d+)\b", step, re.I)]
+        return []
+
+    def _focus_done(self, d: dict) -> list:
+        """The enemies the unit of menu d attacked in this activation (kept across acts: _note_focus)."""
+        fa = getattr(self, "_focus_act", None) or {}
+        key = (d.get("round") or self.round_now, str(d.get("unit")))
+        return sorted(fa.get("hit") or []) if fa.get("key") == key else []
+
+    def _note_focus(self, d: dict, step, o) -> None:
+        """After a step sent at the unit's menu: the enemies it attacked, for form 7 (one activation per unit and
+        round; a new one starts empty)."""
+        if d.get("type") != "action_choose_action" or not d.get("unit"):
+            return
+        key = (d.get("round") or self.round_now, str(d.get("unit")))
+        fa = getattr(self, "_focus_act", None)
+        if not isinstance(fa, dict) or fa.get("key") != key:
+            fa = self._focus_act = {"key": key, "hit": set()}
+        fa["hit"].update(self._focus_targets(step, o))
+
+    def _focus_offers(self, d: dict, unit: str) -> list:
+        """Form 7's offers at menu d: the menu's own attacks (always current), and the BEST SHOTS rows of this unit
+        while d is the act's first decision (the view they were read from) and the unit has the AP for them (one
+        for a shot now, two for a move and a shot or a charge)."""
+        pr = _plan_rules_module()
+        shots = []
+        if d is self.cur:
+            ap = d.get("ap")
+            for s in (self.best_shots or {}).get("shots") or []:
+                if not isinstance(s, dict) or str(s.get("unit")) != unit:
+                    continue
+                need = 1 if str(s.get("via") or "now") == "now" else 2
+                if not _number(ap) or ap >= need:
+                    shots.append(s)
+        return pr.offers_from(d.get("options") or [], shots, unit)
+
+    def _focus_facts(self, f, step, d: dict, o, land, words, no, rnd):
+        """The form-7 facts of a step at the unit's menu: `attacks` on a step that goes for an enemy, or the 'end'
+        facts of a step that spends the unit's last AP (put under `_focus` beside the step's own facts)."""
+        pr = _plan_rules_module()
+        unit = str(d.get("unit"))
+        if f is not None and f.get("kind") == "end":
+            return f
+        tg = self._focus_targets(step, o)
+        offers = self._focus_offers(d, unit)
+        done = self._focus_done(d)
+        if tg:
+            f = dict(f) if f is not None else {"kind": "attack", "step": words, "unit": unit}
+            f.setdefault("unit", unit)
+            f.update(attacks=tg[-1], offers=offers, focus_done=done)
+            return f
+        cost = (o or {}).get("ap") if o is not None else (1 if land is not None else None)
+        ap = d.get("ap")
+        if _number(ap) and _number(cost) and cost > 0 and cost >= ap:
+            ff = pr.end_facts([unit], offers, step=words, step_no=no, round_no=rnd, focus_done=done, last_ap=True)
+            ff["out_of_turn"] = self._out_of_turn(d)
+            if f is None:
+                return ff
+            f = dict(f)
+            f["_focus"] = ff
+        return f
+
+    def _melee_after_move(self, unit) -> bool:
+        """(fix round, review rules #4) is the plan's next step, after this move, a melee attack? A skill that is the
+        unit's own melee attack and a 'move to reach E2 melee' leg are; a plain 'attack E2' is the unit's own attack,
+        a shot when the unit has a range (the view's `rng` above 0: a ranged unit that moves and shoots lands where
+        it shoots from, not as a charge). A unit the view does not show keeps the melee reading."""
+        nx = self._plan_after[0] if getattr(self, "_plan_after", None) else ""
+        if not (isinstance(nx, str) and re.match(r"^\s*attack\s+[me]\d+\b", nx, re.I)):
+            return True
+        u = (self.units_now or {}).get(str(unit)) if unit else None
+        rng = u.get("rng") if isinstance(u, dict) else None
+        return not (_number(rng) and rng > 0)
+
+    def _rule_landing_facts(self, f: dict, rules: list) -> None:
+        """The Lua rule_facts at a landing (the other own units' rim distances, those within the rule's N inches,
+        `exposed`, the kill figures), asked only while a rule of forms 3 to 6 is written and the facts lack them."""
+        if f.get("kind") not in ("move", "charge") or not f.get("unit") or f.get("x") is None:
+            return
+        pr = _plan_rules_module()
+        view = self.view_now if isinstance(self.view_now, dict) else {}
+        # fix round (review rules #8): only the rules whose subject is this unit (the spec: the rule's subject only)
+        forms = [r for _, r in rules if r.form in (3, 4, 5, 6) and pr._subject_hits(r.subject, f, view)]
+        if not forms:
+            return
+        need = any(r.form in (3, 6) for r in forms) or (
+            (f.get("kind") == "charge" or f.get("rerouted")) and f.get("exposed") is None
+        )
+        if not need:
+            return
+        within = next((r.n for r in forms if r.form == 3), None)
+        if within is None:
+            within = next((r.n for r in forms if r.form == 6 and r.n is not None), 3)
+        q = self._step_query("rule_facts", unit=str(f["unit"]), target=[f["x"], f["z"]], max=float(within or 3))
+        if not isinstance(q, dict) or q.get("error"):
+            return
+        al, aw = q.get("allies") or {}, q.get("allies_within") or {}
+        f["allies"] = al if isinstance(al, dict) else {}
+        f["allies_within"] = aw if isinstance(aw, dict) else {}
+        f["within"] = q.get("within", within)
+        # fix round (review lua #1): `no_next_round` with the kill figures (form 5 never stops on a next round that is
+        # not played); a figure the Lua side could not read is missing, and a missing figure stops nothing
+        for k in ("exposed", "kill_now", "kill_next", "no_next_round"):
+            if f.get(k) is None and q.get(k) is not None:
+                f[k] = q[k]
+
+    def _match_core(self, step, d: dict, first: bool) -> tuple[str | None, object | None, str | None]:
         """(option code, raw value, error) for one plan step at decision d (_match_step), then round 9's stop on a
         listed option the bridge flagged (a charge or move option's `stops`: the landing's Overwatch, Hazardous
         terrain), whatever named it (its code, its label, a 'charge E2' step); '!' overrides."""
@@ -9702,7 +10239,22 @@ class Core:
                 if st and not force
                 else f"({txt}: stopped once this round already, so sent)"
             )
-        return self._stops_said_text(q, unit, force, tail, st, ow)
+        said = self._stops_said_text(q, unit, force, tail, st, ow)
+        self._note_landing(q, unit, bool(said))
+        return said
+
+    def _note_landing(self, q: dict, unit, stopped: bool) -> None:
+        """(2026-12-24) the landing a move / toward / reach check (or a listed charge or move row) judged: the plan
+        rules read it after the step is matched (_rule_gate). Only while a plan book is kept."""
+        if self.plan is None or not isinstance(q, dict):
+            return
+        if q.get("code") is not None and q.get("label") is not None:
+            kind = q.get("kind")
+            if kind not in ("charge", "move"):
+                return
+        else:
+            kind = "move"
+        self._rule_land = {"q": q, "unit": unit, "kind": kind, "stopped": stopped}
 
     def _stops_rest(self, q: dict, unit, st: list, extra: list | None) -> list:
         """The stops of a landing beside the Lua `stops` (_stops): leaving an engagement, the last denier, `extra`."""
@@ -9939,6 +10491,14 @@ class Core:
             return None
         if q.get("around"):
             a = q["around"]
+            land = getattr(self, "_rule_land", None)
+            if isinstance(land, dict) and isinstance(land.get("q"), dict):
+                # fix round (review rules #8): the plan rules judge the route taken: the way round, which takes no
+                # Hazardous damage and lands at its own point (its facts are read there: rule_facts)
+                drop = ("hazard", "hp", "exposed", "exposure", "kill_now", "kill_next", "no_next_round", "stops")
+                q2 = {k: v for k, v in land["q"].items() if k not in drop}
+                q2.update(x=a["x"], z=a["z"], rerouted=True)
+                self._rule_land = dict(land, q=q2)
             self.events.append(
                 f"(the path to ({_num(x)},{_num(z)}) crosses Hazardous {h}; going around to ({_num(a['x'])},"
                 f"{_num(a['z'])}) instead)"
@@ -9972,6 +10532,22 @@ class Core:
         return None
 
     def _place_check(self, x: float, z: float, card, force: bool) -> str | None:
+        """_place_check_core, then (2026-12-24) the point's facts kept for the plan rules (_rule_gate)."""
+        self._place_q = None
+        out = self._place_check_core(x, z, card, force)
+        if self.plan is not None:
+            self._rule_land = {
+                "q": self._place_q or {},
+                "kind": "place",
+                "x": x,
+                "z": z,
+                "card": card,
+                "unit": None,
+                "stopped": bool(out),
+            }
+        return out
+
+    def _place_check_core(self, x: float, z: float, card, force: bool) -> str | None:
         """A hand-typed deploy point (round 9: Hazardous terrain stops). Round 15 (review12a A5, the losing deploy:
         no fact at an explicit 'place X,Z'): the Lua check_place (asked with the staged card's `name`) facts there
         (`facts`: engaged on landing, the enemy units that can attack it before it acts, what its defeat gives the
@@ -9982,6 +10558,7 @@ class Core:
             q = self._step_query("check_place", target=[x, z], **({"name": card} if card else {})) or {}
         except (BadValue, ValueError):
             q = {}
+        self._place_q = q if isinstance(q, dict) else {}
         f = q.get("facts")
         facts = "; ".join(str(x0) for x0 in f) if isinstance(f, list) else str(f or "")
         why = q.get("refused") if isinstance(q.get("refused"), str) else None
@@ -10525,7 +11102,95 @@ class Core:
             self._step_card = None
 
     def _act(self, plan) -> str:
-        """Run `plan` (a list of steps, or one step) on the current decision; see the module doc."""
+        """Run `plan` (a list of steps, or one step) on the current decision; see the module doc. With the game plan
+        on (docs/dev/agent_game_plan.md): the act's leading plan forms ("plan keep", "plan amend <field>: <text>",
+        "plan rule <n>: <rule>", "plan rule <n> off", "plan setup ...", "plan game ...") are applied first, each with
+        its reply line; then the plan's stops before anything is sent (the planning step, the first act's one stop
+        per plan kind, the round check's one stop); then the steps (a focus rule is judged at the step that ends the
+        activation or goes for another enemy: _focus_facts)."""
+        if not isinstance(plan, list):
+            plan = [plan]
+        self._act_spent = 0
+        book = self._book()
+        gp = _game_plan_module()
+        if book is None or gp is None or self.cur is None or self.cur.get("status") != "decision":
+            return self._act_run(plan)
+        pre, rest = gp.split_plan_steps(plan)
+        done = [self._plan_apply_ok(str(s), in_act=True) for s in pre]
+        lines = [r for _ok, r in done]
+        if pre and not rest:
+            return "\n".join(lines)
+        if not all(ok for ok, _r in done):
+            # fix round (review drift #1, lifecycle #2): a refused plan step answers nothing, and the act's game
+            # steps are not sent (the pilot meant the plan step to come first). Fix round 2 (verify #5): that reply
+            # says the act may go without the step, so it is the round check's one stop: the act sent again without
+            # it is the implicit keep
+            if book.check_open():
+                book.check_stopped = book.check.get("round")
+            return "\n".join([*lines, gp.PLAN_STEP_REFUSED])
+        # an accepted plan step closed an open check itself (keep, amend, rule, rule off, a new game plan): the gate
+        # reads the check's own state
+        stop, notes = self._plan_act_stop(rest, has_answer=False)
+        if stop:
+            return "\n".join([*lines, stop])
+        out = self._act_run(rest)
+        lead = [*lines, *notes]
+        return "\n".join([*lead, out]) if lead else out
+
+    def _plan_act_stop(self, plan: list, has_answer: bool) -> tuple[str | None, list]:
+        """The game plan's stops before an act sends anything: (the stop's text, or None; lines to put first in the
+        act's reply). The table's planning step (no act answers it); the first act's ONE stop per plan kind while
+        that plan is not written (the setup plan in setup, the game plan at the first R1 deploy decision; a forced
+        step, '!' or force: true, goes through); the round check's ONE stop a round for an act without a plan answer
+        (the same act again goes through as an implicit keep). A focus rule (form 7) is judged at the step that ends
+        the activation or goes for another enemy (_focus_facts), not here."""
+        gp = _game_plan_module()
+        book = self._book()
+        d = self.cur
+        if prompt_key(d) == gp.STEP_TYPE and not getattr(self, "_plan_skip", False):
+            # (2026-12-23) the table's planning step: no act answers it (the game starts once the setup plan is stored,
+            # or on `plan skip`); nothing is sent
+            self.trail("plan", {"event": "step_act_stop", **self._plan_where()}, "")
+            return (gp.SETUP_STEP_DONE_LINE if book.complete() else gp.SETUP_STEP_ACT_STOP), []
+        where = self._plan_where()
+        v = self.view_now if isinstance(self.view_now, dict) else {}
+        rnd = d.get("round") or v.get("round") or self.round_now
+        parts = self.plan_parts
+        forced = any(
+            (isinstance(s, str) and s.rstrip().endswith("!")) or (isinstance(s, dict) and s.get("force") is True)
+            for s in plan
+        )
+        kind = None
+        if not self.plan_late and rnd == 1:
+            if v.get("phase") == "setup" and "setup" in parts:
+                kind = "setup"
+            elif str(d.get("type")) in gp.GAME_DECISIONS and "game" in parts:
+                kind = "game"
+        if kind == "setup":
+            self.plan_stop_said = True
+        if kind and kind not in book.stops_said:
+            if forced or book.written(kind):
+                book.stops_said.add(kind)
+            else:
+                msg = book.first_act_stop(kind)
+                if msg:
+                    self.plan_first_stop = True
+                    self.trail("plan", {"event": "first_act_stop", "kind": kind, **where}, "")
+                    return msg, []
+        notes: list = []
+        if "check" in parts:
+            implicit0 = book.keeps.get("implicit", 0)
+            msg = book.act_gate(where["round"], where["decision"], has_answer=has_answer)
+            if msg:
+                self.trail("plan", {"event": "check_stop", **where}, "")
+                return msg, []
+            if book.keeps.get("implicit", 0) > implicit0:
+                notes.append(gp.CHECK_IMPLICIT)
+            self._plan_flush()
+        return None, notes
+
+    def _act_run(self, plan: list) -> str:
+        """The act's steps on the current decision (_act did the game plan's part)."""
         if self.cur is None or self.cur.get("status") != "decision":
             pp = self.paused_plan
             if pp is not None and self.cur is not None and self.cur.get("status") == "waiting":
@@ -10550,28 +11215,6 @@ class Core:
             return "No decision is pending: call wait_for_turn first (CLI: wait)."
         if not isinstance(plan, list):
             plan = [plan]
-        if (
-            self.plan is not None
-            and prompt_key(self.cur) == _game_plan_module().STEP_TYPE
-            and not getattr(self, "_plan_skip", False)
-        ):
-            # (2026-12-23) the table's planning step: no act answers it (the game starts once the plan is stored, or on
-            # `plan skip`); nothing is sent
-            gp = _game_plan_module()
-            self.trail("plan", {"event": "step_act_stop", **self._plan_where()}, "")
-            return gp.STEP_DONE_LINE if self.plan.complete() else gp.STEP_ACT_STOP
-        if self.plan is not None and not self.plan_stop_said:
-            # the game plan (switch on): the game's first act while no plan is written is stopped ONCE; a second send
-            # goes through (the agent stays free), and so does a forced step ('!', a dict step's force: true)
-            self.plan_stop_said = True
-            forced = any(
-                (isinstance(s, str) and s.rstrip().endswith("!")) or (isinstance(s, dict) and s.get("force") is True)
-                for s in plan
-            )
-            if not self.plan.written() and not forced:
-                self.plan_first_stop = True
-                self.trail("plan", {"event": "first_act_stop", **self._plan_where()}, "")
-                return _game_plan_module().FIRST_ACT_STOP
         t_act = time.monotonic()
         self.stats["acts"] += 1
         self._pick_card = None
@@ -10695,6 +11338,7 @@ class Core:
             self._want_target = None
             n_m = len(self.events)  # (round 5, L4) the step's own plan lines start here
             self._plan_sent = sent  # faults7 review P4: the last view's echo and hand may be stale after a sent step
+            self._step_no = i + 1  # (2026-12-24) a plan rule's stop names the step
             self._plan_after = [x for x in plan[i + 1 :]]  # faults of runs 10-11 (item 14): the steps after this one
             self._plan_rest = self._plan_after  # S292 fix round (C4): read by the CLOSED IN stop only
             code, value, err = self._match(step, d, first=(i == 0 and d is self.cur) or chain)
@@ -10791,6 +11435,16 @@ class Core:
                 stop = f"REFUSED at step {i + 1} ({step!r}): {self._unsent(f'{e}; nothing was sent', sent)}"
                 break
             sent = True
+            if not r.get("refused"):
+                # (fix round, review rules #2) the echo a sent stage / cast / item spends, for the next step's form 1
+                self._act_spent = getattr(self, "_act_spent", 0) + (getattr(self, "_rule_cost", 0) or 0)
+                if self.plan_nudges:
+                    # a step went: a stop made before it is no longer the one a resend overrides
+                    pr = _plan_rules_module()
+                    nd = pr.Nudges.from_dict(self.plan_nudges)
+                    nd.sent()
+                    self.plan_nudges = nd.to_dict()
+            self._rule_cost = 0
             nx0 = r.get("next") or {}
             if (
                 value is not None
@@ -10836,6 +11490,8 @@ class Core:
             else:
                 said += self._free_move_note(d, code, value, r, nx0)
                 so = next((x for x in d.get("options") or [] if code is not None and x.get("code") == code), {})
+                if self.plan is not None:
+                    self._note_focus(d, step, so)  # form 7: the enemies this activation attacked
                 if d.get("type") == "action_choose_action" and so.get("kind") == "skill" and so.get("skill"):
                     # faults7 #41: the skill this unit used this activation (a later step naming it again is told so)
                     sk = str(so["skill"])
@@ -11174,7 +11830,10 @@ class Core:
                     )
                     break
                 self._plan_rest = list(plan[i + 1 :])  # S292 fix round (C4): the steps after this one
-                c3, v3, e3 = self._match(plan[i], d, first=self._chain_ok(plan, i, d, prev_type))
+                # fix round (review rules #2): a look-ahead, not the send (the step is matched again, gated, at the
+                # loop's top): its matching side effects are dropped
+                c3, v3, e3 = self._match(plan[i], d, first=self._chain_ok(plan, i, d, prev_type), gate=False)
+                self._extra_steps, self._want_target = [], None
                 self._plan_rest = None
                 takes_value = d.get("type") == "deploy_place" or TARGET_PROMPTS.search(str(d.get("type")))
                 if e3 or (c3 is None and not (v3 is not None and takes_value)):
@@ -11182,7 +11841,10 @@ class Core:
                     if nn:
                         # round 12b: this step's optional prompt did not open: the plan goes on when nothing is left
                         # or the step after it answers this prompt by name
-                        c4, v4, e4 = (None, None, "") if i + 1 >= len(plan) else self._match(plan[i + 1], d, False)
+                        c4, v4, e4 = (
+                            (None, None, "") if i + 1 >= len(plan) else self._match(plan[i + 1], d, False, gate=False)
+                        )
+                        self._extra_steps, self._want_target = [], None
                         if i + 1 >= len(plan) or not (e4 or (c4 is None and not (v4 is not None and takes_value))):
                             log.append(f"step {i + 1} {plan[i]!r} not needed: {nn} did not open")
                             i += 1
@@ -12191,7 +12853,7 @@ class Core:
         if am and ty == "action_choose_action" and str(d.get("unit")).upper() == am.group(1).upper():
             return None
         try:
-            c, v, e = self._match(step, d, False)
+            c, v, e = self._match(step, d, False, gate=False)  # a check: the resumed act matches it again, gated
         except Exception as ex:  # noqa: BLE001 (a check that fails drops the plan; the decision is shown as usual)
             c, v, e = None, None, f"the bridge could not work it out ({type(ex).__name__})"
         self._extra_steps, self._want_target = [], None  # this check's own side effects (the act matches it again)
@@ -12896,29 +13558,40 @@ class Core:
         """`threats` and `combos` by form (docs/dev/agent_lookups.md), every call counted per form and outcome. The
         old answers stay exactly as they were, switch on or off: bare `threats`, `threats <enemy unit>`, `combos
         <unit>`. With the switch on: `threats deck` the enemy's profile by class; `threats <own unit>` the class view
-        of that unit this round, then its old answer; bare `threats` ends with one line naming `threats deck`; bare
-        `combos` the seat's sheet (combos.py), the old answer when there is none. The lookups read the last view the
-        bridge rendered and the `deck enemy` answer: no other game query. An error is counted (trigger_failures, the
+        of that unit this round, then its old answer; bare `threats` ends with one line naming `threats deck`.
+        (2026-12-24) `combos sheet`, switch on or off: the seat's sheet (combos.py); bare `combos` the sheet while on
+        (the old answer when there is none) and the game side's old answer (the active unit's verbs) while off, as
+        before the plan rework (fix round, review drift #2: the 72 baseline games used it). The lookups read the last view the bridge rendered and the `deck enemy` answer: no other game query. An error is counted (trigger_failures, the
         form's `failed`) and answered as the switch off does."""
         old_err = re.compile(rf"^{re.escape(name)}: ")
         if name == "combos":
-            if args:
+            sheet_form = bool(args) and str(args[0]).strip().lower() == "sheet" and len(args) == 1
+            if args and not sheet_form:
                 out = self._old_helper(name, *args)
                 self._count_lookup("combos <unit>", "refused" if old_err.match(out) else "answered")
                 return out
-            if self.lookups:
-                mod = _combos_module()
-                try:
-                    text = mod.sheet(self.my_seeker) if mod is not None and self.my_seeker else None
-                except Exception:  # the sheet's module never breaks a reply: counted, the game side's answer instead
-                    self._trigger_failed("combos")
-                    self._count_lookup("combos", "failed")
-                    return self._old_helper(name)
-                if text:
-                    self._count_lookup("combos", "answered")
-                    return str(text)
+            form = "combos sheet" if sheet_form else "combos"
+            if not sheet_form and not self.lookups:
+                # bare `combos` with the lookups off: the game side's answer, exactly as before
+                out = self._old_helper(name)
+                self._count_lookup(form, "refused" if old_err.match(out) else "answered")
+                return out
+            # `combos sheet` (any seat), bare `combos` with the lookups on: the seat's sheet
+            mod = _combos_module()
+            try:
+                text = mod.sheet(self.my_seeker) if mod is not None and self.my_seeker else None
+            except Exception:  # the sheet's module never breaks a reply: counted, said plainly / the old answer
+                self._trigger_failed("combos")
+                self._count_lookup(form, "failed")
+                return "combos sheet: the sheet could not be read here" if sheet_form else self._old_helper(name)
+            if text:
+                self._count_lookup(form, "answered")
+                return str(text)
+            if sheet_form:
+                self._count_lookup(form, "refused")
+                return "combos sheet: there is no sheet for your Seeker"
             out = self._old_helper(name)
-            self._count_lookup("combos", "refused" if old_err.match(out) else "answered")
+            self._count_lookup(form, "refused" if old_err.match(out) else "answered")
             return out
         arg = str(args[0]).strip() if args else ""
         if not arg:
@@ -12979,74 +13652,129 @@ class Core:
         return text
 
     PLAN_USAGE = (
-        "plan: `plan` (all three parts) | `plan <plan|combos|threats>` | `plan write <plan|combos|threats> <text>` | "
-        "`plan amend <part> <text>` | `plan material [mine|enemy|threats|sheet|table]` | `plan skip` (the table's "
-        "planning step only)"
+        "plan: `plan` (both plans) | `plan setup` + one field a line | `plan game` + one field a line | `plan keep` | "
+        "`plan amend <field>: <text>` | `plan rule <n>: <rule>` | `plan rule <n> off` | `plan help` | `plan material "
+        "[mine|enemy|threats|table]` | `plan skip` (the table's planning step only)"
     )
 
     def plan_cmd(self, text: str = "") -> str:
-        """`plan ...` (docs/dev/agent_game_plan.md): read, write, amend, the material. Every write, amend and read goes
-        into the record (a "plan" trail row with an `event`, the round and the decision number) and the summary."""
+        """`plan ...` (docs/dev/agent_game_plan.md): bare `plan` shows the book; `plan help` every form; `plan
+        material [part]`; `plan skip` (the table's planning step); every other form (`plan setup ...`, `plan game ...`,
+        `plan keep`, `plan amend <field>: <text>`, `plan rule <n>: <rule>`, `plan rule <n> off`) goes to the plan book
+        (game_plan.PlanBook.apply), the same forms an act's leading steps take. Each event is a "plan" trail row."""
         if not self.plan_switch:
             return "plan: the game plan is off here"
         gp = _game_plan_module()
-        if gp is None or self.plan is None:
+        if gp is None or self._book() is None:
             return "plan: the game plan is not installed here"
         t = str(text or "").strip()
+        # the command's own word typed again ("plan setup ..." sent as the argument): read as the form
+        t = re.sub(r"^plan\s+(?=(?:setup|game|keep|amend|rule|help|material|skip)\b)", "", t, flags=re.I)
         m = re.match(r"^(\S+)\s*(.*)$", t, re.S)
         verb, rest = (m.group(1).lower(), m.group(2)) if m else ("", "")
         where = self._plan_where()
-        if not t or (verb in gp.PARTS and not rest.strip()):
-            part = verb or None
+        if not t:
             self.plan.reads += 1
-            self.trail("plan", {"event": "read", "part": part, **where}, "")
-            return self.plan.text(part)
+            self.trail("plan", {"event": "read", **where}, "")
+            return self.plan.text()
+        if verb == "help" and not rest.strip():
+            return gp.plan_help_full()
         if verb == "material":
             return self._plan_material(rest.strip().lower() or None)
         if verb == "skip" and not rest.strip():
             return self._plan_skip_step()
-        if verb in ("write", "amend"):
-            pm = re.match(r"^(\S+)\s*(.*)$", rest, re.S)
-            part = pm.group(1).lower() if pm else ""
-            body = pm.group(2).strip() if pm else ""
-            if part not in gp.PARTS:
-                return self.PLAN_USAGE
-            allowed = self._plan_allowed() if body else None
-            was_written = self.plan.written()
-            fn = self.plan.write if verb == "write" else self.plan.amend
-            ok, reply = fn(part, body, where["round"], where["decision"], allowed)
-            if ok and not was_written and isinstance(where["round"], int):
-                # first written: the round reminder first comes at the NEXT round's first decision
-                self.plan_remind_round = where["round"]
-            self.trail(
-                "plan",
-                {
-                    "event": verb,
-                    "part": part,
-                    **where,
-                    "text": body,
-                    "stored": ok,
-                    "chars": len(self.plan.parts.get(part) or ""),
-                },
-                "",
-            )
-            return reply
-        return self.PLAN_USAGE
+        if verb in ("write", "plan", "combos", "threats"):
+            # the three parts of the plan before 2026-12-24
+            return "plan: the three parts are gone; " + self.PLAN_USAGE[len("plan: ") :]
+        return self._plan_apply(t)
+
+    def _plan_ctx(self) -> dict:
+        """What the plan book checks a write against (game_plan.PlanCtx): the deck lists (own, enemy, the four
+        Seeker and Legacy cards; a list not known is None), the husks and the units on the table, and the copy
+        check's sources (the handbook, the seat's DECKS.md section, its sheet)."""
+        v = self.view_now if isinstance(self.view_now, dict) else {}
+        lists = self._plan_lists() if v else {}
+        units = v.get("units")
+        husks = v.get("husks")
+        key = self.my_seeker
+        sheet = None
+        mod = _combos_module()
+        if mod is not None and key:
+            try:
+                sheet = mod.sheet(key)
+            except Exception:  # counted, no sheet text for the copy check
+                self._trigger_failed("combos")
+        return {
+            "lists": {
+                k: lists.get(k)
+                for k in ("own", "enemy", "own_seeker", "own_legacy", "enemy_seeker", "enemy_legacy")
+                if lists
+            },
+            "husks": husks if isinstance(husks, list) and husks else None,
+            "units": (
+                {str(u["id"]): str(u.get("card")) for u in units if isinstance(u, dict) and u.get("id")}
+                if isinstance(units, list)
+                else None
+            ),
+            "handbook_text": _handbook_raw(),
+            "guide_text": _deck_guide(key),
+            "sheet_text": sheet,
+        }
+
+    def _plan_apply(self, text: str) -> str:
+        """One plan form (the `plan` command's) on the plan book: its reply line (_plan_apply_ok)."""
+        return self._plan_apply_ok(text)[1]
+
+    def _plan_apply_ok(self, text: str, in_act: bool = False) -> tuple[bool, str]:
+        """One plan form (the `plan` command's or, `in_act`, an act's leading step) on the plan book: (accepted, its
+        reply line). A plan kind turned off (AGENT_BRIDGE_PLAN_PARTS) is refused; the round's facts go with a game plan
+        (its snapshot). At the table's planning step a game plan waits for the setup plan or `plan skip` (fix round,
+        review lua #3: the step's heading stays up until one of those ends it)."""
+        gp = _game_plan_module()
+        book = self._book()
+        t = re.sub(r"^\s*plan\b\s*", "", str(text or ""), flags=re.I)
+        where = self._plan_where()
+        for kind, word in (("setup", "setup"), ("game", "game"), ("rules", "rule")):
+            if kind not in self.plan_parts and re.match(rf"^\s*{word}\b", t, re.I):
+                return False, f"plan {word}: not part of the game plan in this game"
+        if (
+            re.match(r"^\s*game\b", t, re.I)
+            and isinstance(self.cur, dict)
+            and self.cur.get("status") == "decision"
+            and prompt_key(self.cur) == gp.STEP_TYPE
+            and not book.complete()
+        ):
+            self.trail("plan", {"text": t[:2400], "stored": False, **where}, gp.SETUP_STEP_GAME)
+            return False, gp.SETUP_STEP_GAME
+        v = self.view_now if isinstance(self.view_now, dict) else None
+        snap = gp.snapshot(v) if v and re.match(r"^\s*game\b", t, re.I) else None
+        try:
+            ok, reply = book.apply(t, self._plan_ctx(), where["round"], where["decision"], snap=snap, in_act=in_act)
+        except Exception:  # the plan never breaks a call: counted, said plainly
+            self._trigger_failed("game_plan")
+            ok, reply = False, "plan: the plan could not be read here (nothing stored)"
+        if ok and snap is not None and isinstance(where["round"], int) and book.check.get("round") != where["round"]:
+            # a game plan written in this round: its first round check is the next round's
+            book.check = {"round": where["round"], "shown_decision": None, "answered": "written"}
+        self.trail("plan", {"text": t[:2400], "stored": bool(ok), **where}, reply)
+        self._plan_flush()
+        return ok, reply
 
     def _plan_skip_step(self) -> str:
         """(2026-12-23) `plan skip`: the table's planning step answered with its one option (the game starts without
-        a game plan, or with the parts written so far); the reply is the act's (the next decision)."""
+        a setup plan); the reply is the act's (the next decision). The game plan is asked for at R1 deploy as ever."""
         gp = _game_plan_module()
         d = self.cur
         if not (isinstance(d, dict) and d.get("status") == "decision" and prompt_key(d) == gp.STEP_TYPE):
             return gp.STEP_NONE
         if self.plan.complete():
-            return gp.STEP_DONE_LINE  # the table was told: the step ends there
+            return gp.SETUP_STEP_DONE_LINE  # the table was told: the step ends there
         opts = d.get("options") or []
         code = str(opts[0].get("code")) if opts and isinstance(opts[0], dict) else "1"
         self.trail("plan", {"event": "skip", **self._plan_where()}, "")
-        # the game's first act is this answer: the first act's one stop (FIRST_ACT_STOP) is not said for it
+        # the game's first act is this answer: the setup plan's one stop is not said for it
         self.plan_stop_said = True
+        self.plan.stops_said.add("setup")
         self._plan_skip = True
         try:
             return self.act([code])
@@ -13055,14 +13783,16 @@ class Core:
 
     def _plan_material(self, part: str | None) -> str:
         """`plan material [part]`: both deck lists with card texts, the enemy's cards by effect (threats.py's classes
-        over its whole starting list, printed copies), the seat's Seeker sheet (combos.py), the table as the seat's
-        view shows it now and, with the lessons on, a pointer to `lessons`. Before the seat's first decision nothing is
-        read and nothing counted."""
+        over its whole starting list, printed copies), the table as the seat's view shows it now and, with the lessons
+        on, a pointer to `lessons`. (2026-12-24) The Seeker's sheet is not in it: it is in the seat's first decision
+        reply, and `combos` shows it. Before the seat's first decision nothing is read and nothing counted."""
         gp = _game_plan_module()
         if part not in (None, "mine", "enemy", "threats", "sheet", "table"):
             return self.PLAN_USAGE
         if not isinstance(self.view_now, dict) or not self.view_now:
             return "plan material: the game has not reached your first decision yet (call wait first)"
+        if part == "sheet":
+            return gp.SHEET_MOVED
         L = self._plan_lists()
         th = None
         if part in (None, "threats") and L["enemy"]:
@@ -13073,16 +13803,6 @@ class Core:
                     th = gp.cards_by_effect(threats, L["enemy"], leg, self.lookups)
                 except Exception:  # the material never breaks: counted, the class lines left out
                     self._trigger_failed("game_plan")
-        sheet = None
-        if part in (None, "sheet"):
-            mod = _combos_module()
-            try:
-                sheet = mod.sheet(self.my_seeker) if mod is not None and self.my_seeker else None
-            except Exception:  # counted, the sheet left out
-                self._trigger_failed("game_plan")
-            if sheet and self.lookups:
-                # with the lookups on, bare `combos` prints the same sheet: pointed to, not printed twice
-                sheet = "YOUR SEEKER'S SHEET: `combos` shows it."
         table = gp.table_text(self.view_now) if part in (None, "table") else None
         self.plan.material_reads += 1
         self.trail("plan", {"event": "material", "part": part, **self._plan_where()}, "")
@@ -13096,7 +13816,7 @@ class Core:
             enemy_legacy=L["enemy_legacy"],
             enemy_why=L["enemy_why"],
             threats_text=th,
-            sheet=sheet,
+            sheet=None,
             lessons=self.lessons_switch,
             part=part,
             table=table,
@@ -13116,7 +13836,8 @@ class Core:
         return own, gp.deck_fingerprint(self._plan_lists()["enemy"])
 
     LESSONS_USAGE = (
-        "lessons: `lessons` | `lessons write <text>` (after the game) | `lessons consolidate <text>` (when asked)"
+        "lessons: `lessons` | `lessons write <text>` (after the game) | `lessons consolidate <text>` (when asked) | "
+        "`lessons help`"
     )
 
     def _game_over_for_lessons(self) -> dict | None:
@@ -13147,10 +13868,12 @@ class Core:
         where = self._plan_where()
         if not t:
             my_fp, en_fp = self._lesson_decks()
-            reply, info = gp.lessons_view(mine, enemy, gp.lessons_path(), my_fp, en_fp)
+            reply, info = gp.lessons_view(mine, enemy, gp.lessons_path(), my_fp, en_fp, live=not self.two_seat)
             self.lessons_calls["read"] += 1
             self.trail("lessons", {"event": "read", **where, "my_deck": my_fp, "enemy_deck": en_fp, **(info or {})}, "")
             return reply
+        if verb == "help" and not rest:
+            return gp.LESSONS_HELP.strip()  # the whole text (the handbook has the short one)
         if verb not in ("write", "consolidate"):
             return self.LESSONS_USAGE
 
@@ -13176,6 +13899,16 @@ class Core:
             )
         my_fp, en_fp = self._lesson_decks()
         why = gp.check_lesson(rest, self._plan_allowed())
+        claims, checked = gp.card_check(gp.clean_text(rest))
+        if why is not None and why in claims:
+            # (2026-12-24) a card fact the card data contradicts (card_facts.py): the claim, then "nothing stored"
+            self.lessons_calls["refused"] += 1
+            self.trail(
+                "lessons",
+                {"event": verb, **where, "text": rest, "stored": False, "why": why, "refused_claim": why},
+                "",
+            )
+            return f"lessons write: REFUSED: {why}; nothing stored"
         if why is None:
             score = f"{_num(self.score[0])}-{_num(self.score[1])}" if self.score else None
             entry = gp.make_entry(
@@ -13188,6 +13921,8 @@ class Core:
                 source="game",
                 my_deck=my_fp,
                 enemy_deck=en_fp,
+                opponent="agent" if self.two_seat else "human",
+                checked=checked,
             )
             why = gp.add_lesson(entry, gp.lessons_path(), replace=self.lesson_entry)
         if why is not None:
@@ -13215,6 +13950,8 @@ class Core:
                 "my_deck": my_fp,
                 "enemy_deck": en_fp,
                 "asked": bool(ask),
+                "checked": checked,
+                "refused_claim": None,
                 **({"ask_notes": len(self.lessons_ask_rows or []), "ask_left": ask_left} if ask else {}),
             },
             "",
@@ -13223,6 +13960,7 @@ class Core:
         reply = f"lessons: stored for {mine} vs {enemy} ({len(entry['text'])} of {gp.LESSON_CAP} characters)" + (
             "; it replaces this game's earlier entry (one entry per game)" if replaced else ""
         )
+        reply += "; " + gp.checked_line(checked)
         return reply + ("\n" + ask if ask else "")
 
     def _lessons_consolidate(self, gp, mine: str, enemy: str, rest: str, where: dict, refused) -> str:
@@ -13238,9 +13976,16 @@ class Core:
                 "outgrew what `lessons` shows)",
             )
         notes = gp.split_consolidated(rest)
-        why = gp.check_consolidated(notes, self._plan_allowed(), mine, enemy)
+        why = gp.check_consolidated(notes, self._plan_allowed(), mine, enemy, shown=self.lessons_ask_rows)
         if why is None:
-            why = gp.consolidate_lessons(mine, enemy, notes, self.lessons_ask_rows, gp.lessons_path())
+            why = gp.consolidate_lessons(
+                mine,
+                enemy,
+                notes,
+                self.lessons_ask_rows,
+                gp.lessons_path(),
+                opponent="agent" if self.two_seat else "human",
+            )
         if why is not None:
             return refused(why, f"lessons consolidate: REFUSED, nothing changed: {why}")
         replaced = list(self.lessons_ask_rows)
@@ -13671,8 +14416,14 @@ class Core:
             },
             # the game plan and the lessons (docs/dev/agent_game_plan.md): only while their switch is on
             **(
-                {"game_plan": {**self.plan.summary(), "first_act_stopped": self.plan_first_stop}}
-                if self.plan is not None
+                {
+                    "game_plan": {
+                        **self._book().summary(),
+                        "first_act_stopped": self.plan_first_stop,
+                        "parts": sorted(self.plan_parts),
+                    }
+                }
+                if self._book() is not None
                 else {}
             ),
             **({"lessons": dict(self.lessons_calls)} if self.lessons_switch else {}),

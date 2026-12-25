@@ -91,11 +91,78 @@ def _is_card_name(topic: str) -> bool:
     return len([n for n in names_starting(topic) if n.lower() != t]) == 1
 
 
+# (2026-12-24, the plan rework: spec 2.2) the round check block's first words, at the start of a reply line (core's
+# `_plan_lines`); a wait or act whose reply holds it narrates "plan_check" instead of "board"
+PLAN_CHECK_HEAD = "GAME PLAN CHECK ("
+_PLAN_CHECK_RX = re.compile(r"(?m)^" + re.escape(PLAN_CHECK_HEAD))
+# the plan's own forms (spec 2.1 / 2.2): `plan setup ...`, `plan game ...` write a plan; `plan keep`, `plan amend
+# <field>: <text>`, `plan rule <n>: <rule>` / `plan rule <n> off` answer the round check (also as an act's first steps)
+# (fix round, review drift #10: core takes `plan setup ...` / `plan game ...` as an act's leading steps too)
+_PSEUDO_RX = re.compile(r"^plan\s+(keep|amend|rule|setup|game)\b", re.I)
+# the planning step's decision type (game_plan.STEP_TYPE; http_adapter.PLAN_STEP)
+_STEP_TYPE = "agent_plan"
+
+
+def _pseudo_steps(args) -> list:
+    """The leading `plan keep` / `plan amend ...` / `plan rule ...` / `plan setup ...` / `plan game ...` steps of an
+    act's plan (their verbs, lower case)."""
+    steps = args.get("plan") if isinstance(args, dict) else None
+    out = []
+    for st in steps if isinstance(steps, list) else []:
+        m = _PSEUDO_RX.match(st.strip()) if isinstance(st, str) else None
+        if m is None:
+            break
+        out.append(m.group(1).lower())
+    return out
+
+
+def activity_then(fn: str, args) -> str | None:
+    """(2026-12-24) the key that follows activity_of's once a reply has told it: an act that answers the round check
+    first ("plan keep", "plan amend ...") and then plays a step is "move" after it. None otherwise."""
+    try:
+        if fn != "act":
+            return None
+        n = len(_pseudo_steps(args))
+        steps = args.get("plan")
+        return "move" if n and len(steps) > n else None
+    except Exception:  # the narration never breaks a call
+        return None
+
+
+def plan_stages(plan) -> set:
+    """(2026-12-24) which of the two plans core.plan holds stored: "setup" and/or "game" (the PlanBook, spec 2.0: a
+    dict or an object whose `setup` / `game` is not None once that plan is written)."""
+    out = set()
+    try:
+        for k in ("setup", "game"):
+            v = plan.get(k) if isinstance(plan, dict) else getattr(plan, k, None)
+            if v is not None:
+                out.add(k)
+    except Exception:  # the narration never breaks a call
+        return set()
+    return out
+
+
+def shows_check(text) -> bool:
+    """(2026-12-24) does a reply hold the round check block (PLAN_CHECK_HEAD at a line's start)?"""
+    return isinstance(text, str) and _PLAN_CHECK_RX.search(text) is not None
+
+
 def activity_of(fn: str, args) -> str | None:
     """(2026-12-23) the activity key (http_adapter.ACTIVITY_KEYS) a command of the agent sets as it arrives, for the
-    table's narration; None: it sets none (a wait sets "board" after it, when it handed a decision: Session)."""
+    table's narration; None: it sets none (a wait sets "board" after it, when it handed a decision: Session).
+    (2026-12-24) `plan setup <body>` "setup_write", `plan game <body>` "plan_write", `plan keep` "plan_check", `plan
+    amend <field>: <text>` / `plan rule ...` "plan_amend"; an act whose first steps are those forms the same (then
+    "move": activity_then)."""
     args = args if isinstance(args, dict) else {}
     try:
+        if fn == "act":
+            pseudo = _pseudo_steps(args)
+            if pseudo:
+                if pseudo[0] in ("setup", "game"):
+                    # the act writes a plan first: narrated as plan writing (then "move": activity_then)
+                    return "setup_write" if pseudo[0] == "setup" else "plan_write"
+                return "plan_check" if set(pseudo) == {"keep"} else "plan_amend"
         if fn in ACTIVITY_BY_FN:
             return ACTIVITY_BY_FN[fn]
         if fn == "state":
@@ -116,7 +183,15 @@ def activity_of(fn: str, args) -> str | None:
                 return "decks"
             if verb == "skip" and not rest:
                 return "move"  # (2026-12-23) it answers the table's planning step: the game starts
-            if verb in ("write", "amend"):
+            if verb in ("setup", "game"):
+                if not rest:
+                    return "plan_read"
+                return "setup_write" if verb == "setup" else "plan_write"
+            if verb == "keep":
+                return "plan_check" if not rest else None
+            if verb in ("amend", "rule"):
+                return "plan_amend" if rest else None
+            if verb == "write":
                 return "plan_write" if rest else None
             gp = _game_plan_module()
             parts = gp.PARTS if gp is not None else ("plan", "combos", "threats")
@@ -549,7 +624,9 @@ class Session:
         self.owed: list[_Job] = []
         self.interrupt = threading.Event()
         self.ended_core: Core | None = None  # a game conceded or stopped: still takes `lessons write`
-        self._plan_told = None  # (2026-12-23) the plan whose completion the table was told of (once per plan)
+        # (2026-12-23) the plan whose completion the table was told of (once per plan); 2026-12-24: per stage, "setup"
+        # and "game", the PlanBook each was told for (a new game's book may tell both again)
+        self._plan_told: dict = {}
 
     def _trail(self, kind: str, args, reply: str) -> None:
         """Every agent-facing request and reply, as sent and as shown, in <game folder>/agent_trail.jsonl (a
@@ -847,39 +924,46 @@ class Session:
             with contextlib.suppress(Exception):
                 fn(key, **kw)
 
-    def _narrate_after(self, fn: str, args, handed0) -> None:
-        """(2026-12-23) after a call: a wait or an act that handed the agent a decision is "board"; `plan material` is
-        followed by "plan_write" (the agent composes its plan next; the table shows "decks" first); a plan whose three
-        parts are all written is told to the table once (per plan: a new game's plan may tell it again)."""
+    def _narrate_after(self, fn: str, args, handed0, out: str | None = None) -> None:
+        """(2026-12-23) after a call: a wait or an act that handed the agent a decision is "board" (2026-12-24:
+        "plan_check" when its reply `out` holds the round check block); `plan material` is followed by "setup_write"
+        at the planning step, else "plan_write" (the agent composes its plan next; the table shows "decks" first); each
+        of the two plans, once stored, is told to the table once (per PlanBook: a new game's book may tell it again):
+        the setup plan as plan_done (an older mod ends its planning step on it), the game plan as plan_stage "game"."""
         core = self.core
         ad = getattr(core, "adapter", None) if core is not None else None
         try:
             if fn in ("wait_for_turn", "act") and handed0 is not None and getattr(ad, "handed", None) != handed0:
-                self._narrate("board")
+                self._narrate("plan_check" if shows_check(out) else "board")
             if fn == "plan" and activity_of(fn, args) == "decks":
-                self._narrate("plan_write", after_told=True)
+                self._narrate("setup_write" if self._step_open(ad) else "plan_write", after_told=True)
             plan = getattr(core, "plan", None)
-            gp = _game_plan_module()
             note = getattr(ad, "note_plan_done", None)
-            complete = getattr(plan, "complete", None)
-            done = gp is not None and callable(note) and callable(complete) and complete() is True
-            if fn == "plan" and done and plan is not self._plan_told:
-                self._plan_told = plan
-                note()
-            elif done and fn in ("wait_for_turn", "act") and self._step_open(ad, gp):
-                # (2026-12-23) the table's planning step handed to an agent whose plan is already stored (a connector
-                # started again, a reload): the table is told again, so the step ends. Only while the step is the open
-                # decision (a wait that handed it leaves it open): a plain wait after it says nothing again
-                note()
+            if not callable(note):
+                return
+            stages = plan_stages(plan)
+            told = False
+            if fn in ("plan", "act"):
+                for stage in ("setup", "game"):
+                    if stage in stages and self._plan_told.get(stage) is not plan:
+                        self._plan_told[stage] = plan
+                        told = told or stage == "setup"
+                        note(stage)
+            if not told and "setup" in stages and fn in ("wait_for_turn", "act") and self._step_open(ad):
+                # (2026-12-23) the table's planning step handed to an agent whose setup plan is already stored (a
+                # connector started again, a reload): the table is told again, so the step ends. Only while the step
+                # is the open decision (a wait that handed it leaves it open): a plain wait after it says nothing again
+                note("setup")
         except Exception:  # the narration never breaks a call
             pass
 
     @staticmethod
-    def _step_open(ad, gp) -> bool:
+    def _step_open(ad, gp=None) -> bool:
         """(2026-12-23 fix round) is the planning step the adapter's open decision (just handed by this wait or act,
         or still open)? A plain wait after the step was closed is not."""
         cur = getattr(ad, "cur", None)
-        return isinstance(cur, dict) and prompt_key(cur) == gp.STEP_TYPE and getattr(ad, "cur_open", False) is True
+        step = getattr(gp, "STEP_TYPE", None) or _STEP_TYPE
+        return isinstance(cur, dict) and prompt_key(cur) == step and getattr(ad, "cur_open", False) is True
 
     def _locked_call(self, fn: str, args: dict, t_wall: float | None = None) -> str:
         with self.lock:
@@ -889,10 +973,11 @@ class Session:
             if mk is not None:
                 mk.begin(fn, args, t_wall if t_wall is not None else time.time())
             self._narrate(activity_of(fn, args))
+            self._narrate(activity_then(fn, args), after_told=True)
             handed0 = getattr(getattr(self.core, "adapter", None), "handed", None)
             try:
                 out = self._call(fn, args)
-                self._narrate_after(fn, args, handed0)
+                self._narrate_after(fn, args, handed0, out)
             except BaseException:
                 if mk is not None:
                     with contextlib.suppress(Exception):

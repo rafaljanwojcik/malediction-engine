@@ -21,9 +21,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import game_plan  # noqa: E402
-from http_adapter import ACTIVITY_GAP_S, ACTIVITY_KEYS, HttpAdapter  # noqa: E402
-from session import Session, activity_of  # noqa: E402
+import cli  # noqa: E402
+import mcp_server  # noqa: E402
+from http_adapter import ACTIVITY_GAP_S, ACTIVITY_KEYS, PLAN_STEP, HttpAdapter  # noqa: E402
+from session import PLAN_CHECK_HEAD, Session, activity_of, activity_then, plan_stages  # noqa: E402
 from test_sd import FakeClock, call, code_of, decision  # noqa: E402
 
 CARD = "Boneclaw Raider"
@@ -40,7 +41,28 @@ class TestActivityOf(unittest.TestCase):
         (("lessons", {"args": ""}), "lessons"),
         (("lessons", {}), "lessons"),
         (("plan", {"args": "write plan go wide"}), "plan_write"),
-        (("plan", {"args": "amend threats watch the flank"}), "plan_write"),
+        (("plan", {"args": "amend threats watch the flank"}), "plan_amend"),
+        # (2026-12-24, the plan rework, spec 2.1 / 2.2) the two plans, the round check's answers
+        (
+            ("plan", {"args": "setup\nterrain: tall pieces between the centre husks\nbid: max 2\ncorner: win -> zone"}),
+            "setup_write",
+        ),
+        (("plan", {"args": "setup bid: max 2"}), "setup_write"),
+        (("plan", {"args": "Setup\nr1: two cheap units to the near husks"}), "setup_write"),
+        (("plan", {"args": "game\nwin: claims on husk_2 and husk_4, 40 by R6\nrule: keep 3 echo"}), "plan_write"),
+        (("plan", {"args": "setup"}), "plan_read"),
+        (("plan", {"args": "game"}), "plan_read"),
+        (("plan", {"args": "keep"}), "plan_check"),
+        (("plan", {"args": "amend echo: keep 2 for Rebounding Throw"}), "plan_amend"),
+        (("plan", {"args": "rule 2: Seeker hp >= 6"}), "plan_amend"),
+        (("plan", {"args": "rule 1 off"}), "plan_amend"),
+        (("act", {"plan": ["plan keep", "pass the bid"]}), "plan_check"),
+        (("act", {"plan": ["Plan keep"]}), "plan_check"),
+        (("act", {"plan": ["plan amend echo: keep 2 for Rebounding Throw", "1"]}), "plan_amend"),
+        (("act", {"plan": ["plan keep", "plan rule 3 off", "end"]}), "plan_amend"),
+        (("act", {"plan": ["place near M3", "plan keep"]}), "move"),  # only LEADING pseudo-steps
+        (("act", {"plan": ["planet", "1"]}), "move"),
+        (("act", {"plan": [{"code": "1"}, "plan keep"]}), "move"),
         (("plan", {"args": ""}), "plan_read"),
         (("plan", {"args": "combos"}), "plan_read"),
         (("state", {"detail": "full"}), "board"),
@@ -85,6 +107,9 @@ class TestActivityOf(unittest.TestCase):
             ("lessons", {"args": "consolidate keep carriers healthy"}),
             ("plan", {"args": "frobnicate the plan"}),
             ("plan", {"args": "write"}),
+            ("plan", {"args": "amend"}),
+            ("plan", {"args": "rule"}),
+            ("plan", {"args": "keep going wide"}),
             ("plan", {"args": "combos extra"}),
             ("debug", {}),
         ]:
@@ -97,6 +122,46 @@ class TestActivityOf(unittest.TestCase):
                 with self.subTest(fn=fn, args=args):
                     k = activity_of(fn, args)
                     self.assertTrue(k is None or k in ACTIVITY_KEYS)
+
+    def test_an_act_that_writes_a_plan_first_is_plan_writing(self):
+        # fix round (review drift #10): core takes `plan setup ...` / `plan game ...` as an act's leading steps
+        self.assertEqual("plan_write", activity_of("act", {"plan": ["plan game\nwin: husk_2 by R6", "1"]}))
+        self.assertEqual("setup_write", activity_of("act", {"plan": ["plan setup\nbid: max 2", "1"]}))
+        self.assertEqual("move", activity_then("act", {"plan": ["plan game\nwin: husk_2 by R6", "1"]}))
+
+    def test_an_act_that_answers_the_check_is_followed_by_its_move(self):
+        self.assertEqual("move", activity_then("act", {"plan": ["plan keep", "pass the bid"]}))
+        self.assertEqual("move", activity_then("act", {"plan": ["plan amend echo: keep 2 for X", {"code": "1"}]}))
+        for fn, args in [
+            ("act", {"plan": ["plan keep"]}),  # nothing after the answer
+            ("act", {"plan": ["1"]}),  # its own key is move already
+            ("plan", {"args": "keep"}),
+            ("act", None),
+            ("act", {"plan": "plan keep"}),
+        ]:
+            with self.subTest(fn=fn, args=args):
+                self.assertIsNone(activity_then(fn, args))
+
+
+class TestPlanStages(unittest.TestCase):
+    """What core.plan says is stored: the PlanBook ({"setup": ..., "game": ...}, a dict or an object with those
+    attributes; spec 2.0)."""
+
+    def test_the_book_as_a_dict_or_an_object(self):
+        self.assertEqual(set(), plan_stages({"setup": None, "game": None, "versions": []}))
+        self.assertEqual({"setup"}, plan_stages({"setup": object(), "game": None}))
+        self.assertEqual({"setup", "game"}, plan_stages(FakeBook(setup="s", game="g")))
+        self.assertEqual({"game"}, plan_stages(FakeBook(game="g")), "the setup plan skipped")
+
+    def test_nothing_stored(self):
+        # fix round (review drift #7): core.plan is always a PlanBook; the older Plan's fallback is gone
+        class Old:
+            def complete(self):
+                return True
+
+        self.assertEqual(set(), plan_stages(Old()))
+        for bad in (None, 5, "plan", object()):
+            self.assertEqual(set(), plan_stages(bad))
 
 
 class Base(unittest.TestCase):
@@ -401,14 +466,15 @@ class FakeCore:
 
     def __init__(self, ad):
         self.adapter = ad
-        self.plan = game_plan.Plan()
+        self.plan = FakeBook()
+        self.wait_text = "DECISION"
 
     def helper(self, name, *parts):
         return f"HELPER {name}"
 
     def wait_for_turn(self, timeout_s):
         d = self.adapter.decision(0.05)
-        return "DECISION" if d.get("status") == "decision" else "STATUS: waiting"
+        return self.wait_text if d.get("status") == "decision" else "STATUS: waiting"
 
     act_hands = False  # the act's plan ends at the agent's next decision (handed to it)
 
@@ -433,10 +499,18 @@ class FakeCore:
         return "LESSONS"
 
     def plan_cmd(self, text):
-        verb, part, body = (text.split(" ", 2) + ["", ""])[:3]
-        if verb == "write":
-            self.plan.parts[part] = body
+        verb, _sep, body = text.partition("\n") if "\n" in text else text.partition(" ")
+        if verb in ("setup", "game") and body:
+            setattr(self.plan, verb, body)
         return "PLAN"
+
+
+class FakeBook:
+    """The PlanBook's two slots as core keeps them (spec 2.0): None until that plan is stored."""
+
+    def __init__(self, setup=None, game=None):
+        self.setup = setup
+        self.game = game
 
 
 class TestSessionHook(Base):
@@ -496,29 +570,74 @@ class TestSessionHook(Base):
         self.poll()
         self.assertEqual("plan_read", self.key())
 
-    def test_plan_done_once_all_three_parts_are_written(self):
-        self.s.call("plan", {"args": "write plan go wide"})
-        self.s.call("plan", {"args": "write combos x"})
-        self.assertFalse(self.ad.plan_done_owed, "two parts")
-        self.s.call("plan", {"args": "write threats y"})
+    def test_the_setup_plan_stored_says_plan_done_with_its_stage_once(self):
+        self.s.call("plan", {"args": "help"})
+        self.assertFalse(self.ad.plan_done_owed, "nothing stored")
+        self.s.call("plan", {"args": "setup\nbid: max 2\ncorner: win -> zone\nr1: two units to the husks"})
         self.assertTrue(self.ad.plan_done_owed)
-        self.assertIs(True, self.poll().get("plan_done"))
-        self.s.call("plan", {"args": "write plan go narrow"})
-        self.assertFalse(self.ad.plan_done_owed, "once a game")
-        self.assertNotIn("plan_done", self.poll())
+        r = self.poll()
+        self.assertEqual((True, "setup"), (r.get("plan_done"), r.get("plan_stage")))
+        self.s.call("plan", {"args": "keep"})
+        self.assertNotIn("plan_done", self.poll(), "once a game")
 
-    def test_a_new_plan_object_a_new_game_may_say_it_again(self):
-        for p in game_plan.PARTS:
-            self.s.call("plan", {"args": f"write {p} x"})
+    def test_the_game_plan_stored_says_its_stage_alone_once(self):
+        self.s.call("plan", {"args": "setup\nbid: max 2"})
         self.poll()
-        self.s.core.plan = game_plan.Plan()
-        for p in game_plan.PARTS:
-            self.s.call("plan", {"args": f"write {p} x"})
+        self.s.call("plan", {"args": "game\nwin: husk_2 and husk_4, 40 by R6"})
+        r = self.poll()
+        self.assertEqual("game", r.get("plan_stage"))
+        self.assertNotIn("plan_done", r, "an older mod reads plan_done as the step's end: never sent for the game plan")
+        self.s.call("plan", {"args": "amend echo: keep 2 for Rebounding Throw"})
+        self.assertNotIn("plan_stage", self.poll(), "once a game: no line for an amend")
+
+    def test_a_new_book_a_new_game_may_say_both_again(self):
+        self.s.call("plan", {"args": "setup\nbid: max 2"})
+        self.s.call("plan", {"args": "game\nwin: husk_2, R6"})
+        self.poll()
+        self.poll()
+        self.s.core.plan = FakeBook()
+        self.s.call("plan", {"args": "setup\nbid: max 1"})
         self.assertTrue(self.ad.plan_done_owed)
+
+    def test_a_wait_whose_reply_holds_the_round_check_is_plan_check(self):
+        self.s.core.wait_text = (
+            "DECISION #9 initiative_bid\n"
+            + PLAN_CHECK_HEAD
+            + 'R3, plan v2; put "plan keep" first in your next act, or "plan amend <field>: <text>"):\n'
+            + "  win: claims on husk_2 and husk_4 plus the Sigrith kill, 40 by R6"
+        )
+        self.post("/decision", decision(i=2))
+        self.s.call("wait_for_turn", {"timeout_s": 0.05})
+        self.assertEqual("plan_check", self.key())
+        # a reply without it: board, as before
+        self.s.core.wait_text = "DECISION #10 initiative_bid"
+        self.post("/decision", decision(i=3))
+        self.s.call("wait_for_turn", {"timeout_s": 0.05})
+        self.assertEqual("board", self.key())
+
+    def test_the_check_head_mid_text_or_the_stopped_act_line_is_not_the_block(self):
+        self.s.core.wait_text = (
+            'DECISION\nsee GAME PLAN CHECK (R3) above\nGAME PLAN CHECK: nothing was sent: put "plan keep"'
+        )
+        self.post("/decision", decision(i=2))
+        self.s.call("wait_for_turn", {"timeout_s": 0.05})
+        self.assertEqual("board", self.key())
+
+    def test_an_act_answering_the_check_shows_the_answer_then_the_move(self):
+        self.s.call("act", {"plan": ["plan amend echo: keep 2 for Rebounding Throw", "1"]})
+        self.assertEqual("plan_amend", self.poll()["activity"]["key"])
+        self.assertEqual("move", self.poll()["activity"]["key"])
+
+    def test_plan_material_at_the_planning_step_is_followed_by_setup_write(self):
+        with self.ad.cv:
+            self.ad.cur = dict(self.ad.cur, type=PLAN_STEP)
+        self.s.call("plan", {"args": "material"})
+        self.assertEqual("decks", self.poll()["activity"]["key"])
+        self.assertEqual("setup_write", self.poll()["activity"]["key"])
 
     def test_the_replies_the_agent_reads_are_unchanged(self):
         self.assertEqual("HELPER odds", self.s.call("odds", {}))
-        self.assertEqual("PLAN", self.s.call("plan", {"args": "write plan x"}))
+        self.assertEqual("PLAN", self.s.call("plan", {"args": "setup\nbid: max 2"}))
 
     def test_an_adapter_without_the_hook_is_fine(self):
         class Bare:
@@ -526,6 +645,181 @@ class TestSessionHook(Base):
 
         self.s.core.adapter = Bare()
         self.assertEqual("HELPER odds", self.s.call("odds", {}))
+
+
+class TestPlanStageReplies(Base):
+    """The adapter's half of the two chat lines (spec 2.8): plan_done (+ plan_stage "setup") when the setup plan is
+    stored, so an older mod still ends its planning step; plan_stage "game" alone for the game plan, which an older
+    mod ignores."""
+
+    def test_setup_rides_with_plan_done(self):
+        self.ad.note_plan_done("setup")
+        r = self.poll()
+        self.assertEqual((True, "setup"), (r.get("plan_done"), r.get("plan_stage")))
+        r = self.poll()
+        self.assertNotIn("plan_done", r)
+        self.assertNotIn("plan_stage", r)
+
+    def test_the_default_stage_is_the_setup_plans(self):
+        self.ad.note_plan_done()
+        self.assertEqual("setup", self.poll().get("plan_stage"))
+
+    def test_game_rides_alone_once(self):
+        self.ad.note_plan_done("game")
+        r = self.poll()
+        self.assertEqual("game", r.get("plan_stage"))
+        self.assertNotIn("plan_done", r)
+        self.assertNotIn("plan_stage", self.poll())
+
+    def test_both_owed_one_reply_each_the_setup_first(self):
+        self.ad.note_plan_done("game")
+        self.ad.note_plan_done("setup")
+        r1, r2, r3 = self.poll(), self.poll(), self.poll()
+        self.assertEqual((True, "setup"), (r1.get("plan_done"), r1.get("plan_stage")))
+        self.assertEqual((None, "game"), (r2.get("plan_done"), r2.get("plan_stage")))
+        self.assertNotIn("plan_stage", r3)
+
+    def test_the_game_plan_never_closes_the_planning_step_or_marks_the_setup_stored(self):
+        with self.ad.cv:
+            self.ad.cur = dict(self.ad.cur, type=PLAN_STEP)
+        self.ad.note_plan_done("game")
+        self.assertTrue(self.ad.cur_open)
+        self.assertIsNone(self.ad.plan_stored_game)
+        self.ad.note_plan_done("setup")
+        self.assertFalse(self.ad.cur_open)
+        self.assertEqual(self.gid, self.ad.plan_stored_game)
+
+    def test_each_stage_ends_the_writing_line(self):
+        self.ad.note_activity("setup_write")
+        self.ad.note_plan_done("setup")
+        self.assertNotIn("activity", self.poll())
+        self.ad.note_activity("setup_write")
+        self.ad.note_plan_done("game")
+        self.assertEqual("setup_write", self.poll()["activity"]["key"], "the game plan does not end the setup's")
+        self.ad.note_activity("plan_write")
+        self.ad.note_plan_done("game")
+        self.assertNotIn("activity", self.poll())
+
+    def test_the_step_said_again_carries_the_setup_stage(self):
+        self.ad.note_plan_done("setup")
+        self.poll()
+        r = self.poll(planning=True)
+        self.assertEqual((True, "setup"), (r.get("plan_done"), r.get("plan_stage")))
+
+    def test_a_bad_stage_is_dropped(self):
+        for bad in ("combos", None, 5, "GAME"):
+            self.ad.note_plan_done(bad)
+        self.assertEqual({"kind", "agent_seen_s"}, set(self.poll()))
+
+    def test_a_new_game_owes_neither(self):
+        self.ad.note_plan_done("game")
+        self.post("/bye", {"reason": "over", "result": {"winner": "player1"}})
+        st, _r = call(self.ad, "/hello", {"game_id": "gN009", "seat": "player2", "vm": "vm9"}, token=self.tok)
+        self.assertEqual(200, st)
+        r = call(self.ad, "/poll", {"game_id": "gN009", "vm": "vm9"}, token=self.tok)[1]
+        self.assertNotIn("plan_stage", r)
+
+
+class TestPlanHelp(unittest.TestCase):
+    """The plan's command forms as the CLI and the MCP tool give them (spec 2.1 / 2.2)."""
+
+    SETUP = [
+        "setup",
+        "terrain: tall pieces between the centre husks and corner 4's exits",
+        'husks: one central, one 8" from each long edge',
+        "bid: max 2",
+        "corner: win -> initiative; lose -> no preference",
+        "r1: two cheap fast units to the two nearest husks",
+    ]
+
+    def test_a_multi_line_body_in_one_argument_passes_unchanged(self):
+        body = "\n".join(self.SETUP)
+        self.assertEqual(body, cli.plan_text([body]))
+        game = "game\nwin: claims on husk_2 and husk_4, 40 by R6\nrule: carriers no lone charge\nrule: keep 3 echo"
+        self.assertEqual(game, cli.plan_text([game]))
+
+    def test_one_quoted_argument_per_field_line(self):
+        self.assertEqual("\n".join(self.SETUP), cli.plan_text(self.SETUP))
+        self.assertEqual("\n".join(self.SETUP), cli.plan_text(["setup", "\n".join(self.SETUP[1:])]))
+
+    def test_plain_words_a_field_name_starts_a_line(self):
+        words = "game win: husk_2 and husk_4 by R6 targets: Sigrith Andravos rule: keep 3 echo rule: Seeker hp >= 6"
+        self.assertEqual(
+            "game\nwin: husk_2 and husk_4 by R6\ntargets: Sigrith Andravos\nrule: keep 3 echo\nrule: Seeker hp >= 6",
+            cli.plan_text(words.split()),
+        )
+
+    def test_the_other_forms_join_with_spaces_as_before(self):
+        for parts, want in [
+            (["keep"], "keep"),
+            (["amend", "echo:", "keep", "2", "for", "Rebounding", "Throw"], "amend echo: keep 2 for Rebounding Throw"),
+            (["amend echo: keep 2 for Rebounding Throw"], "amend echo: keep 2 for Rebounding Throw"),
+            (["rule", "2:", "Seeker", "hp", ">=", "6"], "rule 2: Seeker hp >= 6"),
+            (["rule", "1", "off"], "rule 1 off"),
+            (["material", "enemy"], "material enemy"),
+            ([], ""),
+            (["setup"], "setup"),
+        ]:
+            with self.subTest(parts=parts):
+                self.assertEqual(want, cli.plan_text(parts))
+
+    def test_the_cli_sends_the_body_through_unchanged(self):
+        sent = {}
+
+        def fake_call(port, fn, body, tf):
+            sent["fn"], sent["body"] = fn, body
+            return "ok"
+
+        orig = cli.call
+        cli.call = fake_call
+        try:
+            for argv in (["plan", "\n".join(self.SETUP)], ["plan", *self.SETUP]):
+                with self.subTest(argv=argv):
+                    sent.clear()
+                    cli.main(argv)
+                    self.assertEqual(("plan", {"args": "\n".join(self.SETUP)}), (sent["fn"], sent["body"]))
+        finally:
+            cli.call = orig
+
+    def test_the_cli_help_names_the_forms(self):
+        h = cli.HELPER_HELP["plan"]
+        for form in (
+            "plan setup",
+            "plan game",
+            "plan keep",
+            "plan amend <field>: <text>",
+            "plan rule <n>",
+            "plan help",
+        ):
+            self.assertIn(form, h)
+        self.assertNotIn("Claude", h)
+        self.assertNotIn("bot", h)
+
+    def test_the_mcp_tool_names_the_forms(self):
+        d = mcp_server.PLAN_TOOL["description"]
+        for form in (
+            "'setup'",
+            "'game'",
+            "'keep'",
+            "'amend <field>: <text>'",
+            "'rule <n>: <rule>'",
+            "'rule <n> off'",
+            "'help'",
+            "'material'",
+            "'skip'",
+            "bid: max <N>",
+            "corner:",
+            "r1:",
+            "win:",
+            "targets:",
+            "rule:",
+            '["plan keep", ',
+            "GAME PLAN CHECK",
+        ):
+            self.assertIn(form, d, form)
+        for gone in ("three parts", "write <plan|combos|threats>", "sheet"):
+            self.assertNotIn(gone, d)
+        self.assertNotIn("Claude", d)
 
 
 if __name__ == "__main__":

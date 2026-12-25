@@ -215,17 +215,17 @@ class TestCoreAndHandbook(EnvCase):
     def test_set_seat_switches(self):
         os.environ["AGENT_BRIDGE_GAME_PLAN"] = "1"
         c = Core(Fake([]))
-        self.assertIsInstance(c.plan, G.Plan)
+        self.assertIsInstance(c.plan, G.PlanBook)
         c.set_seat_switches(False, False)
         self.assertEqual((c.plan_switch, c.lessons_switch, c.plan, c.seat_switched), (False, False, None, True))
         clean_env()
         c2 = Core(Fake([]))
         c2.set_seat_switches(True, True)
-        self.assertIsInstance(c2.plan, G.Plan)
+        self.assertIsInstance(c2.plan, G.PlanBook)
         old = c2.plan
         c2._new_game()  # a new game keeps the seat's switches, with a new plan
         self.assertEqual((c2.plan_switch, c2.lessons_switch, c2.seat_switched), (True, True, True))
-        self.assertIsInstance(c2.plan, G.Plan)
+        self.assertIsInstance(c2.plan, G.PlanBook)
         self.assertIsNot(c2.plan, old)
         self.assertEqual(c2.summary()["lessons"], {"read": 0, "written": 0, "refused": 0, "consolidated": 0})
 
@@ -437,9 +437,9 @@ class TestTwoHosts(unittest.TestCase):
 
     def test_player1_has_the_plan_and_the_lessons(self):
         on, off = self.got["p1"], self.got["off"]
-        self.assertIn(G.START_LINE, on["p1_wait"])
+        self.assertIn(G.SETUP_START_LINE, on["p1_wait"])
         self.assertIn(G.START_LESSONS, on["p1_wait"])
-        self.assertNotIn(G.START_LINE, off["p1_wait"])
+        self.assertNotIn(G.SETUP_START_LINE, off["p1_wait"])
         self.assertIn("YOUR DECK: Griza", on["p1_material"])
         self.assertEqual(off["p1_material"], "refused: unknown function 'plan'")
         self.assertIn("## Your game plan", on["p1_handbook"])
@@ -470,7 +470,7 @@ class TestTwoHosts(unittest.TestCase):
 
 @unittest.skipUnless(LUA, "SKIPPED: no `lua` on PATH, the real two-seat game did not run")
 class TestMirrorLessons(unittest.TestCase):
-    """A mirror (Griza against Griza), lessons on player1 only: player1's note is stored under griza_vs_griza with both
+    """A mirror (Griza against Griza), lessons on player1 only: player1's note is stored under griza~griza with both
     decks known; player2 cannot read or write lessons."""
 
     def test_the_mirror_key_and_both_decks(self):
@@ -504,8 +504,9 @@ class TestMirrorLessons(unittest.TestCase):
             finally:
                 h.close()
             data = json.loads(lessons.read_text(encoding="utf-8"))
-            self.assertEqual(list(data["matchups"]), ["griza_vs_griza"])
-            e = data["matchups"]["griza_vs_griza"][0]
+            # (2026-12-24) the pooled key of both sides: the two Seeker keys sorted, joined by "~"
+            self.assertEqual(list(data["matchups"]), ["griza~griza"])
+            e = data["matchups"]["griza~griza"][0]
             fp = G.deck_fingerprint(deck30("griza"))
             self.assertEqual((e["my_seeker"], e["enemy_seeker"], e["result"]), ("griza", "griza", "conceded"))
             self.assertEqual(e["my_deck"], fp, "the seat's own starting list")

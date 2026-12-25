@@ -8,6 +8,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import math
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -268,6 +270,477 @@ class TestMain(unittest.TestCase):
         rc, _, err = run(["mirrors"])
         self.assertEqual(rc, 2)
         self.assertIn("error: --token-dir and --workdir-base are required", err)
+
+
+class TestDesign(unittest.TestCase):
+    """The agreed measurement: N seeds per matchup, each seed twice with the plan seat swapped."""
+
+    def setUp(self):
+        self.rows = E.design([("griza", "polinore"), ("auric", "vorendal")], 4)
+        self.man = E.manifest(self.rows, "L", brief_dir="D", **KW)
+
+    def test_each_seed_twice_with_the_plan_swapped(self):
+        games = self.man["games"]
+        self.assertEqual(len(games), 2 * 4 * 2)
+        pairs: dict = {}
+        for g in games:
+            pairs.setdefault((g["matchup"], g["seed"]), []).append(g)
+        self.assertEqual(len(pairs), 8)
+        for (mu, _sd), gs in pairs.items():
+            self.assertEqual(len(gs), 2, mu)
+            a, b = gs
+            self.assertEqual((a["game"], a["plan_seat"]), ("A", "player1"))
+            self.assertEqual((b["game"], b["plan_seat"]), ("B", "player2"))
+            self.assertEqual(a["seekers"], b["seekers"], "the same seats and Seekers in both games")
+            self.assertEqual((a["control_seat"], b["control_seat"]), ("player2", "player1"))
+
+    def test_seat_and_seeker_balanced(self):
+        for mu in ("griza:polinore", "auric:vorendal"):
+            gs = [g for g in self.man["games"] if g["matchup"] == mu]
+            on_p1 = [g["seekers"]["player1"] for g in gs]
+            a, b = mu.split(":")
+            self.assertEqual((on_p1.count(a), on_p1.count(b)), (4, 4), mu)
+            for k in (a, b):
+                held = [(g["plan_seat"]) for g in gs if g["plan_seeker"] == k]
+                self.assertEqual(sorted(held), ["player1", "player1", "player2", "player2"], k)
+
+    def test_the_plan_seat_has_plan_and_lessons_the_control_neither(self):
+        from unittest import mock
+
+        import cli
+        import two_seats as T
+
+        seen = []
+        with mock.patch.object(cli, "serve", side_effect=lambda ns: seen.append(ns) or 0):
+            for g in self.man["games"]:
+                cli.main(g["args"])
+        for g, ns in zip(self.man["games"], seen, strict=True):
+            a = g["args"]
+            plan = "p1" if g["plan_seat"] == "player1" else "p2"
+            self.assertEqual(a[a.index("--lessons-file") + 1], str(Path("L") / "lessons.json"))
+            sw = T.seat_switches(ns.two_seats, ns.game_plan, ns.lessons, ns.game_plan_seat, ns.lessons_seat)
+            self.assertEqual(sw[g["plan_seat"]], {"game_plan": True, "lessons": True}, plan)
+            self.assertEqual(sw[g["control_seat"]], {"game_plan": False, "lessons": False})
+            self.assertEqual((ns.p1_seeker, ns.p2_seeker), (g["seekers"]["player1"], g["seekers"]["player2"]))
+            self.assertEqual(g["workdir"], str(Path("W") / g["label"]))
+            self.assertEqual(g["token_files"]["player2"], str(Path("T") / f"token_{g['label']}") + "_player2")
+            self.assertEqual(g["briefs"]["player1"], str(Path("D") / f"{g['label']}_player1.txt"))
+        self.assertEqual(len({g["port"] for g in self.man["games"]}), len(self.man["games"]))
+
+    def test_main_writes_the_manifest_and_briefs(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            mf, bd = str(Path(td) / "m.json"), str(Path(td) / "briefs")
+            argv = ["design", "griza:polinore", "--seeds", "2", "--lessons-dir", "L", "--manifest", mf]
+            rc, out, _ = run([*argv, "--brief-dir", bd, "--repo", "R", *DIRS])
+            self.assertEqual(rc, 0)
+            man = json.loads(Path(mf).read_text(encoding="utf-8"))
+            self.assertEqual(len(man["games"]), 4)
+            self.assertEqual(len(list(Path(bd).glob("*.txt"))), 8)
+            self.assertIn("NOTE: ", out)
+            raw = (Path(bd) / f"{man['games'][0]['label']}_player1.txt").read_bytes()
+            self.assertNotIn(b"\r", raw)
+        rc, _, err = run(["design", "griza:polinore", *DIRS])
+        self.assertEqual(rc, 2)
+        self.assertIn("--lessons-dir is required", err)
+
+
+class TestBriefs(unittest.TestCase):
+    """The planeval run's brief, with the command list per seat (spec 2.9: two control pilots tried `plan`)."""
+
+    def setUp(self):
+        rows = E.design([("auric", "sigrith")], 1, seed=2002)
+        self.game = E.manifest(rows, "L", **KW)["games"][0]  # plan on player1 (Auric)
+
+    def commands(self, text: str) -> list:
+        line = next(x for x in text.splitlines() if x.startswith("Commands:"))
+        listed = line.split("the whole current decision), ", 1)[1].split(". Each has", 1)[0]
+        return re.findall(r"`([a-z-]+)`", listed)
+
+    def test_control_seat_has_no_plan_or_lessons(self):
+        t = E.brief_text(self.game, "player2", "R")
+        self.assertNotIn("plan", self.commands(t))
+        self.assertNotIn("lessons", self.commands(t))
+        self.assertNotIn("plan keep", t)
+        self.assertNotIn("plan setup", t)
+        self.assertIn("You play player2 with the seeker Sigrith against another agent playing Auric", t)
+
+    def test_plan_seat_has_them_and_the_new_forms(self):
+        t = E.brief_text(self.game, "player1", "R")
+        self.assertEqual(self.commands(t)[-3:], ["plan", "lessons", "summary"])
+        for form in ("`plan setup`", "`plan game`", '`"plan keep"`', '`"plan amend <field>: <text>"`'):
+            self.assertIn(form, t)
+        self.assertIn('act "plan keep" "pass the bid"', t)
+
+    def test_the_cli_line_and_the_rest_as_recorded(self):
+        t = E.brief_text(self.game, "player1", "R")
+        tok = (Path("T") / "token_000_auric_sigrith_s2002_planp1").as_posix() + "_player1"
+        self.assertIn(f"  cd 'R' && python scripts/agent_bridge/cli.py --port 9900 --token-file '{tok}' <command>", t)
+        # the recorded brief's command list, less `plan` and `lessons`, for the control seat
+        self.assertEqual(
+            self.commands(E.brief_text(self.game, "player2")),
+            [
+                "handbook",
+                "rules",
+                "deck",
+                "orders",
+                "threats",
+                "odds",
+                "combos",
+                "husks",
+                "kill-plan",
+                "reach",
+                "summary",
+            ],
+        )
+        for line in ("Hard rules:", "5. Anything this brief got wrong.", "Do not concede."):
+            self.assertIn(line, t)
+        self.assertNotIn("Claude", t)
+        self.assertNotIn("bot", t.lower().replace("both", ""))
+
+
+def row(mu, seed, seat, plan, **values):
+    return {"matchup": mu, "seed": seed, "seat": seat, "plan": plan, "values": values}
+
+
+# a hand-made table with a known answer: per seed pair, each seat's value with the plan minus its value as control,
+# averaged over the two seats. a:b seed 1: p1 10 - 4 = 6, p2 2 - (-6) = 8 -> 7; seed 2: 3, 1 -> 2. c:d seed 11:
+# 5, 5 -> 5; seed 12: -1, -3 -> -2. Overall [7, 2, 5, -2]: mean 3, SD sqrt(46 / 3) = 3.916, SE 1.958, t(3) 3.182,
+# 95% [-3.23, +9.23]
+TABLE = [
+    row("a:b", 1, "player1", True, mean_lead_r2_on=10, setup_bid_cost=4),
+    row("a:b", 1, "player2", False, mean_lead_r2_on=-6, setup_bid_cost=1),
+    row("a:b", 1, "player1", False, mean_lead_r2_on=4, setup_bid_cost=2),
+    row("a:b", 1, "player2", True, mean_lead_r2_on=2, setup_bid_cost=3),
+    row("a:b", 2, "player1", True, mean_lead_r2_on=3),
+    row("a:b", 2, "player1", False, mean_lead_r2_on=0),
+    row("a:b", 2, "player2", True, mean_lead_r2_on=1),
+    row("a:b", 2, "player2", False, mean_lead_r2_on=0),
+    row("c:d", 11, "player1", True, mean_lead_r2_on=5),
+    row("c:d", 11, "player1", False, mean_lead_r2_on=0),
+    row("c:d", 11, "player2", True, mean_lead_r2_on=5),
+    row("c:d", 11, "player2", False, mean_lead_r2_on=0),
+    row("c:d", 12, "player1", True, mean_lead_r2_on=-1),
+    row("c:d", 12, "player1", False, mean_lead_r2_on=0),
+    row("c:d", 12, "player2", True, mean_lead_r2_on=-3),
+    row("c:d", 12, "player2", False, mean_lead_r2_on=0),
+]
+
+
+class TestPairedAnalysis(unittest.TestCase):
+    # the lead is zero-sum: a pair's value is the plan seat's lead averaged over its two games, half the seat-averaged
+    # plan-minus-control difference (review measure 5): [7, 2, 5, -2] / 2
+    def test_seed_pair_differences(self):
+        pairs = E.seed_pairs(TABLE, ("mean_lead_r2_on",))
+        self.assertEqual([p["diffs"]["mean_lead_r2_on"] for p in pairs], [3.5, 1, 2.5, -1])
+
+    def test_mean_se_and_interval(self):
+        res = E.paired_analysis(TABLE)
+        s = res["play"]["overall"]["mean_lead_r2_on"]
+        self.assertEqual(s["n"], 4)
+        self.assertAlmostEqual(s["mean"], 1.5)
+        self.assertAlmostEqual(s["se"], math.sqrt(46 / 3) / 4, places=6)
+        self.assertAlmostEqual(s["lo"], 1.5 - 3.182 * math.sqrt(46 / 3) / 4, places=6)
+        self.assertAlmostEqual(s["hi"], 4.615, places=2)
+        ab = res["play"]["by_matchup"]["a:b"]["mean_lead_r2_on"]
+        self.assertEqual((ab["n"], ab["mean"]), (2, 2.25))
+        # the setup apart: only seed 1 has the bid cost: p1 4 - 2, p2 3 - 1 -> 2 (one pair, no interval; not a lead,
+        # so not halved)
+        sb = res["setup"]["overall"]["setup_bid_cost"]
+        self.assertEqual((sb["n"], sb["mean"], sb["lo"]), (1, 2.0, None))
+        self.assertNotIn("setup_bid_cost", res["play"]["overall"])
+
+    def test_a_seat_missing_in_one_game_uses_the_other(self):
+        t = [r for r in TABLE if not (r["seed"] == 1 and r["seat"] == "player2" and not r["plan"])]
+        pairs = E.seed_pairs(t, ("mean_lead_r2_on",))
+        self.assertEqual(pairs[0]["diffs"]["mean_lead_r2_on"], 3)
+
+    def test_t_quantiles(self):
+        self.assertEqual(E.t975(1), 12.706)
+        self.assertEqual(E.t975(30), 2.042)
+        self.assertAlmostEqual(E.t975(60), 2.000, places=2)
+        self.assertAlmostEqual(E.t975(1000), 1.962, places=2)
+        self.assertEqual(E.t_quantile(1, 0.99), 63.657)
+        self.assertAlmostEqual(E.t_quantile(59, 0.99), 2.662, places=3)
+        self.assertAlmostEqual(E.t_quantile(164, 0.95), 1.975, places=3)
+
+    def test_rows_from_mined_games_and_the_manifest(self):
+        rows = E.design([("griza", "polinore")], 1, seed=2401)
+        man = E.manifest(rows, "L", **KW)
+        a, b = man["games"]
+        mined = [
+            mined_game(a["label"], "player1", 4),
+            mined_game(a["label"], "player2", -4),
+            mined_game(b["label"], "player1", -2),
+            mined_game(b["label"], "player2", 2),
+        ]
+        r = E.analysis_rows(mined, man)
+        self.assertEqual(
+            [(x["seat"], x["plan"], x["matchup"], x["seed"]) for x in r][:2],
+            [
+                ("player1", True, "griza:polinore", 2401),
+                ("player2", False, "griza:polinore", 2401),
+            ],
+        )
+        self.assertEqual(E.seed_pairs(r, ("mean_lead_r2_on",))[0]["diffs"]["mean_lead_r2_on"], 3)
+        # without the manifest: the recorded switch, the seed and the Seekers on their seats
+        bare = [
+            dict(g, game_plan=g["seat"] == "player1", seed=2401, seeker="griza", enemy="polinore") for g in mined[:2]
+        ]
+        self.assertEqual(E.analysis_rows(bare)[0]["matchup"], "griza:polinore")
+
+    def test_main_analyze_and_stop(self):
+        import tempfile
+
+        rows = E.design([("griza", "polinore")], 1, seed=2401)
+        man = E.manifest(rows, "L", **KW)
+        a, b = man["games"]
+        mined = {"games": [mined_game(a["label"], "player1", 4), mined_game(b["label"], "player1", -2)]}
+        with tempfile.TemporaryDirectory() as td:
+            mp, mf = Path(td) / "mined.json", Path(td) / "man.json"
+            mp.write_text(json.dumps(mined), encoding="utf-8")
+            mf.write_text(json.dumps(man), encoding="utf-8")
+            rc, out, _ = run(["analyze", str(mp), "--manifest", str(mf)])
+            self.assertEqual(rc, 0)
+            self.assertIn("mean_lead_r2_on: +3.00 (1 pair)", out)
+            self.assertIn("Setup, scored apart", out)
+            rc, out, _ = run(["stop", str(mp), "--manifest", str(mf)])
+            self.assertEqual(rc, 0)
+            self.assertIn("no verdict: 1 complete seed pair of 60 for the first look (59 more;", out)
+
+
+def mined_game(label, seat, lead, result="win", **extra):
+    """One seat of a mined game as mine_games writes it (only the keys the analysis reads)."""
+    g = {"game": f"{label}/{seat}", "seat": seat, "scalars": {"mean_lead_r2_on": lead}, "through": {"result": result}}
+    if result is None:
+        g["through"] = {"result": None}
+    g.update(extra)
+    return g
+
+
+def zero_sum_pairs(values, mu="a:b", seed0=1) -> list:
+    """Rows of seed pairs whose plan seat leads by `v` in both games (the lead is zero-sum: the control seat trails)."""
+    out = []
+    for k, v in enumerate(values):
+        sd = seed0 + k
+        out += [
+            row(mu, sd, "player1", True, mean_lead_r2_on=v),
+            row(mu, sd, "player2", False, mean_lead_r2_on=-v),
+            row(mu, sd, "player1", False, mean_lead_r2_on=-v),
+            row(mu, sd, "player2", True, mean_lead_r2_on=v),
+        ]
+    return out
+
+
+class TestReview2Measure(unittest.TestCase):
+    """The step-2 review, lens measure: seeds, unfinished games, replays, the stop rule, the scale, the plan rows."""
+
+    AGREED = ["auric:vorendal=8", "vorendal:thundersteps=8", "thundersteps:griza=8", "polinore:londriel=8"] + [
+        "londriel:morrida=7",
+        "morrida:ingor=7",
+        "liena:jonru=7",
+        "jonru:nartak=7",
+    ]
+
+    # 1. seeds
+    def test_the_agreed_run_in_one_call_has_60_new_seeds(self):
+        import cli
+
+        pairings = [E.parse_design_pairing(t) for t in self.AGREED]
+        rows = E.design(pairings, 9)
+        self.assertEqual(len(rows), 120)
+        seeds = sorted({r["seed"] for r in rows})
+        self.assertEqual(len(seeds), 60)
+        self.assertFalse(set(seeds) & E.OLD_SEEDS, "none of the 72 earlier games' seeds")
+        self.assertEqual(seeds[0], 2001)
+        per = {}
+        for r in rows:
+            per.setdefault(r["matchup"], set()).add(r["seed"])
+            self.assertIn(r["p1"], cli.SEEKERS)
+            self.assertIn(r["p2"], cli.SEEKERS)
+        self.assertEqual([len(per[m]) for m in [t.split("=")[0] for t in self.AGREED]], [8, 8, 8, 8, 7, 7, 7, 7])
+        for sd in seeds:
+            two = [r for r in rows if r["seed"] == sd]
+            self.assertEqual(sorted(r["plan_seat"] for r in two), ["p1", "p2"], sd)
+            self.assertEqual({(r["p1"], r["p2"]) for r in two}.__len__(), 1, sd)
+        args = E.serve_args(rows[0], lessons=True, lessons_dir="L", **KW)
+        self.assertEqual(args[args.index("--lessons-seat") + 1], args[args.index("--game-plan-seat") + 1])
+
+    def test_main_design_prints_the_agreed_run(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            mf = str(Path(td) / "m.json")
+            rc, _, err = run(["design", *self.AGREED, "--lessons-dir", "L", "--manifest", mf, *DIRS])
+            self.assertEqual(rc, 0, err)
+            man = json.loads(Path(mf).read_text(encoding="utf-8"))
+            self.assertEqual(len(man["games"]), 120)
+            self.assertEqual(len({g["seed"] for g in man["games"]}), 60)
+            self.assertEqual(len({g["id"] for g in man["games"]}), 120)
+
+    def test_old_seeds_and_used_seeds_are_refused(self):
+        with self.assertRaisesRegex(ValueError, r"seeds used before: 1, 2"):
+            E.design([("griza", "polinore")], 2, seed=1)
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            used = Path(td) / "used.txt"
+            used.write_text("2001\n2002 3001\n", encoding="utf-8")
+            rc, _, err = run(["design", "griza:polinore", "--seeds", "2", "--lessons-dir", "L", *DIRS])
+            self.assertEqual(rc, 0, err)
+            rc, _, err = run(
+                ["design", "griza:polinore", "--seeds", "2", "--lessons-dir", "L", "--used-seeds", str(used), *DIRS]
+            )
+            self.assertEqual(rc, 2)
+            self.assertIn("seeds used before: 2001, 2002", err)
+            # a manifest of an earlier run works as the list too
+            man = E.manifest(E.design([("griza", "polinore")], 1), "L", **KW)
+            used.write_text(json.dumps(man), encoding="utf-8")
+            self.assertEqual(E.read_used_seeds(str(used)), {2001})
+
+    # 2. unfinished games
+    def test_an_unfinished_game_leaves_its_pair_out_of_every_outcome(self):
+        t = [dict(r) for r in TABLE]
+        for r in t:
+            if r["seed"] == 1 and not r["plan"] and r["seat"] == "player1":
+                r["finished"] = False
+                r["label"] = "001_a_b_s1_planp2"
+        res = E.paired_analysis(t)
+        self.assertEqual(res["play"]["overall"]["mean_lead_r2_on"]["n"], 3)
+        self.assertEqual(res["setup"]["overall"]["setup_bid_cost"]["n"], 0, "the setup too")
+        self.assertEqual(res["left_out"]["games"], ["001_a_b_s1_planp2"])
+        self.assertEqual(res["left_out"]["pairs"], ["a:b seed 1"])
+        text = E.analysis_text(res)
+        self.assertIn("Left out (no GAME OVER): 1 game and its pair (1 seed pair): 001_a_b_s1_planp2", text)
+        self.assertEqual(E.stop_check(t)[1].count("3 complete seed pairs"), 1)
+
+    def test_a_mined_game_without_a_result_is_unfinished(self):
+        rows = E.design([("griza", "polinore")], 1)
+        man = E.manifest(rows, "L", **KW)
+        a, b = man["games"]
+        mined = [mined_game(a["label"], "player1", 20), mined_game(b["label"], "player1", 23.6, result=None)]
+        r = E.analysis_rows(mined, man)
+        self.assertEqual([x["finished"] for x in r], [True, False])
+        self.assertEqual(E.seed_pairs(r, ("mean_lead_r2_on",)), [])
+
+    def test_a_game_of_the_manifest_that_was_not_mined_is_left_out_by_id(self):
+        # fix round 2 (verify #8): a game in the manifest with no mined row at all is named, like an unfinished one
+        import tempfile
+
+        rows = E.design([("griza", "polinore")], 2)
+        man = E.manifest(rows, "L", **KW)
+        a1, b1, a2, b2 = man["games"]
+        mined = [mined_game(g["label"], s, 3) for g in (a1, b1, a2) for s in ("player1", "player2")]
+        r = E.analysis_rows(mined, man)
+        res = E.paired_analysis(r)
+        self.assertEqual(res["left_out"]["games"], [f"{b2['id']} (not mined)"])
+        self.assertEqual(res["left_out"]["pairs"], ["griza:polinore seed 2002"])
+        self.assertEqual(res["play"]["seed_pairs"], 1)
+        self.assertIn(
+            f"Left out (no GAME OVER): 1 game and its pair (1 seed pair): {b2['id']} (not mined)", E.analysis_text(res)
+        )
+        with tempfile.TemporaryDirectory() as td:
+            mp, mf = Path(td) / "mined.json", Path(td) / "man.json"
+            mp.write_text(json.dumps({"games": mined}), encoding="utf-8")
+            mf.write_text(json.dumps(man), encoding="utf-8")
+            rc, out, _ = run(["stop", str(mp), "--manifest", str(mf)])
+            self.assertEqual(rc, 0)
+            self.assertIn(f"left out (no GAME OVER): 1 game(s), 1 seed pair(s): {b2['id']} (not mined)", out)
+        # without the manifest nothing names a game that is not there
+        self.assertEqual(E.left_out(E.analysis_rows([]))["games"], [])
+
+    # 3. replays
+    def test_a_replay_takes_the_place_of_the_game_it_names(self):
+        rows = E.design([("vorendal", "auric")], 1)
+        man = E.manifest(rows, "L", **KW)
+        a, b = man["games"]
+        self.assertEqual(b["id"], "vorendal_auric_s2001_planp2")
+        mined = [
+            mined_game(a["label"], "player1", 4),
+            mined_game(b["label"], "player1", 0, result=None),
+            mined_game("900_replay", "player1", -2, replay_of=b["id"]),
+        ]
+        r = E.analysis_rows(mined, man)
+        self.assertEqual(
+            [(x["label"], x["matchup"]) for x in r], [(a["label"], "vorendal:auric"), ("900_replay", "vorendal:auric")]
+        )
+        self.assertEqual(E.seed_pairs(r, ("mean_lead_r2_on",))[0]["diffs"]["mean_lead_r2_on"], 3)
+
+    def test_two_folders_of_one_game_without_a_replay_line_are_an_error(self):
+        rows = E.design([("vorendal", "auric")], 1)
+        man = E.manifest(rows, "L", **KW)
+        a, b = man["games"]
+        # a second folder of game B (seed, seats and plan seat as B's) that does not say it replaces B
+        other = dict(
+            mined_game("901_again", "player1", -3), seed=2001, seeker="vorendal", enemy="auric", game_plan=False
+        )
+        mined = [mined_game(a["label"], "player1", 4), mined_game(b["label"], "player1", -2), other]
+        with self.assertRaisesRegex(ValueError, rf"{b['label']}.*901_again|901_again.*{b['label']}"):
+            E.analysis_rows(mined, man)
+        # without the manifest the same: the id is the seats, the seed and the plan seat, never a sorted pair
+        bare = [
+            dict(mined_game("1_x", "player1", -2), seed=7, seeker="vorendal", enemy="auric", game_plan=False),
+            dict(mined_game("2_y", "player1", -3), seed=7, seeker="vorendal", enemy="auric", game_plan=False),
+        ]
+        with self.assertRaisesRegex(ValueError, r"1_x.*2_y"):
+            E.analysis_rows(bare)
+
+    # 4. the stop rule
+    def test_no_verdict_under_60_complete_pairs(self):
+        ex, line = E.stop_check(zero_sum_pairs([20] * 59))
+        self.assertFalse(ex)
+        self.assertIn("no verdict: 59 complete seed pairs of 60 for the first look (1 more;", line)
+
+    def test_first_look_at_60_pairs_uses_99(self):
+        ex, line = E.stop_check(zero_sum_pairs([4, 6] * 30))
+        self.assertTrue(ex)
+        self.assertIn("first look (60 seed pairs, 120 games)", line)
+        self.assertIn("99%", line)
+        self.assertIn("clear, the plan seat is better", line)
+        ex, line = E.stop_check(zero_sum_pairs([-4, -6] * 30))
+        self.assertIn("clear, the plan seat is worse", line)
+        # inside the 95% rule but not the 99% one: at the first look, not clear
+        ex, line = E.stop_check(zero_sum_pairs([1 + 3.3, 1 - 3.3] * 30))
+        self.assertFalse(ex)
+        self.assertIn("not clear: continue to 330", line)
+
+    def test_final_look_at_165_pairs_uses_95(self):
+        ex, line = E.stop_check(zero_sum_pairs([1 + 3.3, 1 - 3.3] * 82 + [1]))
+        self.assertTrue(ex)
+        self.assertIn("final look (165 seed pairs, 330 games)", line)
+        self.assertIn("95%", line)
+        self.assertIn("clear, the plan seat is better", line)
+        ex, line = E.stop_check(zero_sum_pairs([5, -5] * 82 + [0]))
+        self.assertFalse(ex)
+        self.assertIn("not clear at the final look", line)
+
+    # 5. the scale
+    def test_the_main_outcome_is_the_plan_seats_lead_per_game(self):
+        pairs = E.seed_pairs(zero_sum_pairs([3]), ("mean_lead_r2_on", "final_margin"))
+        self.assertEqual(pairs[0]["diffs"]["mean_lead_r2_on"], 3.0)
+        self.assertIn("the plan seat's lead per game", E.analysis_text(E.paired_analysis(zero_sum_pairs([3, 1]))))
+
+    # 6-8. the measures the analysis lists
+    def test_quality_uses_per_round_counts(self):
+        for k in E.QUALITY:
+            self.assertFalse(
+                k
+                in (
+                    "own_losses",
+                    "me_relic_claims",
+                    "ap_left_with_attack",
+                    "unspent_echo_rounds",
+                    "seeker_low_exposed",
+                    "overrides_50",
+                ),
+                k,
+            )
+        for k in ("me_relic_claims_per_round", "ap_left_with_attack_per_round", "overrides_50_per_round"):
+            self.assertIn(k, E.QUALITY)
+        # the plan's own counts (rule nudges, the setup bid's rule among them) are the plan seat's alone: never paired
+        for k in ("nudges", "overrides", "setup_bid_nudges", "setup_bid_overrides"):
+            self.assertNotIn(k, E.QUALITY + E.SETUP + E.OUTCOMES)
 
 
 if __name__ == "__main__":

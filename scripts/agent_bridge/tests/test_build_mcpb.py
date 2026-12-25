@@ -120,6 +120,22 @@ class Files(unittest.TestCase):
             B.staged_files(Path(tmp))
 
 
+class PlanModules(unittest.TestCase):
+    """(2026-12-24, the plan rework: spec 2.12) the game plan's two new modules ship with the server: core loads
+    plan_rules.py, game_plan.py loads card_facts.py. Read from the list itself, so this holds before they exist."""
+
+    def test_both_are_in_the_server_files(self):
+        for rel in ("scripts/agent_bridge/plan_rules.py", "scripts/agent_bridge/card_facts.py"):
+            self.assertIn(rel, B.SERVER_FILES, rel)
+            self.assertEqual(1, B.SERVER_FILES.count(rel), rel)
+
+    def test_beside_the_game_plan(self):
+        i = B.SERVER_FILES.index("scripts/agent_bridge/game_plan.py")
+        self.assertEqual(
+            ("scripts/agent_bridge/plan_rules.py", "scripts/agent_bridge/card_facts.py"), B.SERVER_FILES[i + 1 : i + 3]
+        )
+
+
 class Manifest(unittest.TestCase):
     def setUp(self):
         self.manifest = B.load_manifest()

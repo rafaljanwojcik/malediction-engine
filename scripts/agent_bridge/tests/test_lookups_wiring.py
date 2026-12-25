@@ -200,8 +200,11 @@ class TestOff(unittest.TestCase):
         self.assertEqual(c.helper("threats", "E2"), OLD_THREATS)
         self.assertEqual(c.helper("threats", "deck"), OLD_THREATS)
         with mock.patch.dict(sys.modules, {"combos": stub_combos()}):
+            # fix round (review drift #2): bare `combos` while off is the game side's answer, as before the plan
+            # rework; `combos sheet` shows the seat's sheet
             self.assertEqual(c.helper("combos"), OLD_COMBOS)
             self.assertEqual(c.helper("combos", "M4"), OLD_COMBOS)
+            self.assertEqual(c.helper("combos", "sheet"), "COMBO SHEET for griza")
         self.assertEqual(
             [q for q in c.adapter.queries[n0:]],
             [
@@ -209,7 +212,7 @@ class TestOff(unittest.TestCase):
                 ("threats", {"unit": "M4"}),
                 ("threats", {"unit": "E2"}),
                 ("threats", {"unit": "DECK"}),
-                c.adapter.queries[n0 + 4],
+                ("combos", {"unit": None}),
                 ("combos", {"unit": "M4"}),
             ],
         )
@@ -225,6 +228,7 @@ class TestOff(unittest.TestCase):
                 "threats deck": ans,
                 "combos": ans,
                 "combos <unit>": ans,
+                "combos sheet": ans,
             },
         )
         self.assertEqual(s["lookup_calls"]["pointer_shown"], 0)

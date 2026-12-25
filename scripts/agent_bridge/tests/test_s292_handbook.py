@@ -5,9 +5,11 @@ python -m unittest scripts.agent_bridge.tests.test_s292_handbook
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -24,15 +26,29 @@ class TestH1HandbookReplyFits(unittest.TestCase):
         self.assertEqual(len(SEEKERS), 12)
 
     def test_the_full_reply_fits_for_every_seeker_and_plan_setting(self):
-        # the reply a headless two-seat pilot gets: HANDBOOK.md (live-only sections out) + the Seeker's DECKS.md section
-        # + the plan / lessons help when the seat has them
+        # the reply a pilot gets: HANDBOOK.md (headless: live-only sections out; live: kept) + the Seeker's DECKS.md
+        # section + the plan / lessons help when the seat has them. (2026-12-24) live too: S measured Jonru live with
+        # the plan and the lessons at 29,101 before the short plan help
+        # fix round (review lifecycle #4): with the lookups on as well (their help joins the handbook): Jonru live with
+        # the plan and the lessons was 29,226
         over = []
-        for key in SEEKERS:
-            for on in (False, True):
-                n = len(C.handbook_text(key, strategy=False, plan=on, lessons=on, live=False))
-                if n >= REPLY_CAP:
-                    over.append(f"{key} plan={on}: {n}")
+        for lookups in (False, True):
+            env = {"AGENT_BRIDGE_LOOKUPS": "1"} if lookups else {}
+            with mock.patch.dict(os.environ, env):
+                if not lookups:
+                    os.environ.pop("AGENT_BRIDGE_LOOKUPS", None)
+                for key in SEEKERS:
+                    for live in (False, True):
+                        for plan, lessons in ((False, False), (True, False), (False, True), (True, True)):
+                            n = len(C.handbook_text(key, strategy=False, plan=plan, lessons=lessons, live=live))
+                            if n >= REPLY_CAP:
+                                over.append(f"{key} live={live} plan={plan} lessons={lessons} lookups={lookups}: {n}")
         self.assertEqual(over, [], "handbook replies over the cap")
+
+    def test_the_lookups_reach_the_handbook_in_this_test(self):
+        with mock.patch.dict(os.environ, {"AGENT_BRIDGE_LOOKUPS": "1"}):
+            on = C.handbook_text("jonru", strategy=False, plan=True, lessons=True, live=True)
+        self.assertIn(C.LOOKUPS_HELP_HEAD, on)
 
 
 class TestH1LiveOnlySections(unittest.TestCase):
@@ -126,15 +142,32 @@ class TestH3SkillShortNames(unittest.TestCase):
 
 
 class TestSheetAndLessonsLines(unittest.TestCase):
-    def test_no_sheet_points_at_the_deck_guide(self):
+    def test_every_seeker_has_a_sheet_and_no_fallback_line(self):
+        # (2026-12-24) all 12 Seekers have a sheet (COMBOS.json); the material's fallback line is gone with the sheet
+        import combos
+
         src = (HERE / "game_plan.py").read_text(encoding="utf-8")
         self.assertNotIn("none written for it", src)
-        self.assertIn("its deck guide is in `handbook`", src)
+        self.assertNotIn("no combos sheet for this Seeker yet", src)
+        self.assertEqual([k for k in SEEKERS if not combos.sheet(k)], [])
+
+    def test_the_handbook_points_at_the_sheet(self):
+        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("Your Seeker's sheet is shown once at your first decision; `combos sheet` shows it again.", hb)
+        self.assertIn("`combos sheet` shows it again", C.SHEET_HEAD)
 
     def test_lessons_head_says_relics_are_shared(self):
         import game_plan as G
 
         self.assertIn("shared relic deck", G.help_text(False, True))
+        self.assertIn("shared relic deck", G.LESSONS_HELP)
+
+    def test_the_handbook_sections_are_short_and_the_whole_text_is_one_call_away(self):
+        import game_plan as G
+
+        self.assertLess(len(G.help_text(True, True)), 560)
+        self.assertIn("`plan help`", G.help_text(True, False))
+        self.assertIn("`lessons help`", G.help_text(False, True))
 
 
 if __name__ == "__main__":

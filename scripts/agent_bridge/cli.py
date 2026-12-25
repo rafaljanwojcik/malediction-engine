@@ -65,11 +65,17 @@ HELPER_HELP = {
     "threats": "threats [unit]: who can attack each unit this round and how, with the odds of one attack",
     "odds": "odds <attacker> <target> [with <skill>]: hit / graze / crit, damage, the chance this attack defeats it, "
     "retaliation, mastery at stake",
-    "combos": "combos [unit]: spells, skills, relic and legacy verbs usable now",
+    "combos": "combos [unit]: spells, skills, relic and legacy verbs usable now (the active unit, or the one named); "
+    "combos sheet: your Seeker's sheet again",
     "husks": "husks: who claims at the end phase as things stand, who can get there this round and next",
     "kill-plan": "kill-plan <enemy> | all: your units that can still attack it this round and the chance to defeat it",
-    "plan": "plan ...: your game plan, when your seat has it (the handbook's game-plan part has the forms)",
-    "lessons": "lessons ...: notes from earlier games, when your seat has them (the handbook has the forms)",
+    # (2026-12-24, the plan rework) the two plans and the round check's answers
+    "plan": "plan ...: your setup plan and game plan, when your seat has them. 'plan help' has the fields. Forms: "
+    "plan setup (then one field per line: bid: max <N>, corner:, r1:, terrain:, husks:); plan game (then one field per "
+    "line: win:, targets:, carrier:, echo:, husks:, rule:, note:); plan keep; plan amend <field>: <text>; plan rule "
+    "<n>: <rule>; plan rule <n> off; plan material; plan skip. Quote the whole body as one argument, or give one "
+    "quoted argument per field line.",
+    "lessons": "lessons ...: notes from earlier games, when your seat has them ('lessons help' has the forms)",
 }
 
 DEFAULT_PORT = 8765
@@ -362,6 +368,39 @@ def orders_text(parts: list) -> str:
     return " ".join(parts)
 
 
+# (2026-12-24) the fields of `plan setup` / `plan game` (spec 2.1): in plain words, each starts a new line
+PLAN_FIELDS = {"terrain", "husks", "bid", "corner", "r1", "win", "targets", "carrier", "echo", "rule", "note"}
+
+
+def plan_text(parts: list) -> str:
+    """The `plan` arguments as one text (2026-12-24). A `plan setup` / `plan game` body keeps its lines: a quoted
+    argument (one with a space or a line break inside) is a line of its own, a whole body in one argument passes
+    unchanged, and in plain words each field name (`bid:`, `win:`, `rule:` ...) starts a new line. Every other form is
+    joined with spaces, as before (S292 learned this on `orders`: quoted lines glued into one were refused)."""
+    parts = [str(p) for p in parts]
+    if len(parts) < 2 or parts[0].strip().lower() not in ("setup", "game"):
+        return " ".join(parts)
+    lines: list[str] = []
+    cur: list[str] = []
+    for p in parts[1:]:
+        if any(c.isspace() for c in p.strip()):
+            if cur:
+                lines.append(" ".join(cur))
+                cur = []
+            lines += [ln.strip() for ln in p.strip().splitlines() if ln.strip()]
+            continue
+        w = p.strip()
+        if not w:
+            continue
+        if cur and w.endswith(":") and w[:-1].lower() in PLAN_FIELDS:
+            lines.append(" ".join(cur))
+            cur = []
+        cur.append(w)
+    if cur:
+        lines.append(" ".join(cur))
+    return "\n".join([parts[0].strip()] + lines)
+
+
 def clean_steps(steps: list) -> list:
     """The act command's steps: one argument per step, or one JSON list. Round 16 (v27 p2 report 4: a shell kept a
     step's own quotes, '"move 3.4,5"'): quotes around a whole step are dropped."""
@@ -522,7 +561,9 @@ def main(argv=None) -> int:
         out = call(args.port, "reach", {"unit": args.unit}, tf)
     elif args.cmd == "orders":
         out = call(args.port, "orders", {"text": orders_text(args.text)}, tf)
-    elif args.cmd in ("threats", "odds", "combos", "husks", "kill-plan", "plan", "lessons"):
+    elif args.cmd == "plan":
+        out = call(args.port, "plan", {"args": plan_text(args.args)}, tf)
+    elif args.cmd in ("threats", "odds", "combos", "husks", "kill-plan", "lessons"):
         out = call(args.port, args.cmd.replace("-", "_"), {"args": " ".join(args.args)}, tf)
     elif args.cmd == "rules":
         out = call(args.port, "rules", {"topic": " ".join(args.topic)}, tf)

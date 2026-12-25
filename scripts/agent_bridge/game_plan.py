@@ -1,15 +1,18 @@
 """The agent's own game plan and its lessons from earlier games (docs/dev/agent_game_plan.md).
 
 Two switches, both OFF by default, so a game with them off is what it was:
-- the game plan: AGENT_BRIDGE_GAME_PLAN=1 (`cli.py serve --game-plan`, `mcp_server.py --game-plan`): the agent writes
-  its own plan in three parts (`plan write <part> <text>`), amends it (`plan amend`), reads it back (`plan`) and asks
-  for the material a player has at the table (`plan material`);
+- the game plan: AGENT_BRIDGE_GAME_PLAN=1 (`cli.py serve --game-plan`, `mcp_server.py --game-plan`). Since
+  2026-12-24 two plans: a SETUP PLAN at the seat's first decision (`plan setup`: bid: max <N>, corner:, r1:, terrain:,
+  husks:) and a GAME PLAN at its first deploy decision of R1 (`plan game`: win:, targets:, carrier:, echo:, husks:,
+  rule: lines, note:), every field checked for things of this game; from R2 a round check (`plan keep`, `plan amend
+  <field>: <text>`, `plan rule <n>: <rule>`); the rule lines are parsed by plan_rules.py and checked by core before a
+  step is sent (an older connector's three-part plan, carried, is kept as PlanBook.legacy);
 - the lessons: AGENT_BRIDGE_LESSONS=1 (`serve --lessons [--lessons-file PATH]`): after a game the agent writes a few
-  lines on what decided it (`lessons write`), kept per matchup in a local file (scripts/cache/, never in the
-  repository) and read back with `lessons`.
+  lines on what decided it (`lessons write`), kept per matchup, both sides together (key `<a>~<b>`), in a local file
+  (scripts/cache/, never in the repository) and read back with `lessons`.
 
-This module holds what does not need the game: the parts, the caps, the refusals (a card in neither deck list, a seed
-number, a unit code), the material's text and the lessons file. core.py wires it to the replies and the record.
+This module holds what does not need the game: the plans, their fields' checks, the plan book (versions, amends,
+the round check's block), the material's text and the lessons file. core.py wires it to the replies and the record.
 """
 
 from __future__ import annotations
@@ -34,14 +37,6 @@ LESSONS_FILE = ROOT / "scripts" / "cache" / "agent_lessons.json"
 
 PARTS = ("plan", "combos", "threats")
 PART_HEADS = {"plan": "PLAN", "combos": "COMBOS", "threats": "THREATS"}
-# what each part holds, as the owner named them (docs/TODO.md, "The agent's own game plan"); nothing more is said
-PART_NAMES = {
-    "plan": "the whole game: how and by which round you mean to win, terrain and husk placement, the bid and the "
-    "corner, deployment order, the first rounds, which relics and objectives to go for",
-    "combos": "your own combos and strong plays for this game",
-    "threats": "the weaknesses to guard: your own deck's, and what the enemy can punish",
-}
-PART_CAP = 2000  # characters a part holds, amends and their "[R<n>] " marks included (three parts: about 6,000)
 LESSON_CAP = 600  # characters one `lessons write` takes
 LESSONS_SHOWN_CAP = 2500  # characters the whole `lessons` reply holds (older entries left out; the file keeps them)
 CARD_TEXT_CAP = 220  # one deck card's line in `plan material` (its whole text: `rules <card>`; Seekers, Legacies whole)
@@ -49,47 +44,12 @@ LOCK_WAIT_S = 20.0  # how long a lessons read or write waits for another writer'
 LOCK_STALE_S = 60.0  # a lock file older than this is a crashed writer's: taken over
 
 START_PREFIX = "GAME PLAN: "
-START_LINE = (
-    START_PREFIX
-    + "write your game plan before your first act (setup is part of it), all three parts: "
-    + ", ".join(f"`plan write {p} <text>`" for p in PARTS)
-    + "; `plan material` gives what a player sees at the table."
-)
-# a Core made later in a game (a connector restart): no start block and no stop, this line at most once
-LATE_LINE = START_PREFIX + "no game plan is written (`plan write <plan|combos|threats> <text>`)."
-# the round block (Plan.shown_text): the whole game plan as `plan` prints it, its head naming the amend command
-SHOWN_HEAD = "YOUR GAME PLAN ("
-SHOWN_AMEND = "amend: `plan amend <part> <text>`"
-FIRST_ACT_STOP = (
-    START_PREFIX + "nothing was sent: no game plan is written yet (`plan write <part> <text>`, `plan material`); send "
-    "the act again to act without one."
-)
 # (2026-12-23) the planning step (docs/dev/agent_game_plan.md "When the agent plans"): with the game plan on, a TTS
 # game opens with one decision of the agent's seat of this type, before anyone's first prompt; the table waits while
-# the agent plans. It ends when the third part is stored (the connector tells the table), or on `plan skip`.
+# the agent plans. It ends when the setup plan is stored (the connector tells the table), or on `plan skip`.
 STEP_TYPE = "agent_plan"
 
 
-def step_line(lessons: bool) -> str:
-    """What the planning step's decision says, each time it is shown."""
-    first = "`lessons`, then `plan material`" if lessons else "`plan material`"
-    return (
-        START_PREFIX
-        + "the game waits for your game plan: nobody plays until it is stored. Read "
-        + first
-        + ", then write all three parts: "
-        + ", ".join(f"`plan write {p} <text>`" for p in PARTS)
-        + "; the game starts once the third is stored (then call wait). `plan skip` starts it without a game plan."
-    )
-
-
-# an act sent while the planning step is up: nothing is sent
-STEP_ACT_STOP = (
-    START_PREFIX + "nothing was sent: the game starts once your game plan is stored (all three parts, `plan write "
-    "<part> <text>`) or skipped (`plan skip`); then call wait."
-)
-# the planning step shown again while the game plan is already stored (a reconnect): the table is told again
-STEP_DONE_LINE = START_PREFIX + "your game plan is stored: the game starts now; call wait."
 STEP_NONE = (
     "plan skip: no planning step is open now (there is one only at the start of a TTS game, before anyone's first "
     "prompt)."
@@ -101,15 +61,7 @@ LESSONS_END_LINE = (
     f"unit codes): `lessons write <text>` (up to {LESSON_CAP} characters; a second write replaces the first)."
 )
 # the lines the switches add to a view reply (tests strip them to compare with the switch off)
-# (the round block's head only: its part lines follow it)
-ADDED_PREFIXES = (START_PREFIX, LESSONS_PREFIX, SHOWN_HEAD)
-# the shapes of our own sheets (`combos`, docs/dev/agent_lookups_combos.md; the threats by effect class,
-# docs/dev/agent_lookups.md), named and nothing more: the agent's parts are free text, nothing is checked
-SHEET_SHAPES = (
-    "Our sheets' fields: combos: How it wins; plays, each with Do, Needs, Fails; Watch. threats: one line per effect "
-    "class: the class, its cards with copies. Free text is accepted too; nothing is checked."
-)
-
+ADDED_PREFIXES = (START_PREFIX, LESSONS_PREFIX, "GAME PLAN CHECK")
 # single-word card names that are also ordinary words: refused only away from the start of a sentence, where a
 # capital letter could be the sentence's own
 COMMON_WORDS = {
@@ -244,159 +196,1413 @@ def allowed_cards(own: dict | None, enemy: dict | None, extra=()) -> set | None:
     return set(own) | set(enemy) | {str(x) for x in extra if x}
 
 
-# ---------------------------------------------------------------------------------------------- the plan
-class Plan:
-    """The three parts of the agent's plan, each replaceable (`write`) and amendable (`amend`) on its own."""
-
-    def __init__(self):
-        self.parts: dict = {}
-        self.written_at: dict | None = None  # {round, decision} of the first write that stored a part
-        self.writes = 0
-        self.amends = 0
-        self.reads = 0  # the agent's own `plan` calls
-        self.shown = 0  # the round blocks shown (Plan.shown_text), not reads
-        self.material_reads = 0
-        self.refused = 0
-
-    def written(self) -> bool:
-        return any(self.parts.values())
-
-    def complete(self) -> bool:
-        """(2026-12-23) all three parts written: the table's planning step ends."""
-        return all(self.parts.get(p) for p in PARTS)
-
-    def _check(self, label: str, part: str, new: str, own: str, allowed: set | None) -> str | None:
-        """Why `new` (the part as it would be stored) is refused, or None. Only `own` (the agent's own words of this
-        call, before any "[R<n>] " mark) is read for card names: what is stored already passed."""
-        if len(new) > PART_CAP:
-            return (
-                f"{label}: REFUSED, nothing stored: the part would be {len(new):,} characters, over its cap of "
-                f"{PART_CAP:,} (write it shorter, or `plan write {part}` to replace it)"
-            )
-        bad = foreign_cards(own, allowed)
-        if bad:
-            return (
-                f"{label}: REFUSED, nothing stored: {', '.join(bad)} "
-                + ("is a card" if len(bad) == 1 else "are cards")
-                + " in neither deck list (`plan material` lists both); if you mean the words, write them in lower case"
-            )
-        return None
-
-    def write(self, part: str, text: str, rnd, dno, allowed: set | None) -> tuple[bool, str]:
-        text = str(text or "").strip()
-        if not text:
-            return False, f"plan write {part}: no text (`plan write {part} <text>`)"
-        why = self._check(f"plan write {part}", part, text, text, allowed)
-        if why:
-            self.refused += 1
-            return False, why
-        self.parts[part] = text
-        self.writes += 1
-        if self.written_at is None:
-            self.written_at = {"round": rnd, "decision": dno}
-        return True, f"plan write {part}: stored ({len(text):,} of {PART_CAP:,} characters); `plan` shows all three"
-
-    def amend(self, part: str, text: str, rnd, dno, allowed: set | None) -> tuple[bool, str]:
-        text = str(text or "").strip()
-        if not text:
-            return False, f"plan amend {part}: no text (`plan amend {part} <text>`)"
-        line = f"[R{rnd if rnd is not None else '?'}] {text}"
-        old = self.parts.get(part) or ""
-        new = (old + "\n" + line) if old else line
-        why = self._check(f"plan amend {part}", part, new, text, allowed)
-        if why:
-            self.refused += 1
-            return False, why
-        self.parts[part] = new
-        self.amends += 1
-        if self.written_at is None:
-            self.written_at = {"round": rnd, "decision": dno}
-        return True, f"plan amend {part}: amended ({len(new):,} of {PART_CAP:,} characters)"
-
-    def text(self, part: str | None = None) -> str:
-        if not self.written():
-            return empty_text()
-        names = [part] if part else list(PARTS)
-        out = []
-        if not part:
-            w = self.written_at or {}
-            out.append(
-                f"YOUR GAME PLAN (first written at decision #{w.get('decision')}, R{w.get('round')}; "
-                f"{self.amends} amend{'s' if self.amends != 1 else ''}):"
-            )
-        for p in names:
-            body = self.parts.get(p)
-            out.append(f"{PART_HEADS[p]}: " + (body if body else f"(not written: `plan write {p} <text>`)"))
-        return "\n".join(out)
-
-    def shown_text(self) -> str:
-        """The round block: the text `plan` prints (all three parts, amend lines included), its head naming the amend
-        command. Only while something is written (core.py shows it then)."""
-        head, _, rest = self.text().partition("\n")
-        return f"{head[:-2]}; {SHOWN_AMEND}):\n{rest}"
-
-    def chars(self) -> dict:
-        return {p: len(self.parts.get(p) or "") for p in PARTS}
-
-    def summary(self) -> dict:
-        w = self.written_at or {}
-        return {
-            "written": self.written(),
-            "written_at_decision": w.get("decision"),
-            "written_at_round": w.get("round"),
-            "chars": self.chars(),
-            "writes": self.writes,
-            "amends": self.amends,
-            "reads": self.reads,
-            "shown": self.shown,
-            "material_reads": self.material_reads,
-            "refused": self.refused,
-        }
-
-
-def empty_text() -> str:
-    """`plan` while nothing is written: the command, the cap, where the parts are named, our sheets' fields."""
-    return (
-        f"No game plan written yet: `plan write <plan|combos|threats> <text>` (each part up to {PART_CAP:,} "
-        'characters; the parts are named in the handbook\'s "Your game plan"). ' + SHEET_SHAPES
-    )
+# the whole lessons text: `lessons help` (the handbook has the short form, help_text)
+LESSONS_HELP = (
+    "\n## Lessons from earlier games\n"
+    "- `lessons`: notes from earlier games of this matchup, from both sides (each line says whose side wrote it). "
+    "After the game (or a concede), `lessons write <text>` stores a few lines on what decided it, by effects and "
+    f"situations (up to {LESSON_CAP} characters; no seed numbers or unit codes; a card fact that is wrong is refused; "
+    "a second write in the same game replaces the first). Notes of your two decks come first; a note from another "
+    "deck is marked. When the notes outgrow what `lessons` shows, the write's reply asks once for `lessons "
+    "consolidate <text>` (a few notes, one per line, each ending with the numbers of the notes it comes from, as "
+    "[1,3]). A relic a note names comes from the shared relic deck: either side may claim it.\n"
+)
+# fix round (review lifecycle #4: Jonru's live handbook with the lookups, the plan and the lessons on was 29,226
+# characters, over the 29,000 cap): the handbook's sections are short; `plan help` and `lessons help` have it all
+PLAN_HELP_SHORT = (
+    "\n## Your game plan\n"
+    "- `plan setup` at your first decision, `plan game` at your first R1 deploy decision; each field names things of "
+    'this game. From R2 a GAME PLAN CHECK opens each round: put "plan keep" or "plan amend <field>: <text>" first '
+    "in your next act. `plan help`: every form.\n"
+)
+LESSONS_HELP_SHORT = (
+    "\n## Lessons from earlier games\n"
+    "- `lessons`: this matchup's notes, both sides. After the game `lessons write <text>`; when asked, `lessons "
+    "consolidate <text>`. Relics come from the shared relic deck: either side may claim one. `lessons help`: all.\n"
+)
 
 
 def help_text(plan: bool, lessons: bool) -> str:
-    """The handbook's sections while a switch is on (nothing while both are off): "## Your game plan" and
-    "## Lessons from earlier games", each on its own. Starts with one blank line: core.handbook_text joins it to a
-    handbook whose trailing newlines it strips."""
+    """The handbook's sections while a switch is on (nothing while both are off): "## Your game plan" and "## Lessons
+    from earlier games", each short (the full forms: `plan help`, plan_help_full; `lessons help`, LESSONS_HELP). Starts
+    with one blank line: core.handbook_text joins it to a handbook whose trailing newlines it strips."""
     out = ""
     if plan:
-        out += (
-            "\n## Your game plan\n"
-            "- `plan write <part> <text>` stores a part, replacing it; `plan amend <part> <text>` adds a line marked "
-            "with the round; `plan` shows all three parts, `plan <part>` one. The parts: "
-            + "; ".join(f"`{p}` ({PART_NAMES[p]})" for p in PARTS)
-            + f". Each part holds up to {PART_CAP:,} characters, the round marks included. A card named in a part "
-            "must be in one of the two deck lists (Seekers, Legacies, relics and terrain may always be named).\n"
-            f"- {SHEET_SHAPES}\n"
-            "- `plan material`: both deck lists with card texts (the enemy's starting list is public: never its order "
-            "or hand), the enemy's cards by effect, your Seeker's sheet when there is one, and the table as the game "
-            "shows it now; `plan material mine|enemy|threats|sheet|table` gives one part.\n"
-            "- In a TTS game the table waits for your plan at the start: your first decision is `agent_plan`, and "
-            "nobody plays until all three parts are stored (the game then starts by itself: call wait). An act there "
-            "sends nothing; `plan skip` starts the game without a plan.\n"
-        )
+        out += PLAN_HELP_SHORT
     if lessons:
-        out += (
-            "\n## Lessons from earlier games\n"
-            "- `lessons`: notes from earlier games of this matchup. After the game (or a concede), `lessons write "
-            f"<text>` stores a few lines on what decided it, by effects and situations (up to {LESSON_CAP} "
-            "characters; no seed numbers or unit codes; a second write in the same game replaces the first). Notes of "
-            "your two decks come first; a note from another deck is marked. When the notes outgrow what `lessons` "
-            "shows, the write's reply asks once for `lessons consolidate <text>` (a few notes, one per line). A relic a "
-            "note names comes from the shared relic deck: either side may claim it.\n"
-        )
+        out += LESSONS_HELP_SHORT
     return out
 
 
+def plan_help_full() -> str:
+    """`plan help`: every form of both plans, the fields' anchors and caps, the rule forms, the round check and the
+    setup bid's facts."""
+    rules = " | ".join(RULE_FORMS)
+    return "\n".join(
+        [
+            "PLAN HELP",
+            "SETUP PLAN, at your first decision (the board is empty, your hand too; the mulligan comes after "
+            "placement). One command, one field a line:",
+            "  plan setup",
+            "  terrain: <where the tall pieces go> (optional)",
+            "  husks: <where the husks go> (optional; the corner is not yours yet: plan husks for either corner)",
+            "  bid: max <N> <reason> (the most echo your setup bid card may cost)",
+            "  corner: <if you win the bid: zone, initiative or either; why>",
+            "  r1: <what your first units do in round 1>",
+            f"  Up to {SETUP_CAP} characters, {SETUP_FIELD_CAP} a field. bid: max N becomes the rule 'bid at most "
+            "N', checked at the setup bid.",
+            "THE SETUP BID: the winner picks the corner or round-1 initiative and the other seat gets the other; "
+            "every bid card is banished. The setup-bid winner won 35 of 72 recorded agent games.",
+            "GAME PLAN, at your first deploy decision of R1 (terrain, husks, corner and your hand are known):",
+            "  plan game",
+            "  win: <how and by which round: R<n> and a husk, a card or a number> (required)",
+            "  targets: <1 to 3 enemy units or cards: E-codes or names of the enemy list>",
+            "  carrier: <1 or 2 of your units or cards that carry relics, or none>",
+            "  echo: keep <N> for <a card of yours, or counter>",
+            "  husks: <the husk ids you take or deny: husk_2 ...>",
+            "  rule: <one rule a line, up to 5; forms below>",
+            "  note: <anything else, optional>",
+            f"  Caps: win {FIELD_CAPS['win']}, targets {FIELD_CAPS['targets']}, carrier {FIELD_CAPS['carrier']}, "
+            f"echo {FIELD_CAPS['echo']}, husks {FIELD_CAPS['husks']}, note {FIELD_CAPS['note']}, rule "
+            f"{FIELD_CAPS['rule']} each; {GAME_CAP:,} in all without the rules.",
+            "  Refused: a field with no anchor of its kind; a field with more than one sentence that names nothing of "
+            "this game (a husk, a card, a unit, a round, a number); a field copied from the handbook, your deck "
+            "guide or your sheet; a unit code that names no unit.",
+            f"RULE FORMS (who: M<n>, a card of yours, Seeker, carrier(s), all): {rules}",
+            "  A rule is checked before each step is sent. A step that breaks it is stopped once a round; send it "
+            "again to play it anyway.",
+            'ROUND CHECK, from R2, at your first decision of the round: put "plan keep" first in your next act, or '
+            '"plan amend <field>: <text>" / "plan rule <n>: <rule>" / "plan rule <n> off". The same forms work as '
+            f"the plan command. At most {AMENDS_PER_ROUND} changes a round. An act without an answer is stopped "
+            "once; sent again it counts as a keep.",
+            "`plan` shows both plans; `plan material [mine|enemy|threats|table]` the deck lists and the table.",
+        ]
+    )
+
+
+# ---------------------------------------------------------------------------------------------- the two plans
+# (2026-12-24, docs/dev/agent_game_plan.md "Two plans") A SETUP PLAN at the seat's first decision (empty board, empty
+# hand) and a GAME PLAN at its first deploy decision of R1; from R2 a round check at the first decision of each round.
+# Every field must name things of this game; the rule lines are parsed by plan_rules.py (package R) and checked by
+# core before each step is sent.
+SETUP_FIELDS = ("terrain", "husks", "bid", "corner", "r1")
+SETUP_REQUIRED = ("bid", "corner", "r1")
+SETUP_CAP = 600
+SETUP_FIELD_CAP = 160
+GAME_FIELDS = ("win", "targets", "carrier", "echo", "husks", "rule", "note")
+GAME_REQUIRED = ("win",)
+GAME_DECISIONS = ("deploy_order", "deploy_select")  # the seat's first of these in R1 asks for the game plan
+FIELD_CAPS = {"win": 200, "targets": 160, "carrier": 80, "echo": 100, "husks": 160, "rule": 90, "note": 160}
+GAME_CAP = 1200  # the whole game plan without its rules
+RULES_MAX = 5
+AMENDS_PER_ROUND = 3
+COPY_SHARE = 0.35  # a field with this share of its word 3-grams in the handbook + deck guide + sheet is a copy
+COPY_MIN_GRAMS = 5  # a field with fewer 3-grams is too short to call a copy
+GENERIC_MAX = 1  # sentences a field may hold that name nothing of this game
+RULE_FORMS = (
+    "keep <N> echo [until R<n>] [while <enemy> stands]",
+    "<who> hp >= <N>",
+    '<who> no lone charge [<N>"]',
+    "<who> out of reach of <enemy|any>",
+    "<who> risk below <N>%",
+    '<who> within <N>" of <ally>',
+    "focus <enemy> [with <who>]",
+    "bid at most <N>",
+    "claim with <who>",
+)
+CORNER_NOTE = "the corner is decided by the setup bid after husk placement: plan husks for either corner"
+CORNER_RX = re.compile(r"\b(?:my|our)\s+(?:corner|side)\b", re.I)
+CORNER_WORDS_RX = re.compile(r"\b(zone|corner|initiative|either)\b", re.I)
+BID_RX = re.compile(r"^\s*max\s+(\d+)\b", re.I)
+KEEP_RX = re.compile(r"\bkeep\s+(\d+)\b", re.I)
+CODE_RX = re.compile(r"(?<![\w'-])([ME](?:1\d|20|[1-9]))(?![\w'-])")
+# a husk id: husk_2, and (fix round, review lifecycle #5) "husk 2" / "husk2" as a pilot writes it
+HUSK_RX = re.compile(r"(?<![\w-])(husk[ _]?\d+)(?![\w-])", re.I)
+ROUND_RX = re.compile(r"(?<![\w'-])R(\d+)(?![\w'-])")
+DIGIT_RX = re.compile(r"\d")
+SENTENCE_RX = re.compile(r"(?<=[.;!?])\s+|\n+")
+SETUP_HEAD_RX = re.compile(r"^\s*(?:plan\s+)?setup\b[ \t]*:?[ \t]*", re.I)
+GAME_HEAD_RX = re.compile(r"^\s*(?:plan\s+)?game\b[ \t]*:?[ \t]*", re.I)
+
+SETUP_START_LINE = (
+    START_PREFIX + "write your setup plan before your first act, in one command: `plan setup` and one field a line "
+    "(bid: max <N>, corner:, r1:; terrain:, husks: optional); `plan help` gives the forms."
+)
+SETUP_FIRST_ACT_STOP = (
+    START_PREFIX + "nothing was sent: write your setup plan now (plan setup ...; plan help shows the fields); send "
+    "the act again to play without one."
+)
+GAME_START_LINE = (
+    START_PREFIX + "write your game plan now, before you deploy: `plan game` and one field a line (win:, targets:, "
+    "carrier:, echo:, husks:, rule:, note:); `plan help` gives the forms."
+)
+GAME_FIRST_ACT_STOP = (
+    START_PREFIX + "nothing was sent: write your game plan now (plan game ...; plan help shows the fields); send the "
+    "act again to play without one."
+)
+GAME_LATE_LINE = START_PREFIX + "no game plan is written (`plan game` and one field a line; `plan help`)."
+CHECK_HEAD = "GAME PLAN CHECK ("
+CHECK_STOP = (
+    'GAME PLAN CHECK: nothing was sent: put "plan keep" first in your act, or amend (plan amend <field>: <text>); '
+    "send the act again to play on with the plan as it is."
+)
+CHECK_IMPLICIT = 'GAME PLAN CHECK: counted as keep (send "plan keep" or an amend first in an act)'
+NO_CHECK_KEEP = "plan keep: no check is open (nothing to answer)"
+# fix round (review drift #1, lifecycle #2): an act whose leading plan step was refused sends none of its game steps
+PLAN_STEP_REFUSED = (
+    "NOT SENT: a plan step of this act was refused (its reason is above), so the act's game steps were not sent; "
+    "fix the plan step, or send the act without it"
+)
+SETUP_STEP_GAME = (
+    "plan game: REFUSED, nothing stored: the table's planning step waits for your setup plan (plan setup ...) or "
+    "plan skip; the game plan comes at your first deploy decision"
+)
+
+
+def _setup_step_line(lessons: bool) -> str:
+    first = "`lessons`, then `plan material`" if lessons else "`plan material`"
+    return (
+        START_PREFIX + "the game waits for your setup plan: nobody plays until it is stored. Read " + first + ", then "
+        "write it in one command: `plan setup` and one field a line (bid: max <N>, corner:, r1:; terrain:, husks: "
+        "optional); the game starts once it is stored (then call wait). `plan skip` starts it without one."
+    )
+
+
+SETUP_STEP_ACT_STOP = (
+    START_PREFIX + "nothing was sent: the game starts once your setup plan is stored (`plan setup` ...) or skipped "
+    "(`plan skip`); then call wait."
+)
+SETUP_STEP_DONE_LINE = START_PREFIX + "your setup plan is stored: the game starts now; call wait."
+
+
+def setup_step_line(lessons: bool) -> str:
+    """What the TTS planning step (agent_plan) says while the setup plan is not stored."""
+    return _setup_step_line(lessons)
+
+
+def _rules_module():
+    """plan_rules.py (package R), or None while it is not installed."""
+    try:
+        import plan_rules  # noqa: PLC0415
+
+        return plan_rules
+    except ImportError:
+        return None
+
+
+def default_rule_parser():
+    """plan_rules.parse, or None while plan_rules.py is not installed."""
+    mod = _rules_module()
+    return getattr(mod, "parse", None) if mod is not None else None
+
+
+def _card_facts_module():
+    """card_facts.py (package F), or None while it is not installed."""
+    try:
+        import card_facts  # noqa: PLC0415
+
+        return card_facts
+    except ImportError:
+        return None
+
+
+def call_parser(parse, text: str, ctx=None):
+    """parse(text), with the deck lists (own_cards, enemy_cards) when the parser takes them (plan_rules.parse does:
+    a card name in no list is then refused); a list not known is not passed."""
+    import inspect  # noqa: PLC0415
+
+    kw = {}
+    try:
+        params = inspect.signature(parse).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if ctx is not None:
+        if "own_cards" in params and ctx.own_cards is not None:
+            kw["own_cards"] = set(ctx.own_cards)
+        if "enemy_cards" in params and ctx.enemy_cards is not None:
+            kw["enemy_cards"] = set(ctx.enemy_cards)
+    return parse(text, **kw)
+
+
+def _rule_form(rule) -> int | None:
+    f = rule.get("form") if isinstance(rule, dict) else getattr(rule, "form", None)
+    return f if isinstance(f, int) else None
+
+
+# ---- the context of a check: what the game knows when a plan is written
+class PlanCtx:
+    """`ctx` as core passes it ({lists, husks, units, handbook_text, guide_text, sheet_text}, every key optional):
+    - lists: {"own": {card: n} | None, "enemy": {card: n} | None, "own_seeker", "own_legacy", "enemy_seeker",
+      "enemy_legacy"} (a list None: not known, e.g. an imported enemy deck);
+    - husks: the husk ids on the table (["husk_1", ...], or the view's husk rows with "id"), None: not known;
+    - units: {code: card} of the units on the table now, None: not known (codes are then not checked);
+    - handbook_text, guide_text (the seat's DECKS.md section), sheet_text (its COMBOS sheet): the copy check's
+      sources;
+    - parse_rule: a rule parser in place of plan_rules.parse (tests); v: the version number a write will get."""
+
+    def __init__(self, ctx: dict | None):
+        c = ctx if isinstance(ctx, dict) else {}
+        lists = c.get("lists") if isinstance(c.get("lists"), dict) else {}
+        self.own = lists.get("own") if isinstance(lists.get("own"), dict) else None
+        self.enemy = lists.get("enemy") if isinstance(lists.get("enemy"), dict) else None
+        self.own_seeker, self.enemy_seeker = lists.get("own_seeker"), lists.get("enemy_seeker")
+        extra_own = {str(x) for x in (lists.get("own_seeker"), lists.get("own_legacy")) if x}
+        extra_enemy = {str(x) for x in (lists.get("enemy_seeker"), lists.get("enemy_legacy")) if x}
+        self.own_cards = (set(self.own) | extra_own) if self.own is not None else None
+        self.enemy_cards = (set(self.enemy) | extra_enemy) if self.enemy is not None else None
+        self.extra_own, self.extra_enemy = extra_own, extra_enemy
+        h = c.get("husks")
+        if isinstance(h, list):
+            ids = [str(x.get("id")) if isinstance(x, dict) else str(x) for x in h]
+            self.husks = {i.lower() for i in ids if i and i != "None"}
+        else:
+            self.husks = None
+        u = c.get("units")
+        self.units = {str(k): str(v) for k, v in u.items()} if isinstance(u, dict) else None
+        self.sources = "\n".join(str(c.get(k) or "") for k in ("handbook_text", "guide_text", "sheet_text"))
+        self._grams: set | None = None
+        self.parse_rule = c.get("parse_rule") if callable(c.get("parse_rule")) else None
+        self.v = c.get("v")
+        # the skills either seat's cards print (an anchor: "Onslaught on a wounded unit" is of this game's decks)
+        held = set(self.own or {}) | set(self.enemy or {}) | extra_own | extra_enemy
+        self.skills = _skill_names_of(held)
+        self.short_names = _short_names(extra_own | extra_enemy)
+        self._loose: dict = {}
+
+    def loose_names(self, text: str, side: str = "any") -> list[str]:
+        """(fix round, review lifecycle #5) the cards of a deck list `text` names as a pilot writes them, any case:
+        whole, in the plural ("their Knights of Astaris", "Citadel Crossbowmen"), the part before the name's comma
+        ("Polinore"), a Seeker by its own name ("Sigrith", "Jonru", "Nar'Tak"). `side`: "own", "enemy" or "any"; a
+        list not known gives nothing here (card_names_in still reads exact names)."""
+        cards = set()
+        if side in ("own", "any") and self.own_cards is not None:
+            cards |= self.own_cards
+        if side in ("enemy", "any") and self.enemy_cards is not None:
+            cards |= self.enemy_cards
+        if side in ("own", "any"):
+            cards |= self.extra_own
+        if side in ("enemy", "any"):
+            cards |= self.extra_enemy
+        key = (side, frozenset(cards))
+        rx = self._loose.get(key)
+        if rx is None:
+            rx = self._loose[key] = _loose_rx(cards)
+        t = _norm(text).lower()
+        return list(dict.fromkeys(name for pat, name in rx if pat.search(t)))
+
+    def source_grams(self) -> set:
+        if self._grams is None:
+            self._grams = _grams(self.sources)
+        return self._grams
+
+    def is_enemy_card(self, name: str) -> bool:
+        if self.enemy_cards is None:
+            return True  # the list is hidden (an imported deck): any card may be the enemy's
+        return name in self.enemy_cards
+
+    def is_own_card(self, name: str) -> bool:
+        if self.own_cards is None:
+            return True
+        return name in self.own_cards
+
+
+def _skill_names_of(cards: set) -> list:
+    out = set()
+    for n in cards:
+        for s in (db().get(n) or {}).get("skills") or []:
+            nm = s.get("name") if isinstance(s, dict) else s
+            if nm and len(str(nm)) >= 4:
+                out.add(str(nm))
+    return sorted(out, key=len, reverse=True)
+
+
+def _short_names(seekers: set) -> list:
+    """The words a Seeker goes by: each capitalised word of 4 letters or more before the name's comma ("Sigrith",
+    "Andravos"; "Jonru" of "Mad Jonru, Starving Maw")."""
+    out = set()
+    for n in seekers:
+        if (db().get(n) or {}).get("card_type") != "seeker":
+            continue
+        for w in _norm(n).split(",")[0].split():
+            if len(w) >= 4 and w[0].isupper():
+                out.add(w)
+    return sorted(out)
+
+
+def _word_rx(w: str) -> str:
+    """One word of a card name, any case, its plural too (knight/knights, crossbowman/crossbowmen)."""
+    if w.endswith("man") and len(w) > 4:
+        return re.escape(w[:-3]) + "m[ae]n"
+    if w.endswith("y") and len(w) > 3:
+        return re.escape(w[:-1]) + "(?:y|ies)"
+    return re.escape(w) + "(?:e?s)?"
+
+
+def _loose_rx(cards: set) -> list:
+    """[(pattern, card)] for PlanCtx.loose_names, longest names first: the whole name (every word may take its
+    plural), the part before a comma when it holds a word of 4 letters or more, and a Seeker's short names."""
+    out = []
+    for name in sorted(cards, key=len, reverse=True):
+        forms = [_norm(name)]
+        head = _norm(name).split(",")[0].strip()
+        if "," in name and any(len(w) >= 4 for w in head.split()):
+            forms.append(head)
+        if (db().get(name) or {}).get("card_type") == "seeker":
+            forms += _short_names({name})
+        for f in dict.fromkeys(forms):
+            words = re.findall(r"[a-z0-9']+", f.lower())
+            if not words or (len(words) == 1 and len(words[0]) < 4):
+                continue
+            body = r"[\s,\-]+".join(_word_rx(w) for w in words)
+            out.append((re.compile(rf"(?<![\w'-]){body}(?![\w'-])"), name))
+        words = re.findall(r"[a-z0-9']+", head.lower())
+        if (db().get(name) or {}).get("card_type") == "unit" and len(words) > 1:
+            # a unit by one word of its name after an article ("the Maulers", "their Knights"): its first or last
+            # word of 5 letters or more
+            for w in dict.fromkeys((words[0], words[-1])):
+                if len(w) >= 5:
+                    out.append(
+                        (re.compile(rf"(?<![\w'-])(?:the|their|my|our|your|his|her)\s+{_word_rx(w)}(?![\w'-])"), name)
+                    )
+    return out
+
+
+def _grams(text: str) -> set:
+    w = re.findall(r"[a-z0-9']+", _norm(text).lower())
+    return {tuple(w[i : i + 3]) for i in range(len(w) - 2)}
+
+
+def copied_share(text: str, ctx: PlanCtx) -> float:
+    """The share of `text`'s word 3-grams found in the handbook + the seat's deck guide + its sheet (0 for a text of
+    fewer than COPY_MIN_GRAMS 3-grams, or with no sources)."""
+    g = _grams(text)
+    if len(g) < COPY_MIN_GRAMS:
+        return 0.0
+    src = ctx.source_grams()
+    if not src:
+        return 0.0
+    return len(g & src) / len(g)
+
+
+def sentences(text: str) -> list[str]:
+    """A field's sentences: split after . ; ! ? followed by a space, and at line breaks ("(6.7,-8.8)" stays whole)."""
+    return [s.strip() for s in SENTENCE_RX.split(str(text or "")) if s and s.strip(" .;!?\t")]
+
+
+def _has_word(text: str, words) -> bool:
+    t = _norm(text)
+    return any(re.search(rf"(?<![\w'-]){re.escape(w)}(?![\w'-])", t) for w in words)
+
+
+def has_anchor(sentence: str, ctx: PlanCtx) -> bool:
+    """A sentence names something of this game: a card name (or a skill either deck prints, or a Seeker's own name),
+    a unit code, a husk id, a round, a number."""
+    s = _norm(sentence)
+    if DIGIT_RX.search(s) or HUSK_RX.search(s) or CODE_RX.search(s):
+        return True
+    if card_names_in(s) or ctx.loose_names(s):
+        return True
+    return _has_word(s, ctx.short_names) or _has_word(s, ctx.skills)
+
+
+def generic_sentences(text: str, ctx: PlanCtx) -> list[str]:
+    """The sentences of `text` that name nothing of this game (has_anchor)."""
+    return [s for s in sentences(text) if not has_anchor(s, ctx)]
+
+
+def _clip(text: str, n: int = 80) -> str:
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    return t if len(t) <= n else t[: n - 3].rstrip() + "..."
+
+
+def text_checks(field: str, text: str, ctx: PlanCtx) -> str | None:
+    """The two text checks every field but `rule` passes: at most GENERIC_MAX sentences that name nothing of this
+    game, and not a copy of the handbook, the deck guide or the sheet. The refusal's text, or None."""
+    gen = generic_sentences(text, ctx)
+    if len(gen) > GENERIC_MAX:
+        return (
+            f'{field}: "{_clip(gen[GENERIC_MAX])}" names nothing of this game (a husk, a card, a unit, a round); a '
+            f"field may hold {GENERIC_MAX} such sentence, this one holds {len(gen)}"
+        )
+    share = copied_share(text, ctx)
+    if share >= COPY_SHARE:
+        return (
+            f"{field}: {round(share * 100)}% of it is copied from the handbook, your deck guide or your sheet; write "
+            "what you will do in this game, in your own words"
+        )
+    return None
+
+
+def _codes(text: str) -> list[str]:
+    return list(dict.fromkeys(m.group(1) for m in CODE_RX.finditer(_norm(text))))
+
+
+def _husk_ids(text: str) -> list[str]:
+    """The husk ids `text` names, as husk_N ("husk 2", "Husk_2", "husk2" all read husk_2)."""
+    return list(dict.fromkeys("husk_" + re.sub(r"\D", "", m.group(1)) for m in HUSK_RX.finditer(_norm(text))))
+
+
+def _code_check(field: str, text: str, ctx: PlanCtx) -> str | None:
+    if ctx.units is None:
+        return None
+    bad = [c for c in _codes(text) if c not in ctx.units]
+    if bad:
+        return f"{field}: {', '.join(bad)} names no unit on the table now (codes change: name the card)"
+    return None
+
+
+def _whole_generic(field: str, text: str) -> str:
+    return f'{field}: "{_clip(text)}" names nothing of this game (a husk, a card, a unit, a round)'
+
+
+def anchor_check(field: str, text: str, ctx: PlanCtx) -> str | None:
+    """The field's own anchor (the table in docs/dev/agent_game_plan.md "Fields"), or None when it has one."""
+    t = _norm(text)
+    names = list(dict.fromkeys(card_names_in(t) + ctx.loose_names(t)))
+    nothing = not any(has_anchor(s, ctx) for s in sentences(t))
+    if field == "win":
+        rounds = [int(m.group(1)) for m in ROUND_RX.finditer(t)]
+        rest = ROUND_RX.sub(" ", t)
+        if not any(2 <= r <= 13 for r in rounds):
+            if nothing:
+                return _whole_generic(field, text)
+            return f"{field}: names no round from R2 to R13 (by which round you mean to win: R6)"
+        if not (_husk_ids(t) or names or DIGIT_RX.search(rest)):
+            return f"{field}: names no husk, card or number besides the round (how you get there: husk_2, 40, ...)"
+        return None
+    if field == "targets":
+        found = [c for c in _codes(t) if c.startswith("E")] + [n for n in names if ctx.is_enemy_card(n)]
+        found = list(dict.fromkeys(found))
+        if not found:
+            return f"{field}: names no enemy unit or card (an E-code, or a card of the enemy list: plan material enemy)"
+        if len(found) > 3:
+            return f"{field}: names {len(found)} enemy units or cards ({', '.join(found)}); at most 3"
+        return None
+    if field == "carrier":
+        if re.fullmatch(r"\s*none\b.*", t, re.I | re.S):
+            return None
+        found = [c for c in _codes(t) if c.startswith("M")] + [n for n in names if ctx.is_own_card(n)]
+        found = list(dict.fromkeys(found))
+        if not found:
+            # (a carrier is one of yours: an enemy card names no carrier)
+            return f"{field}: names none of your units or cards (an M-code, a card of your list), or write none"
+        if len(found) > 2:
+            return f"{field}: names {len(found)} of your units or cards ({', '.join(found)}); at most 2"
+        return None
+    if field == "echo":
+        if not KEEP_RX.search(t):
+            return f"{field}: write it as keep <N> for <a card of yours, or counter> (keep 3 for Rebounding Throw)"
+        if not (names or re.search(r"\bcounter\b", t, re.I)):
+            # a card of either deck: echo kept to answer an enemy card is of this game too
+            return f"{field}: names no card to keep it for (yours, or the enemy card it answers; or the word counter)"
+        return None
+    if field == "husks":
+        ids = _husk_ids(t)
+        if not ids:
+            return f"{field}: names no husk id (husk_1 ...; the view's husks list them)"
+        if ctx.husks:
+            bad = [i for i in ids if i not in ctx.husks]
+            if bad:
+                return f"{field}: {', '.join(bad)} is no husk on this table (husks: {', '.join(sorted(ctx.husks))})"
+        return None
+    return None
+
+
+# ---- parsing a plan's text
+def parse_fields(text: str, fields: tuple, multi: tuple = ("rule",)) -> tuple[dict, list, str | None]:
+    """`field: text` lines (a line with no field continues the field before it). A text of one line may hold several
+    fields one after the other ("win: ... targets: ..."); in a text of several lines a field starts a line (so a
+    "terrain:" inside a sentence stays text). A line that starts with a lower-case word and a colon that is no field
+    is refused. (fields {name: text}, the `multi` lines in order [(name, text)], the error or None)."""
+    alts = "|".join(sorted(fields, key=len, reverse=True))
+    t = str(text or "").replace("\r\n", "\n").strip("\n")
+    names = ", ".join(fields)
+    if "\n" in t:
+        rx = re.compile(rf"(?m)^[ \t]*(?:[-*][ \t]+)?({alts})[ \t]*:", re.I)
+        for ln in t.split("\n"):
+            w = re.match(r"^[ \t]*(?:[-*][ \t]+)?([a-z][a-z0-9_]{1,15})[ \t]*:", ln)
+            if w and w.group(1) not in fields:
+                return {}, [], f"unknown field {w.group(1)!r} (fields: {names})"
+    else:
+        rx = re.compile(rf"(?:^|(?<=\s)|(?<=\|))({alts})\s*:", re.I)
+    ms = list(rx.finditer(t))
+    if not ms:
+        bad = re.match(r"\s*([a-z][\w ]{0,20}?)\s*:", t, re.I)
+        if bad:
+            return {}, [], f"unknown field {bad.group(1)!r} (fields: {names})"
+        return {}, [], f"no field found (fields: {names}; one a line, as `win: ...`)"
+    lead = t[: ms[0].start()].strip(" \t\n|")
+    if lead:
+        bad = re.match(r"\s*([a-z][\w ]{0,20}?)\s*:", lead, re.I)
+        what = f"unknown field {bad.group(1)!r}" if bad else f"text before the first field ({_clip(lead, 40)!r})"
+        return {}, [], f"{what} (fields: {names})"
+    out: dict = {}
+    lines: list = []
+    for i, m in enumerate(ms):
+        end = ms[i + 1].start() if i + 1 < len(ms) else len(t)
+        name = m.group(1).lower()
+        body = re.sub(r"\s+", " ", t[m.end() : end].strip(" \t\n|")).strip()
+        if name in multi:
+            if body:
+                lines.append((name, body))
+            continue
+        if name in out:
+            return {}, [], f"{name}: given twice (one {name}: line)"
+        out[name] = body
+    return out, lines, None
+
+
+def _chars(fields: dict) -> int:
+    return sum(len(f"{k}: {v}") for k, v in fields.items() if v)
+
+
+class SetupPlan:
+    """The setup plan: terrain, husks, bid (max <N>), corner, r1. Its bid becomes the rule `bid at most N`."""
+
+    KIND = "setup"
+
+    def __init__(self):
+        self.fields: dict = {}
+        self.bid_max: int | None = None
+        self.rule = None  # the parsed `bid at most N` (plan_rules.Rule), None while plan_rules is not installed
+        self.rule_text: str | None = None
+        self.notes: list = []
+
+    def write(self, text: str, ctx: dict | None = None) -> tuple[bool, str]:
+        """Checks and stores the whole setup plan (it replaces any earlier one); refused, nothing changes."""
+        c = PlanCtx(ctx)
+        label = "plan setup"
+        fields, _, err = parse_fields(SETUP_HEAD_RX.sub("", str(text or ""), count=1), SETUP_FIELDS, multi=())
+        if err:
+            return False, f"{label}: REFUSED, nothing stored: {err}"
+        miss = [f for f in SETUP_REQUIRED if not fields.get(f)]
+        if miss:
+            return False, (
+                f"{label}: REFUSED, nothing stored: {', '.join(miss)} missing (required: bid: max <N>, corner:, r1:)"
+            )
+        for f, v in fields.items():
+            if len(v) > SETUP_FIELD_CAP:
+                return False, f"{label}: REFUSED, nothing stored: {f}: {len(v)} characters, over {SETUP_FIELD_CAP}"
+        n = _chars(fields)
+        if n > SETUP_CAP:
+            return False, f"{label}: REFUSED, nothing stored: {n:,} characters, over {SETUP_CAP}"
+        m = BID_RX.match(fields["bid"])
+        if not m:
+            return False, (
+                f"{label}: REFUSED, nothing stored: bid: write it as max <N> (the most echo your setup bid card may "
+                "cost; a reason may follow)"
+            )
+        if not CORNER_WORDS_RX.search(fields["corner"]):
+            return False, (
+                f"{label}: REFUSED, nothing stored: corner: say what you take if you win the bid: zone, initiative "
+                "or either (and why)"
+            )
+        for f, v in fields.items():
+            share = copied_share(v, c)
+            if share >= COPY_SHARE:
+                return False, (
+                    f"{label}: REFUSED, nothing stored: {f}: {round(share * 100)}% of it is copied from the handbook, "
+                    "your deck guide or your sheet; write it in your own words"
+                )
+        bid = int(m.group(1))
+        rule_text = f"bid at most {bid}"
+        parse = c.parse_rule or default_rule_parser()
+        rule = call_parser(parse, rule_text, c) if parse is not None else None
+        if isinstance(rule, str):
+            rule = None
+        self.fields, self.bid_max, self.rule, self.rule_text = fields, bid, rule, rule_text
+        self.notes = [CORNER_NOTE] if any(CORNER_RX.search(fields.get(f) or "") for f in ("terrain", "husks")) else []
+        v = f" as v{c.v}" if c.v else ""
+        reply = f"{label}: stored{v} ({n:,} of {SETUP_CAP} characters; rule 0: {rule_text}, checked at the setup bid)"
+        return True, reply + "".join("\n" + x for x in self.notes)
+
+    def lines(self) -> list[str]:
+        return [f"{f}: {self.fields[f]}" for f in SETUP_FIELDS if self.fields.get(f)]
+
+    def to_dict(self) -> dict:
+        return {"fields": dict(self.fields), "bid_max": self.bid_max, "rule": self.rule_text, "notes": list(self.notes)}
+
+
+class GamePlan:
+    """The game plan: win, targets, carrier, echo, husks, up to RULES_MAX rule lines, note. Each field is checked for
+    its own anchor and the two text checks; each rule is parsed by plan_rules.parse."""
+
+    KIND = "game"
+
+    def __init__(self):
+        self.fields: dict = {}
+        self.rules: list = []  # [{"n", "text", "form", "rule"}] (rule: plan_rules.Rule)
+
+    @staticmethod
+    def check_field(field: str, text: str, ctx: PlanCtx) -> str | None:
+        """Why `text` cannot be field `field` (cap, unit codes, anchor, the two text checks), or None."""
+        cap = FIELD_CAPS.get(field)
+        if cap and len(text) > cap:
+            return f"{field}: {len(text)} characters, over {cap}"
+        return (
+            _code_check(field, text, ctx)
+            or anchor_check(field, text, ctx)
+            or (text_checks(field, text, ctx) if field != "rule" else None)
+        )
+
+    @staticmethod
+    def parse_rule(n: int, text: str, ctx: PlanCtx) -> tuple[dict | None, str | None]:
+        """({n, text, form, rule}, None) or (None, the refusal: over the cap, no rule form, not installed)."""
+        text = re.sub(r"\s+", " ", str(text or "")).strip()
+        if len(text) > FIELD_CAPS["rule"]:
+            return None, f"rule {n}: {len(text)} characters, over {FIELD_CAPS['rule']}"
+        parse = ctx.parse_rule or default_rule_parser()
+        if parse is None:
+            return None, f"rule {n}: the plan rules are not installed here"
+        r = call_parser(parse, text, ctx)
+        if isinstance(r, str) or r is None:
+            why = r or f'"{text}" is no rule form; forms: ' + " | ".join(RULE_FORMS)
+            return None, f"rule {n}: {why}"
+        out = {"n": n, "text": text, "form": _rule_form(r), "rule": r}
+        if ctx.own_cards is None or ctx.enemy_cards is None:
+            # fix round (review rules #7): with a deck list not known every name parses; one no card matches is said
+            pr = _rules_module()
+            why = pr.unchecked_reason(r, db()) if pr is not None and hasattr(pr, "unchecked_reason") else None
+            if why:
+                out["unchecked"] = why
+        return out, None
+
+    def write(self, text: str, ctx: dict | None = None) -> tuple[bool, str]:
+        """Checks and stores the whole game plan (it replaces any earlier one); refused, nothing changes."""
+        c = PlanCtx(ctx)
+        label = "plan game"
+        no = f"{label}: REFUSED, nothing stored: "
+        fields, rule_lines, err = parse_fields(GAME_HEAD_RX.sub("", str(text or ""), count=1), GAME_FIELDS)
+        if err:
+            return False, no + err
+        fields = {k: v for k, v in fields.items() if v}
+        miss = [f for f in GAME_REQUIRED if not fields.get(f)]
+        if miss:
+            return False, no + f"{', '.join(miss)} missing (win: how and by which round, R<n>)"
+        n = _chars(fields)
+        if n > GAME_CAP:
+            return False, no + f"{n:,} characters without the rules, over {GAME_CAP:,}"
+        for f in GAME_FIELDS:
+            if f in fields:
+                why = self.check_field(f, fields[f], c)
+                if why:
+                    return False, no + why
+        if len(rule_lines) > RULES_MAX:
+            return False, no + f"{len(rule_lines)} rules: at most {RULES_MAX}"
+        rules = []
+        for k, (_, body) in enumerate(rule_lines, 1):
+            r, why = self.parse_rule(k, body, c)
+            if why:
+                return False, no + why
+            rules.append(r)
+        self.fields, self.rules = fields, rules
+        v = f" as v{c.v}" if c.v else ""
+        return True, f"{label}: stored{v} ({n:,} of {GAME_CAP:,} characters; {rules_said(rules)})" + unchecked_said(
+            rules
+        )
+
+    def lines(self) -> list[str]:
+        return [f"{f}: {self.fields[f]}" for f in GAME_FIELDS if f != "rule" and self.fields.get(f)] + [
+            f"rule {r['n']}: {r['text']}" for r in self.rules
+        ]
+
+    def chars(self) -> int:
+        return _chars(self.fields)
+
+    def to_dict(self) -> dict:
+        return {
+            "fields": dict(self.fields),
+            "rules": [{"n": r["n"], "text": r["text"], "form": r.get("form")} for r in self.rules],
+        }
+
+
+def unchecked_said(rules: list) -> str:
+    """The note on rules stored that can never be checked (GamePlan.parse_rule's `unchecked`), or ""."""
+    bad = [r for r in rules if r.get("unchecked")]
+    return "".join(f"; rule {r['n']} stored, but cannot be checked: {r['unchecked']}" for r in bad)
+
+
+def rules_said(rules: list) -> str:
+    if not rules:
+        return "no rules"
+    return f"{len(rules)} rule{'s' if len(rules) != 1 else ''}: " + " | ".join(f"{r['n']} {r['text']}" for r in rules)
+
+
+# ---- the plan book: both plans, their versions, the round check
+class PlanBook:
+    """One game's plans (core.py keeps it on `self.plan`, carried in PLAN_STATE): the setup plan, the game plan, every
+    version, the round check and its snapshot, the rule nudges, the counts. Trail rows (kind `plan`, docs/dev/
+    agent_game_plan.md "What is recorded") are queued in `events`; core writes them (drain_events)."""
+
+    def __init__(self, parse_rule=None):
+        self.setup: SetupPlan | None = None
+        self.game: GamePlan | None = None
+        self.versions: list = []
+        self.check: dict = {"round": None, "shown_decision": None, "answered": None}
+        self.snap: dict | None = None
+        self.nudges: list = []  # {round, n, form, step, overridden}
+        self.changes: dict = {}  # round -> field and rule changes made in it
+        self.keeps = {"explicit": 0, "implicit": 0}
+        self.amends = 0
+        self.rules_set = 0
+        self.refused = 0
+        self.reads = 0
+        self.material_reads = 0
+        self.check_stopped: int | None = None  # the round whose check stopped an act once
+        self.stops_said: set = set()  # "setup" / "game": the first act's one stop per plan kind
+        self.legacy: dict | None = None  # an old three-part plan carried from an older connector
+        self.events: list = []
+        self._parse = parse_rule
+
+    # -- helpers
+    @property
+    def v(self) -> int:
+        return self.versions[-1]["v"] if self.versions else 0
+
+    def _ctx(self, ctx: dict | None, v: int | None = None) -> dict:
+        c = dict(ctx or {})
+        if self._parse is not None and not callable(c.get("parse_rule")):
+            c["parse_rule"] = self._parse
+        if v is not None:
+            c["v"] = v
+        return c
+
+    def _event(self, event: str, rnd, dno, **args) -> None:
+        self.events.append({"event": event, "round": rnd, "decision": dno, **args})
+
+    def drain_events(self) -> list:
+        out, self.events = self.events, []
+        return out
+
+    def _version(self, kind: str, rnd, dno) -> int:
+        plan = self.setup if kind == "setup" else self.game
+        d = plan.to_dict() if plan is not None else {}
+        v = self.v + 1
+        self.versions.append(
+            {
+                "v": v,
+                "kind": kind,
+                "round": rnd,
+                "decision": dno,
+                "fields": d.get("fields", {}),
+                "rules": d.get("rules"),
+            }
+        )
+        return v
+
+    def written(self, kind: str | None = None) -> bool:
+        if kind == "setup":
+            return self.setup is not None
+        if kind == "game":
+            return self.game is not None
+        return self.setup is not None or self.game is not None
+
+    def complete(self) -> bool:
+        """The TTS planning step's end: the setup plan is stored."""
+        return self.setup is not None
+
+    def rules(self) -> list:
+        """Every rule in force: the setup plan's `bid at most N` (n 0) and the game plan's rule lines, each
+        {n, text, form, rule, kind}."""
+        out = []
+        if self.setup is not None and self.setup.rule_text:
+            out.append(
+                {
+                    "n": 0,
+                    "text": self.setup.rule_text,
+                    "form": _rule_form(self.setup.rule) or 8,
+                    "rule": self.setup.rule,
+                    "kind": "setup",
+                }
+            )
+        if self.game is not None:
+            out += [{**r, "kind": "game"} for r in self.game.rules]
+        return out
+
+    # -- writes
+    def write_setup(self, text: str, ctx: dict | None, rnd=None, dno=None) -> tuple[bool, str]:
+        sp = SetupPlan()
+        ok, reply = sp.write(text, self._ctx(ctx, self.v + 1))
+        if not ok:
+            self.refused += 1
+            self._event("refused", rnd, dno, cmd="setup", field=None, why=reply)
+            return ok, reply
+        self.setup = sp
+        v = self._version("setup", rnd, dno)
+        self._event("setup_write", rnd, dno, v=v, fields=dict(sp.fields), chars=_chars(sp.fields), notes=sp.notes)
+        return ok, reply
+
+    def write_game(self, text: str, ctx: dict | None, rnd=None, dno=None, snap: dict | None = None):
+        gp = GamePlan()
+        ok, reply = gp.write(text, self._ctx(ctx, self.v + 1))
+        if not ok:
+            self.refused += 1
+            self._event("refused", rnd, dno, cmd="game", field=None, why=reply)
+            return ok, reply
+        self.game = gp
+        v = self._version("game", rnd, dno)
+        # fix round (review lifecycle #3): a whole new game plan answers an open round check
+        self._answer("game")
+        if snap is not None:
+            self.snap = snap
+        self._event(
+            "game_write",
+            rnd,
+            dno,
+            v=v,
+            fields=dict(gp.fields),
+            rules=[{"n": r["n"], "text": r["text"], "form": r.get("form")} for r in gp.rules],
+            chars=gp.chars(),
+        )
+        return ok, reply
+
+    def _changes_left(self, rnd) -> bool:
+        return self.changes.get(rnd, 0) < AMENDS_PER_ROUND
+
+    def _limit_reply(self, label: str, rnd=None, dno=None) -> str:
+        """The change limit (AMENDS_PER_ROUND a round): nothing changes; an open round check is closed as a keep
+        (fix round, review lifecycle #2: the reply's "kept" is then true, and the next act is not stopped)."""
+        if self.check_open():
+            self.keep(rnd, dno, how="limit")
+        return f"{label}: {AMENDS_PER_ROUND} changes this round already; the plan is kept as v{self.v}"
+
+    def amend(self, field: str, text: str, ctx: dict | None, rnd=None, dno=None) -> tuple[bool, str]:
+        """`plan amend <field>: <text>`: the field replaced whole (the game plan's while it is written, else the
+        setup plan's), checked as a write; at most AMENDS_PER_ROUND changes a round."""
+        field = str(field or "").strip().lower()
+        text = re.sub(r"\s+", " ", str(text or "")).strip()
+        label = "plan amend"
+        if field == "rule":
+            return False, f"{label}: a rule is changed with plan rule <n>: <rule> (or plan rule <n> off)"
+        target = self.game if (self.game is not None and field in GAME_FIELDS) else None
+        if target is None and self.setup is not None and field in SETUP_FIELDS and self.game is None:
+            target = self.setup
+        if target is None:
+            have = GAME_FIELDS if self.game is not None else SETUP_FIELDS if self.setup is not None else ()
+            if not have:
+                return False, f"{label}: no plan is written yet (plan setup ... or plan game ...)"
+            return False, f"{label}: {field!r} is no field of your plan (fields: {', '.join(have)})"
+        if not self._changes_left(rnd):
+            self.refused += 1
+            return False, self._limit_reply(label, rnd, dno)
+        if not text:
+            return False, f"{label}: no text (plan amend {field}: <text>)"
+        c = PlanCtx(self._ctx(ctx))
+        old = target.fields.get(field)
+        if target is self.game:
+            why = GamePlan.check_field(field, text, c)
+            new_fields = {**target.fields, field: text}
+            if not why and _chars(new_fields) > GAME_CAP:
+                why = f"{_chars(new_fields):,} characters without the rules, over {GAME_CAP:,}"
+            if why:
+                self.refused += 1
+                self._event("refused", rnd, dno, cmd="amend", field=field, why=why)
+                return False, f"{label}: REFUSED, nothing changed: {why}"
+            target.fields = new_fields
+            kind = "game"
+        else:
+            trial = SetupPlan()
+            fields = {**target.fields, field: text}
+            body = "\n".join(f"{k}: {v}" for k, v in fields.items() if v)
+            ok, reply = trial.write(body, self._ctx(ctx))
+            if not ok:
+                self.refused += 1
+                why = reply.split("nothing stored: ", 1)[-1]
+                self._event("refused", rnd, dno, cmd="amend", field=field, why=why)
+                return False, f"{label}: REFUSED, nothing changed: {why}"
+            self.setup = trial
+            kind = "setup"
+        self.changes[rnd] = self.changes.get(rnd, 0) + 1
+        self.amends += 1
+        v_from = self.v
+        v = self._version(kind, rnd, dno)
+        self._answer("amend")
+        self._event("amend", rnd, dno, v_from=v_from, v_to=v, field=field, old=old, new=text)
+        return True, f"plan amended: v{v} ({field})"
+
+    def set_rule(self, n, text: str, ctx: dict | None, rnd=None, dno=None) -> tuple[bool, str]:
+        """`plan rule <n>: <rule>`: rule n replaced (n = one past the last adds one), parsed by plan_rules."""
+        label = f"plan rule {n}"
+        if self.game is None:
+            return False, f"{label}: no game plan is written yet (plan game ...)"
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            return False, "plan rule: write plan rule <n>: <rule> (n from 1)"
+        rules = list(self.game.rules)
+        if n < 1 or n > min(len(rules) + 1, RULES_MAX):
+            return False, f"{label}: no such place (rules 1 to {min(len(rules) + 1, RULES_MAX)})"
+        if not self._changes_left(rnd):
+            self.refused += 1
+            return False, self._limit_reply(label, rnd, dno)
+        r, why = GamePlan.parse_rule(n, text, PlanCtx(self._ctx(ctx)))
+        if why:
+            self.refused += 1
+            self._event("rule_set", rnd, dno, n=n, text=text, form=None, parsed=False)
+            return False, f"{label}: REFUSED: " + why.split(": ", 1)[-1]
+        if n <= len(rules):
+            rules[n - 1] = r
+        else:
+            rules.append(r)
+        self.game.rules = rules
+        self.changes[rnd] = self.changes.get(rnd, 0) + 1
+        self.rules_set += 1
+        v = self._version("game", rnd, dno)
+        self._answer("amend")
+        self._event("rule_set", rnd, dno, n=n, text=r["text"], form=r.get("form"), parsed=True)
+        return True, f"plan amended: v{v} (rule {n})" + unchecked_said([r])
+
+    def rule_off(self, n, rnd=None, dno=None) -> tuple[bool, str]:
+        label = f"plan rule {n} off"
+        if self.game is None:
+            return False, f"{label}: no game plan is written yet"
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            return False, "plan rule <n> off: n is a number"
+        if not 1 <= n <= len(self.game.rules):
+            return False, f"{label}: no rule {n}"
+        if not self._changes_left(rnd):
+            self.refused += 1
+            return False, self._limit_reply(label, rnd, dno)
+        rules = [r for r in self.game.rules if r["n"] != n]
+        for k, r in enumerate(rules, 1):
+            r["n"] = k
+        self.game.rules = rules
+        self.changes[rnd] = self.changes.get(rnd, 0) + 1
+        v = self._version("game", rnd, dno)
+        self._answer("amend")
+        self._event("rule_off", rnd, dno, n=n)
+        return True, f"plan amended: v{v} (rule {n} off; the rules after it move up one)"
+
+    def first_act_stop(self, kind: str) -> str | None:
+        """The first act's one stop per plan kind and game while that plan is not written (SETUP_FIRST_ACT_STOP /
+        GAME_FIRST_ACT_STOP), None once said or once the plan is written."""
+        if kind in self.stops_said or self.written(kind):
+            return None
+        self.stops_said.add(kind)
+        return SETUP_FIRST_ACT_STOP if kind == "setup" else GAME_FIRST_ACT_STOP
+
+    # -- the round check
+    def check_due(self, rnd) -> bool:
+        """A round check is due: a game plan is written, the round is R2 or later and no check was shown in it."""
+        return self.game is not None and isinstance(rnd, int) and rnd >= 2 and self.check.get("round") != rnd
+
+    def open_check(self, now: dict, rnd, dno) -> str:
+        """Shows the round check: its block (check_block against the last snapshot), the snapshot kept for the next."""
+        then = self.snap
+        text = check_block(self, now, then)
+        self.check = {"round": rnd, "shown_decision": dno, "answered": None}
+        self._event("check_shown", rnd, dno, v=self.v, deltas=snap_diff(now, then))
+        self.snap = now
+        return text
+
+    def check_open(self) -> bool:
+        return self.check.get("round") is not None and self.check.get("answered") is None
+
+    def _answer(self, how: str) -> None:
+        if self.check_open():
+            self.check["answered"] = how
+
+    def keep(self, rnd=None, dno=None, how: str = "explicit") -> str:
+        """`plan keep` (explicit), an act sent past the stop (implicit) or the change limit reached (limit). Counted
+        and recorded only while a round check is open (fix round, review lifecycle #1): with none open, `plan keep`
+        answers nothing (NO_CHECK_KEEP)."""
+        if not self.check_open():
+            return NO_CHECK_KEEP
+        self.keeps[how] = self.keeps.get(how, 0) + 1
+        self._answer("keep" if how == "explicit" else "implicit")
+        self._event("keep", rnd, dno, v=self.v, how=how)
+        return f"plan kept (v{self.v})"
+
+    def act_gate(self, rnd=None, dno=None, has_answer: bool = False) -> str | None:
+        """An act while the round check is open: CHECK_STOP once a round (nothing is sent); the same act again goes
+        through, recorded as an implicit keep (None). An act that starts with a plan pseudo-step is never stopped."""
+        if has_answer or not self.check_open():
+            return None
+        if self.check_stopped != self.check.get("round"):
+            self.check_stopped = self.check.get("round")
+            return CHECK_STOP
+        self.keep(rnd, dno, how="implicit")
+        return None
+
+    # -- the rule nudges (core records them; the check block says them)
+    def note_nudge(self, rnd, n, form=None, step=None, **facts) -> None:
+        self.nudges.append(
+            {"round": rnd, "n": n, "form": form, "step": step, "overridden": False, "text": facts.get("text")}
+        )
+        self._event("rule_nudge", rnd, facts.pop("decision", None), n=n, form=form, step=step, **facts)
+
+    def note_override(
+        self, rnd, n, step=None, dno=None, same_step: bool = True, nudge_decision=None, text=None
+    ) -> None:
+        """A stopped step sent again (or another step at the stop's decision): its nudge marked overridden (the nudge
+        of the same rule text when `text` is given: rule numbers move); the trail's rule_override names the decision
+        the nudge was shown at (`nudge_decision`)."""
+        for x in reversed(self.nudges):
+            if x["round"] == rnd and (x.get("text") == text if text is not None and x.get("text") else x["n"] == n):
+                x["overridden"] = True
+                break
+        self._event(
+            "rule_override", rnd, dno, n=n, step=step, nudge_decision=nudge_decision, same_step=same_step, text=text
+        )
+
+    # -- one `plan ...` form (the command and the act's pseudo-steps)
+    def apply(
+        self, text: str, ctx: dict | None, rnd=None, dno=None, snap: dict | None = None, in_act: bool = False
+    ) -> tuple[bool, str]:
+        """One plan form: `plan keep`, `plan amend <field>: <text>`, `plan rule <n>: <rule>`, `plan rule <n> off`,
+        `plan setup ...`, `plan game ...` (the leading `plan` optional). (ok, the reply line). `in_act`: an act's
+        leading step (`plan help` is no act step; the forms listed are the act's)."""
+        t = re.sub(r"^\s*plan\b\s*", "", str(text or ""), flags=re.I)
+        low = t.strip().lower()
+        if in_act and re.match(r"^help\b", low):
+            return False, "plan help: not an act step (send it alone, as the plan command: plan help)"
+        if low == "keep":
+            if self.game is None and self.setup is None:
+                return True, "plan keep: no plan is written yet (nothing to answer)"
+            return True, self.keep(rnd, dno)
+        m = re.match(r"^\s*amend\s+([a-z0-9]+)\s*:?\s*(.*)$", t, re.I | re.S)
+        if m:
+            return self.amend(m.group(1), m.group(2), ctx, rnd, dno)
+        m = re.match(r"^\s*rule\s+(\d+)\s+off\s*$", t, re.I)
+        if m:
+            return self.rule_off(m.group(1), rnd, dno)
+        m = re.match(r"^\s*rule\s+(\d+)\s*:?\s*(.*)$", t, re.I | re.S)
+        if m:
+            return self.set_rule(m.group(1), m.group(2), ctx, rnd, dno)
+        if re.match(r"^\s*setup\b", t, re.I):
+            return self.write_setup(t, ctx, rnd, dno)
+        if re.match(r"^\s*game\b", t, re.I):
+            return self.write_game(t, ctx, rnd, dno, snap=snap)
+        forms = (
+            "plan setup ... | plan game ... | plan keep | plan amend <field>: <text> | plan rule <n>: <rule> | "
+            "plan rule <n> off"
+        )
+        if in_act:
+            return False, f"plan: no such act step (an act's plan steps: {forms})"
+        return False, f"plan: forms: {forms} | plan help"
+
+    # -- reading
+    def text(self) -> str:
+        """`plan`: both plans as stored, the version, the rules."""
+        if not self.written() and not self.legacy:
+            return (
+                "No plan written yet: `plan setup` (at your first decision) and `plan game` (at your first deploy "
+                "decision), one field a line; `plan help` gives the forms."
+            )
+        out = [f"YOUR PLAN (v{self.v}):"]
+        if self.setup is not None:
+            out.append("SETUP PLAN: " + " | ".join(self.setup.lines()))
+        if self.game is not None:
+            out.append("GAME PLAN:")
+            out += ["  " + ln for ln in self.game.lines()]
+        elif self.setup is not None:
+            out.append("GAME PLAN: not written (plan game ... at your first deploy decision of R1)")
+        if self.legacy:
+            out.append("AN EARLIER PLAN (an older connector's three parts):")
+            out += [f"  {PART_HEADS.get(p, p.upper())}: {b}" for p, b in self.legacy.items() if b]
+        return "\n".join(out)
+
+    def summary(self) -> dict:
+        """summary.game_plan (docs/dev/agent_game_plan.md "What is recorded")."""
+        at = {
+            k: next(({"round": x["round"], "decision": x["decision"]} for x in self.versions if x["kind"] == k), None)
+            for k in ("setup", "game")
+        }
+        by_form: dict = {}
+        over: dict = {}
+        for x in self.nudges:
+            k = str(x.get("form"))
+            by_form[k] = by_form.get(k, 0) + 1
+            if x.get("overridden"):
+                over[k] = over.get(k, 0) + 1
+        return {
+            "versions": len(self.versions),
+            "setup_at": at["setup"],
+            "game_at": at["game"],
+            "keeps": dict(self.keeps),
+            "amends": self.amends,
+            "rules_set": self.rules_set,
+            "nudges": {"by_form": by_form},
+            "overrides": {"by_form": over},
+            "refused": self.refused,
+            "reads": self.reads,
+            "material_reads": self.material_reads,
+        }
+
+    def to_dict(self) -> dict:
+        """The book as plain data (spec shape: setup, game, versions, check, snap)."""
+        return {
+            "setup": self.setup.to_dict() if self.setup is not None else None,
+            "game": self.game.to_dict() if self.game is not None else None,
+            "versions": [dict(x) for x in self.versions],
+            "check": dict(self.check),
+            "snap": self.snap,
+            "legacy": self.legacy,
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict, parse_rule=None) -> PlanBook:
+        """A book from to_dict's data (the rules parsed again: a rule that no longer parses is left out)."""
+        b = cls(parse_rule)
+        if not isinstance(d, dict):
+            return b
+        parse = parse_rule or default_rule_parser()
+        s = d.get("setup")
+        if isinstance(s, dict):
+            b.setup = SetupPlan()
+            b.setup.fields = dict(s.get("fields") or {})
+            b.setup.bid_max = s.get("bid_max")
+            b.setup.rule_text = s.get("rule")
+            b.setup.notes = list(s.get("notes") or [])
+            r = parse(b.setup.rule_text) if (parse and b.setup.rule_text) else None
+            b.setup.rule = None if isinstance(r, str) else r
+        g = d.get("game")
+        if isinstance(g, dict):
+            b.game = GamePlan()
+            b.game.fields = dict(g.get("fields") or {})
+            for x in g.get("rules") or []:
+                r = parse(x.get("text")) if parse else None
+                if r is not None and not isinstance(r, str):
+                    b.game.rules.append(
+                        {"n": len(b.game.rules) + 1, "text": x.get("text"), "form": _rule_form(r), "rule": r}
+                    )
+        b.versions = [dict(x) for x in d.get("versions") or [] if isinstance(x, dict)]
+        if isinstance(d.get("check"), dict):
+            b.check = {**b.check, **d["check"]}
+        b.snap = d.get("snap") if isinstance(d.get("snap"), dict) else None
+        b.legacy = d.get("legacy") if isinstance(d.get("legacy"), dict) else None
+        return b
+
+    @classmethod
+    def adopt(cls, obj, parse_rule=None) -> PlanBook:
+        """What a re-paired connector carries in PLAN_STATE, as a book: a PlanBook as it is; to_dict's data; an older
+        connector's three-part Plan (its parts kept as `legacy`, version 0, shown by `plan`; nothing is checked);
+        anything else a new book."""
+        if isinstance(obj, PlanBook):
+            return obj
+        if isinstance(obj, dict) and ("versions" in obj or "setup" in obj or "game" in obj):
+            return cls.from_dict(obj, parse_rule)
+        b = cls(parse_rule)
+        parts = getattr(obj, "parts", None)
+        if isinstance(parts, dict) and any(parts.values()):
+            b.legacy = {p: parts[p] for p in PARTS if parts.get(p)}
+            w = getattr(obj, "written_at", None) or {}
+            b.versions.append(
+                {
+                    "v": 0,
+                    "kind": "legacy",
+                    "round": w.get("round"),
+                    "decision": w.get("decision"),
+                    "fields": b.legacy,
+                    "rules": None,
+                }
+            )
+            b.reads = getattr(obj, "reads", 0) or 0
+            b.material_reads = getattr(obj, "material_reads", 0) or 0
+        return b
+
+
+def split_plan_steps(steps) -> tuple[list, list]:
+    """An act's leading plan pseudo-steps ("plan keep", "plan amend ...", "plan rule ...") and the rest of the act."""
+    steps = list(steps or [])
+    k = 0
+    while k < len(steps) and isinstance(steps[k], str) and re.match(r"^\s*plan\s+\S", steps[k], re.I):
+        k += 1
+    return steps[:k], steps[k:]
+
+
+# ---- the snapshot and the round check's block
+def snapshot(view: dict | None, deck_short: dict | None = None) -> dict:
+    """The facts a round check compares (spec 2.2): {round, enemy: {code: card}, own: {code: card}, carriers: [own
+    codes carrying a relic], lead (your mastery minus the enemy's), echo_me, echo_opp, deck_short: {me, opp} (the deck
+    clock's short rounds, from the view's `clock` unless given)}."""
+    v = view if isinstance(view, dict) else {}
+    me, op = v.get("me") or {}, v.get("opp") or {}
+    enemy, own, carriers = {}, {}, []
+    for u in v.get("units") or []:
+        if not isinstance(u, dict) or not u.get("id"):
+            continue
+        code = str(u["id"])
+        mine = bool(u.get("mine")) or code.startswith("M")
+        (own if mine else enemy)[code] = str(u.get("card") or "?")
+        if mine and u.get("carrier"):
+            carriers.append(code)
+    if deck_short is None:
+        ck = v.get("clock") if isinstance(v.get("clock"), dict) else {}
+        deck_short = (
+            {
+                "me": (ck.get("me") or {}).get("short_round"),
+                "opp": (ck.get("opp") or {}).get("short_round"),
+            }
+            if ck
+            else None
+        )
+    m, o = me.get("mastery"), op.get("mastery")
+    return {
+        "round": v.get("round"),
+        "enemy": enemy,
+        "own": own,
+        "carriers": carriers,
+        "lead": (m or 0) - (o or 0) if (m is not None or o is not None) else None,
+        "echo_me": me.get("echo"),
+        "echo_opp": op.get("echo"),
+        "deck_short": deck_short,
+    }
+
+
+def snap_diff(now: dict | None, then: dict | None) -> dict:
+    """What changed between two snapshots (the trail's check_shown deltas)."""
+    now, then = now or {}, then or {}
+    en, et = now.get("enemy") or {}, then.get("enemy") or {}
+    on, ot = now.get("own") or {}, then.get("own") or {}
+    return {
+        "enemy_new": {k: v for k, v in en.items() if k not in et},
+        "enemy_gone": {k: v for k, v in et.items() if k not in en},
+        "own_new": {k: v for k, v in on.items() if k not in ot},
+        "own_lost": {k: v for k, v in ot.items() if k not in on},
+        "lead": [then.get("lead"), now.get("lead")],
+        "echo": [now.get("echo_me"), now.get("echo_opp")],
+        "deck_short": [then.get("deck_short"), now.get("deck_short")],
+    }
+
+
+def _is_unit_card(name: str) -> bool:
+    return (db().get(name) or {}).get("card_type") in ("unit", "seeker")
+
+
+def resolve_names(text: str, now: dict | None, then: dict | None = None) -> str:
+    """`text` with each unit card's name followed by its current codes ("Sigrith Andravos (E4)"), or "(gone)" when
+    no unit of it is on the table now but one was at the last check; a unit code no longer on the table
+    "E1 (gone)". Other cards and names not seen yet are left as they are."""
+    now, then = now or {}, then or {}
+    units_now = {**(now.get("enemy") or {}), **(now.get("own") or {})}
+    units_then = {**(then.get("enemy") or {}), **(then.get("own") or {})}
+    t = _norm(text)
+    names = set(card_names_in(t))
+    inserts: list = []
+    seen: set = set()
+    if names and _NAME_RX is not None:
+        by_norm = {_norm(n): n for n in db()}
+        for m in _NAME_RX.finditer(t):
+            name = by_norm.get(m.group(0), m.group(0))
+            if name not in names or name in seen or not _is_unit_card(name):
+                continue
+            seen.add(name)
+            after = t[m.end() : m.end() + 6]
+            if re.match(r"\s*\((?:[ME]\d|gone)", after):
+                continue
+            codes = sorted((c for c, card in units_now.items() if card == name), key=_code_order)
+            if codes:
+                inserts.append((m.end(), f" ({', '.join(codes)})"))
+            elif name in units_then.values():
+                inserts.append((m.end(), " (gone)"))
+    for m in CODE_RX.finditer(t):
+        if units_now and m.group(1) not in units_now:
+            inserts.append((m.end(), " (gone)"))
+    out = t
+    for pos, ins in sorted(inserts, reverse=True):
+        out = out[:pos] + ins + out[pos:]
+    return out
+
+
+def _code_order(c: str):
+    return (c[0], int(c[1:]) if c[1:].isdigit() else 99)
+
+
+def _signed(x) -> str:
+    return f"{x:+d}" if isinstance(x, int) else str(x)
+
+
+def _clock_text(ds: dict | None) -> str | None:
+    if not isinstance(ds, dict) or (ds.get("me") is None and ds.get("opp") is None):
+        return None
+    a, b = ds.get("me"), ds.get("opp")
+    if a == b:
+        return f"both short at the R{a} Refresh"
+    return f"you short at the R{a} Refresh, the enemy at R{b}"
+
+
+def check_block(book: PlanBook, now: dict | None, then: dict | None) -> str:
+    """The round check's text (spec 2.2): the head with the version and the answer forms; the game plan's fields with
+    the names resolved to current codes; the rules; SINCE the last check: enemy units new and gone, own units lost,
+    the mastery lead, echo, the deck clock, the rule nudges of the rounds since."""
+    now = now or {}
+    rnd = now.get("round")
+    out = [
+        f'{CHECK_HEAD}R{rnd}, plan v{book.v}; put "plan keep" first in your next act, or "plan amend <field>: <text>" '
+        '/ "plan rule <n>: <rule>" / "plan rule <n> off"):'
+    ]
+    g = book.game
+    f = g.fields if g is not None else {}
+    for k in ("win", "targets"):
+        if f.get(k):
+            out.append(f"  {k}: " + resolve_names(f[k], now, then))
+    mid = [f"{k}: " + resolve_names(f[k], now, then) for k in ("carrier", "echo", "husks") if f.get(k)]
+    if mid:
+        out.append("  " + " | ".join(mid))
+    if f.get("note"):
+        out.append("  note: " + f["note"])
+    if g is not None and g.rules:
+        out.append("  rules: " + " | ".join(f"{r['n']} " + resolve_names(r["text"], now, then) for r in g.rules))
+    if then:
+        d = snap_diff(now, then)
+        carriers = set(then.get("carriers") or [])
+
+        def units(xs: dict, tag_carrier: bool = False) -> str:
+            if not xs:
+                return "none"
+            return ", ".join(
+                f"{c} {xs[c]}" + (" (carrier)" if tag_carrier and c in carriers else "")
+                for c in sorted(xs, key=_code_order)
+            )
+
+        bits = [
+            f"enemy new: {units(d['enemy_new'])}",
+            f"enemy gone: {units(d['enemy_gone'])}",
+            f"you lost: {units(d['own_lost'], True)}",
+        ]
+        lead = (
+            f"mastery lead {_signed(now.get('lead'))} (R{then.get('round')} {_signed(then.get('lead'))})"
+            if now.get("lead") is not None
+            else None
+        )
+        echo = (
+            f"echo you {now.get('echo_me')}, enemy {now.get('echo_opp')}"
+            if now.get("echo_me") is not None or now.get("echo_opp") is not None
+            else None
+        )
+        ck = _clock_text(now.get("deck_short"))
+        if ck:
+            was = _clock_text(then.get("deck_short"))
+            ck = "deck clock: " + ck + (" (unchanged)" if was == ck else f" (was: {was})" if was else "")
+        line2 = [x for x in (lead, echo, ck) if x]
+        out.append(f"SINCE R{then.get('round')}: " + "; ".join(bits) + ";")
+        if line2:
+            out.append("  " + "; ".join(line2))
+        lo, hi = then.get("round"), rnd
+        nud = [
+            x
+            for x in book.nudges
+            if isinstance(lo, int) and isinstance(hi, int) and isinstance(x.get("round"), int) and lo <= x["round"] < hi
+        ]
+        if nud:
+            rounds = sorted({x["round"] for x in nud})
+            out.append(
+                f"  rule nudges in {', '.join(f'R{r}' for r in rounds)}: "
+                + "; ".join(
+                    f"rule {x['n']} at '{x.get('step')}'" + (" (sent again: overridden)" if x.get("overridden") else "")
+                    for x in nud
+                )
+            )
+    return "\n".join(out)
+
+
 # ---------------------------------------------------------------------------------------------- the material
+SHEET_MOVED = "YOUR SEEKER'S SHEET: it is in your first decision reply of the game; `combos sheet` shows it again."
+
+
 def _skill_text(name: str, level=None) -> str:
     db()
     lv = ((_SKILLS or {}).get(str(name)) or {}).get("levels") or {}
@@ -476,8 +1682,10 @@ def material_text(
     part: str | None = None,
     table: str | None = None,
 ) -> str:
-    """`plan material` (`part`: mine / enemy / threats / sheet / table, or all): what a player has when they sit
-    down. The Seekers' and Legacies' lines are whole; a deck card's line is cut at CARD_TEXT_CAP."""
+    """`plan material` (`part`: mine / enemy / threats / table, or all): what a player has when they sit down. The
+    Seeker's sheet is not in it (2026-12-24: it is in the seat's first decision reply); the `sheet` argument is
+    taken and ignored (an older caller), part `sheet` says where the sheet is. The Seekers' and Legacies' lines are
+    whole; a deck card's line is cut at CARD_TEXT_CAP."""
     out: list = []
     if part in (None, "mine"):
         n = sum(own.values()) if own else 0
@@ -508,20 +1716,15 @@ def material_text(
             out += list_lines(enemy)
     if part in (None, "threats") and threats_text:
         out.append(str(threats_text))
-    if part in (None, "sheet"):
-        # S292 (G11: "none written" read as "no per-Seeker material"): the deck guide is in the handbook
-        out.append(
-            sheet
-            if sheet
-            else "YOUR SEEKER'S SHEET: no combos sheet for this Seeker yet; its deck guide is in `handbook` (the "
-            "Seeker's section)."
-        )
+    if part == "sheet":
+        # (2026-12-24) the sheet left the material: it is in the seat's first decision reply, and `combos` shows it
+        out.append(SHEET_MOVED)
     if part in (None, "table") and table:
         out.append(table)
     if part is None:
         out.append(
-            "Write: `plan write <plan|combos|threats> <text>`"
-            + ("; earlier games of this matchup: `lessons`." if lessons else ".")
+            "Write: `plan setup ...` (your first decision) and `plan game ...` (your first deploy decision); `plan help`"
+            + (" gives the forms; earlier games of this matchup: `lessons`." if lessons else " gives the forms.")
         )
     return "\n".join(out)
 
@@ -617,11 +1820,73 @@ def check_lesson(text: str, allowed: set | None) -> str | None:
             + ("is a card" if len(bad) == 1 else "are cards")
             + " in neither deck list; if you mean the words, write them in lower case"
         )
+    refusals, _ = card_check(t)
+    if refusals:
+        return str(refusals[0])
     return None
 
 
+# the card fact check (card_facts.check, package F): None reads card_facts.py when it is installed; a test sets its
+# own function here
+CARD_CHECK = None
+
+
+def card_check(text: str) -> tuple[list, int]:
+    """(the card facts `text` gets wrong, how many it checked): card_facts.check, or ([], 0) while card_facts.py is
+    not installed (nothing is refused then)."""
+    fn = CARD_CHECK
+    if fn is None:
+        mod = _card_facts_module()
+        fn = getattr(mod, "check", None) if mod is not None else None
+    if fn is None:
+        return [], 0
+    try:
+        refusals, n = fn(str(text or ""))
+    except Exception:  # noqa: BLE001 (a broken checker never blocks a note)
+        return [], 0
+    return list(refusals or []), int(n or 0)
+
+
+def lesson_checked(text: str) -> int:
+    """How many card facts of a lesson were checked (stored on the entry as `checked`)."""
+    return card_check(clean_text(text))[1]
+
+
+def checked_line(n: int) -> str:
+    """The write's reply line on the card facts (spec 2.6)."""
+    return f"checked {n} card fact{'s' if n != 1 else ''}; the rest is not checkable here"
+
+
 def matchup_key(mine: str, enemy: str) -> str:
+    """The key a note was stored under before 2026-12-24 (one per side): still read, never written."""
     return f"{mine}_vs_{enemy}"
+
+
+def pair_key(a: str, b: str) -> str:
+    """(2026-12-24) the key of a matchup's notes from both sides: the two Seeker keys sorted, joined by "~"."""
+    return "~".join(sorted((str(a), str(b))))
+
+
+def read_keys(mine: str, enemy: str) -> list[str]:
+    """The keys a matchup is read from: the pair key, then both legacy keys (a mirror has one)."""
+    return list(dict.fromkeys([pair_key(mine, enemy), matchup_key(mine, enemy), matchup_key(enemy, mine)]))
+
+
+def side_of(e: dict) -> str | None:
+    """The Seeker key of the side that wrote a note: its `side`, else its `my_seeker` (a legacy note)."""
+    if not isinstance(e, dict):
+        return None
+    s = e.get("side") or e.get("my_seeker")
+    return str(s) if s else None
+
+
+def _framed(e: dict, mine: str | None) -> dict:
+    """A note as seen from `mine`'s side, for the deck comparisons: a note of the other side has its two decks
+    swapped (its my_deck is this seat's enemy's)."""
+    s = side_of(e)
+    if not isinstance(e, dict) or mine is None or s is None or s == mine:
+        return e
+    return {**e, "my_deck": e.get("enemy_deck"), "enemy_deck": e.get("my_deck")}
 
 
 # ---------------------------------------------------------------------------------------------- the decks of a note
@@ -822,9 +2087,12 @@ def load_lessons(path: Path | None = None) -> dict:
 
 
 FILE_ABOUT = (
-    "The agent's lessons per matchup (docs/dev/agent_game_plan.md). Local data: never in the repository. Each entry: "
-    "date, seekers, result, score, round, text, source, and the two decks' fingerprints (my_deck, enemy_deck: a hash "
-    "and the card count, or null when not known). archive: notes replaced by a consolidation, never shown."
+    "The agent's lessons per matchup (docs/dev/agent_game_plan.md). Local data: never in the repository. Keys: "
+    "<seeker>~<seeker> (both sides of a matchup, sorted; older files: <mine>_vs_<enemy>, still read). Each entry: "
+    "date, seekers, side (the writer's Seeker), opponent (agent or human), result, score, round, text, source, "
+    "checked (card facts checked), the two decks' fingerprints (my_deck, enemy_deck: a hash and the card count, or "
+    "null when not known); a consolidated note also games, results, by_side, sides, sources. archive: notes "
+    "replaced by a consolidation, never shown."
 )
 
 
@@ -832,16 +2100,20 @@ def add_lesson(entry: dict, path: Path | None = None, replace: dict | None = Non
     """Adds `entry` under its matchup (in place of `replace`, this game's earlier entry, when it is still there);
     None when stored and read back from the file, else why not (the file is broken, busy or cannot be written)."""
     p = Path(path) if path else lessons_path()
-    key = matchup_key(entry["my_seeker"], entry["enemy_seeker"])
+    key = pair_key(entry["my_seeker"], entry["enemy_seeker"])
     try:
         with _file_lock(p):
             data = _read(p)
             if data.get("broken") or not _shape_ok(data):
                 return f"the lessons file {p.name} cannot be read as lessons; it is left as it is"
             data["about"] = FILE_ABOUT
+            if replace is not None:
+                for k in read_keys(entry["my_seeker"], entry["enemy_seeker"]):
+                    old = data["matchups"].get(k)
+                    if isinstance(old, list) and replace in old:
+                        old.remove(replace)
+                        break
             rows = data["matchups"].setdefault(key, [])
-            if replace is not None and replace in rows:
-                rows.remove(replace)
             rows.append(entry)
             _write_back(p, data)
             back = _read(p)
@@ -865,32 +2137,98 @@ def make_entry(
     source="game",
     my_deck: dict | None = None,
     enemy_deck: dict | None = None,
+    side: str | None = None,
+    opponent: str | None = None,
+    checked: int | None = None,
 ) -> dict:
     """One note as stored; `my_deck` / `enemy_deck`: the two decks' fingerprints (deck_fingerprint), None when not
-    known (always both keys in a new note; a note of an older file has neither and reads as not recorded)."""
+    known (always both keys in a new note; a note of an older file has neither and reads as not recorded). `side`:
+    the writer's Seeker key (default `mine`); `opponent`: "agent" (a two-seat game) or "human" (a mod game), None
+    when not said; `checked`: the card facts checked (card_check), None when not counted."""
     return {
         "date": datetime.date.today().isoformat(),
         "my_seeker": mine,
         "enemy_seeker": enemy,
+        "side": side or mine,
+        "opponent": opponent,
         "result": result,
         "score": score,
         "round": rnd,
         "text": clean_text(text),
         "source": source,
+        "checked": checked,
         "my_deck": deck_fingerprint_shape(my_deck),
         "enemy_deck": deck_fingerprint_shape(enemy_deck),
     }
 
 
-def _entry_line(e: dict, mark: str | None = None) -> str:
-    head = [str(e.get("date") or "?")]
-    if e.get("result"):
-        head.append(str(e["result"]) + (f" {e['score']}" if e.get("score") else ""))
-    if e.get("round") is not None:
-        head.append(f"R{e['round']}")
+RELIC_MARK = "(relic: only if claimed)"
+VS_AGENT = "(vs an agent)"
+BID_NOTE_RX = re.compile(r"\bsetup[- ]bids?\b|\bbid\w*\b[^.;:]*\bcorner|\bcorner\b[^.;:]*\bbid", re.I)
+BID_FACT = "FACT: setup-bid winners won 35 of 72 recorded agent games."
+
+
+def relic_marked(text: str) -> str:
+    """`text` with each relic it names (card_type relic) followed once by RELIC_MARK (the stored text is unchanged:
+    the mark is made when a note is shown)."""
+    t = _norm(text)
+    relics = [n for n in card_names_in(t) if (db().get(n) or {}).get("card_type") == "relic"]
+    for n in relics:
+        m = re.search(rf"(?<![\w'-]){re.escape(_norm(n))}(?![\w'-])", t)
+        if m and not t[m.end() :].lstrip().startswith("(relic"):
+            t = t[: m.end()] + " " + RELIC_MARK + t[m.end() :]
+    return t
+
+
+def _wl(r: dict) -> str:
+    """{"win", "loss", "draw", "unknown"} as "W-L" (with "-D" when there are draws, ", N unknown" when some are)."""
+    s = f"{r.get('win', 0)}-{r.get('loss', 0)}" + (f"-{r['draw']}" if r.get("draw") else "")
+    return s + (f", {r['unknown']} unknown" if r.get("unknown") else "")
+
+
+def provenance(e: dict, mine: str | None = None) -> str | None:
+    """A consolidated note's head part: "consolidated: 4 games, 0-4, auric side" (games and results per side as
+    stored), "consolidated: results not recorded" for one stored before the counts; None for a game note."""
+    if e.get("source") != "consolidated":
+        return None
+    games, by_side = e.get("games"), e.get("by_side")
+    if type(games) is not int:
+        return "consolidated: results not recorded"
+    head = f"consolidated: {games} game{'s' if games != 1 else ''}"
+    if isinstance(by_side, dict) and by_side:
+        parts = [f"{_wl(r)}, {s} side" for s, r in sorted(by_side.items()) if isinstance(r, dict)]
+        head += ", " + "; ".join(parts)
+    elif isinstance(e.get("results"), dict):
+        head += ", " + _wl(e["results"])
+    if e.get("unrecorded"):
+        head += f"; +{e['unrecorded']} older notes without results"
+    return head
+
+
+def _entry_line(
+    e: dict, mark: str | None = None, mine: str | None = None, live: bool = False, number: int | None = None
+) -> str:
+    """One note's line: `- [<whose side>, date, result score, R<n> | consolidated: ...] (deck mark) text`, the relics
+    marked; with `mine` the side is said ("your side" / "<seeker> side"); `live`: a note of a game against an agent
+    is marked (vs an agent); `number`: the ask's "[n]"."""
+    head = []
+    s = side_of(e)
+    if mine is not None and s:
+        head.append("your side" if s == mine else f"{s} side")
+    head.append(str(e.get("date") or "?"))
+    prov = provenance(e, mine)
+    if prov:
+        head.append(prov)
+    else:
+        if e.get("result"):
+            head.append(str(e["result"]) + (f" {e['score']}" if e.get("score") else ""))
+        if e.get("round") is not None:
+            head.append(f"R{e['round']}")
     # one line whatever the file holds; a text starting like a line of its own ("- [", "[") loses those marks
-    text = re.sub(r"^[\s\-\[\]*>#]+", "", clean_text(e.get("text")))
-    return clean_text(f"- [{', '.join(head)}] " + (f"{mark} " if mark else "") + text)
+    text = relic_marked(re.sub(r"^[\s\-\[\]*>#]+", "", clean_text(e.get("text"))))
+    marks = " ".join(x for x in (mark, VS_AGENT if live and e.get("opponent") == "agent" else None) if x)
+    lead = f"- [{number}] " if number is not None else "- "
+    return clean_text(f"{lead}[{', '.join(head)}] " + (f"{marks} " if marks else "") + text)
 
 
 def _valid_rows(rows) -> list[tuple[int, dict]]:
@@ -900,15 +2238,40 @@ def _valid_rows(rows) -> list[tuple[int, dict]]:
     return [(i, e) for i, e in enumerate(rows) if isinstance(e, dict) and isinstance(e.get("text"), str)]
 
 
-def _newest_first(pairs: list) -> list:
-    """By date, and within a date the later entry in the file first."""
-    return sorted(pairs, key=lambda ie: (str(ie[1].get("date") or ""), ie[0]), reverse=True)
+def _newest_first(pairs: list, mine: str | None = None) -> list:
+    """By date, and within a date the later entry in the file first. With `mine` (both sides' notes pooled), the
+    notes of one date alternate between the two sides, newest of each first, `mine`'s side first."""
+    if mine is None:
+        return sorted(pairs, key=lambda ie: (str(ie[1].get("date") or ""), ie[0]), reverse=True)
+    rank: dict = {}
+    seen: dict = {}
+    for i, e in sorted(pairs, key=lambda ie: (str(ie[1].get("date") or ""), ie[0]), reverse=True):
+        k = (str(e.get("date") or ""), side_of(e))
+        seen[k] = seen.get(k, 0) + 1
+        rank[i] = seen[k]  # 1: the newest of its side on that date
+    return sorted(
+        pairs,
+        key=lambda ie: (str(ie[1].get("date") or ""), -rank[ie[0]], side_of(ie[1]) in (mine, None), ie[0]),
+        reverse=True,
+    )
 
 
-def _lessons_head(mine: str, enemy: str, same: int, other: int) -> str:
+def _side_counts(entries: list, mine: str) -> tuple[int, int]:
+    ours = sum(1 for e in entries if side_of(e) in (mine, None))
+    return ours, len(entries) - ours
+
+
+def _lessons_head(mine: str, enemy: str, same: int, other: int, ours: int | None = None, theirs: int = 0) -> str:
+    sides = ""
+    if ours is not None:
+        n = ours + theirs
+        sides = (
+            f"both sides of this matchup; {n} note{'s' if n != 1 else ''}: {ours} from your side ({mine}), {theirs} "
+            f"from the {enemy} side; "
+        )
     return (
-        f"LESSONS for {mine} vs {enemy} ({same} with these two decks, then {other} with another or unrecorded deck; "
-        "newest first in each; notes from earlier games, to weigh, not orders):"
+        f"LESSONS for {mine} vs {enemy} ({sides}{same} with these two decks, then {other} with another or unrecorded "
+        "deck; newest first in each; notes from earlier games, to weigh, not orders):"
     )
 
 
@@ -917,51 +2280,109 @@ def _lessons_footer(k: int) -> str:
     return f"(+{k} lesson{'s' if k != 1 else ''} not shown: the cap is {LESSONS_SHOWN_CAP:,} characters)"
 
 
+def _hidden_footer(k: int) -> str:
+    return f"(+{k} not shown: a card fact in {'them' if k != 1 else 'it'} is wrong)"
+
+
 def render_lessons(
-    mine: str, enemy: str, rows, my_deck: dict | None = None, enemy_deck: dict | None = None
+    mine: str,
+    enemy: str,
+    rows,
+    my_deck: dict | None = None,
+    enemy_deck: dict | None = None,
+    live: bool = False,
 ) -> tuple[str, dict]:
-    """`lessons` over one matchup's stored rows, in the fixed order: the notes of this game's two decks, newest first,
-    then every other (another deck, or one not recorded: each line marked), newest first; the whole reply at most
-    LESSONS_SHOWN_CAP characters: it stops at the first entry that does not fit and counts those left out (never
-    deleted from the file). (text, {"same": [index], "other": [index], "left", "in_file"}): the indices are the shown
-    entries' places in the stored list, for the record. Room for the footer is held only when something is left out."""
+    """`lessons` over a matchup's stored rows from both sides (matchup_rows), in the fixed order: the notes of this
+    game's two decks (each note's decks read from its writer's side), newest first, then every other (another deck,
+    or one not recorded: each line marked), newest first. Each line says whose side wrote it; relics are marked; a
+    note whose card facts are wrong (card_check) is left out, counted in a footer. A FACT line follows when a shown
+    note names the setup bid. The whole reply at most LESSONS_SHOWN_CAP characters: it stops at the first entry that
+    does not fit and counts those left out (never deleted from the file). (text, {"pair", "same": [index], "other":
+    [index], "left", "hidden", "in_file", "sides": {seeker: shown}, "shown": [{date, side, source}]}): the indices are
+    the shown entries' places in `rows`. Room for the footers is held only when something is left out."""
     pairs = _valid_rows(rows)
-    info: dict = {"same": [], "other": [], "left": 0, "in_file": len(pairs)}
+    info: dict = {
+        "pair": pair_key(mine, enemy),
+        "same": [],
+        "other": [],
+        "left": 0,
+        "hidden": 0,
+        "in_file": len(pairs),
+        "sides": {},
+        "shown": [],
+    }
     if not pairs:
         return f"LESSONS: none stored yet for {mine} vs {enemy}.", info
     groups: dict = {1: [], 2: []}
-    for i, e in _newest_first(pairs):
-        g, mark = deck_group(e, my_deck, enemy_deck)
-        groups[g].append((g, i, _entry_line(e, mark)))
+    for i, e in _newest_first(pairs, mine):
+        if card_check(e.get("text"))[0]:
+            info["hidden"] += 1
+            continue
+        g, mark = deck_group(_framed(e, mine), my_deck, enemy_deck)
+        groups[g].append((g, i, e, _entry_line(e, mark, mine, live)))
+    hidden = [_hidden_footer(info["hidden"])] if info["hidden"] else []
+
+    def size_of(lines: list, entries: list) -> int:
+        a = sum(1 for g, *_ in entries if g == 1)
+        ours, theirs = _side_counts([e for _, _, e, _ in entries], mine)
+        head = _lessons_head(mine, enemy, a, len(entries) - a, ours, theirs)
+        fact = [BID_FACT] if any(BID_NOTE_RX.search(e.get("text") or "") for _, _, e, _ in entries) else []
+        return len(head) + sum(1 + len(x) for x in [*lines, *fact, *hidden])
+
     order = groups[1] + groups[2]
-    # room for the footer is held only when something is left out: notes that fit whole are shown whole
-    whole = len(_lessons_head(mine, enemy, len(groups[1]), len(groups[2]))) + sum(1 + len(ln) for _, _, ln in order)
+    whole = size_of([ln for *_, ln in order], order)
+    if whole > LESSONS_SHOWN_CAP:
+        # fix round (review content #5): the cap cuts this matchup: within each group, consolidated notes before
+        # single-game notes, the seat's own side first (a seat keeps its own side's consolidated notes)
+        def rank(row):
+            _g, _i, e, _ln = row
+            return (e.get("source") != "consolidated", side_of(e) not in (mine, None))
+
+        order = sorted(groups[1], key=rank) + sorted(groups[2], key=rank)
     reserve = 0 if whole <= LESSONS_SHOWN_CAP else len(_lessons_footer(len(order))) + 1
-    lines: list = []
-    size = 0
-    for g, i, ln in order:
-        a, b = len(info["same"]) + (g == 1), len(info["other"]) + (g == 2)
-        if len(_lessons_head(mine, enemy, a, b)) + size + 1 + len(ln) + reserve > LESSONS_SHOWN_CAP:
+    kept: list = []
+    for row in order:
+        trial = [*kept, row]
+        if size_of([r[3] for r in trial], trial) + reserve > LESSONS_SHOWN_CAP:
             break
-        lines.append(ln)
-        size += 1 + len(ln)
+        kept.append(row)
+    for g, i, e, _ in kept:
         info["same" if g == 1 else "other"].append(i)
-    info["left"] = len(order) - len(lines)
-    out = [_lessons_head(mine, enemy, len(info["same"]), len(info["other"])), *lines]
+        s = side_of(e) or "?"
+        info["sides"][s] = info["sides"].get(s, 0) + 1
+        info["shown"].append({"date": e.get("date"), "side": side_of(e), "source": e.get("source")})
+    info["left"] = len(order) - len(kept)
+    ours, theirs = _side_counts([e for _, _, e, _ in kept], mine)
+    out = [_lessons_head(mine, enemy, len(info["same"]), len(info["other"]), ours, theirs), *[r[3] for r in kept]]
+    if any(BID_NOTE_RX.search(e.get("text") or "") for _, _, e, _ in kept):
+        out.append(BID_FACT)
     if info["left"]:
         out.append(_lessons_footer(info["left"]))
+    out += hidden
     return "\n".join(out), info
 
 
+def pooled_rows(data: dict, mine: str, enemy: str) -> list:
+    """A matchup's notes from both sides: both legacy keys' rows (older, first), then the pair key's."""
+    m = data.get("matchups") or {}
+    keys = read_keys(mine, enemy)
+    out: list = []
+    for k in [*keys[1:], keys[0]]:
+        rows = m.get(k)
+        if isinstance(rows, list):
+            out += rows
+    return out
+
+
 def matchup_rows(mine: str, enemy: str, path: Path | None = None) -> tuple[list | None, str | None]:
-    """(the matchup's stored rows, None) or (None, the reply when the file is busy or broken)."""
+    """(the matchup's stored rows from both sides, pooled_rows; None) or (None, the reply when the file is busy or
+    broken)."""
     data = load_lessons(path)
     if data.get("busy"):
         return None, "lessons: the lessons file is busy (another connector is writing it); try again"
     if data.get("broken"):
         return None, "lessons: the lessons file cannot be read"
-    rows = (data.get("matchups") or {}).get(matchup_key(mine, enemy))
-    return (rows if isinstance(rows, list) else []), None
+    return pooled_rows(data, mine, enemy), None
 
 
 def lessons_view(
@@ -970,15 +2391,17 @@ def lessons_view(
     path: Path | None = None,
     my_deck: dict | None = None,
     enemy_deck: dict | None = None,
+    live: bool = False,
 ) -> tuple[str, dict | None]:
-    """`lessons` (render_lessons over the file's rows of this matchup only; another Seeker pair's notes are never
-    shown, nor the archive): (text, what was shown, or None when nothing was read)."""
+    """`lessons` (render_lessons over both sides' rows of this matchup; another Seeker pair's notes are never shown,
+    nor the archive): (text, what was shown, or None when nothing was read). `live`: a mod game (notes from games
+    against an agent are marked)."""
     if not mine or not enemy:
         return "lessons: the two Seekers are not known yet; call wait first", None
     rows, why = matchup_rows(mine, enemy, path)
     if rows is None:
         return str(why), None
-    return render_lessons(mine, enemy, rows, my_deck, enemy_deck)
+    return render_lessons(mine, enemy, rows, my_deck, enemy_deck, live)
 
 
 def lessons_text(
@@ -987,63 +2410,81 @@ def lessons_text(
     path: Path | None = None,
     my_deck: dict | None = None,
     enemy_deck: dict | None = None,
+    live: bool = False,
 ) -> str:
     """`lessons`: lessons_view's text."""
-    return lessons_view(mine, enemy, path, my_deck, enemy_deck)[0]
+    return lessons_view(mine, enemy, path, my_deck, enemy_deck, live)[0]
 
 
 # ---------------------------------------------------------------------------------------------- consolidation
-# A consolidation never mixes decks. The notes it may merge (in_ask): this game's two decks, and notes with a deck not
-# recorded. When a `lessons write` leaves those notes over what `lessons` shows, its reply asks once for `lessons
-# consolidate <text>`, showing the newest ASK_SHOW_MAX of them: at most CONSOLIDATE_MAX notes, one per line, each
-# passing a written note's checks, together fitting what `lessons` shows. They replace the notes the ask showed; those
-# go to the file's "archive" (never shown, never deleted); every other note (another deck's, an older one the ask did
-# not show, one another connector added since) is kept.
+# A consolidation never mixes decks. The notes it may merge (in_ask, each note's decks read from its writer's side):
+# this game's two decks, and notes with a deck not recorded. When a `lessons write` leaves those notes over what
+# `lessons` shows, its reply asks once for `lessons consolidate <text>`, showing the newest ASK_SHOW_MAX of them,
+# numbered [1]..[15] with their side and result: at most CONSOLIDATE_MAX notes, one per line, each ending with the
+# numbers of the notes it comes from ([1,3]), each passing a written note's checks, together fitting what `lessons`
+# shows. They replace the notes the ask showed; those go to the file's "archive" (never shown, never deleted); every
+# other note (another deck's, an older one the ask did not show, one another connector added since) is kept. A
+# consolidated note records its games, results (per side), sides and sources.
 CONSOLIDATE_MAX = 6  # notes a consolidation holds (six of about 350 characters fill the shown cap)
 ASK_SHOW_MAX = 15  # notes one ask shows (and a consolidation replaces); older ones wait for a later game's ask
 ASK_LINE_MAX = 700  # one note's line in the ask at most (a stored note is at most 600 characters plus its head)
 ASK_MAX_CHARS = 11_500  # the whole ask at most: its head and ASK_SHOW_MAX lines of ASK_LINE_MAX
 CONSOLIDATE_ASK_HEAD = "LESSONS: this matchup's notes no longer fit in what `lessons` shows"
+SOURCES_RX = re.compile(r"\s*\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]\s*[.;]?\s*$")
+# the longest head part a consolidated note can be shown with (for the fit check)
+PROV_ROOM = len("consolidated: 99 games, 99-99-9, 9 unknown, thundersteps side; 99-99-9, 9 unknown, thundersteps side")
 
 
-def _ask_rows(rows, my_deck: dict | None, enemy_deck: dict | None) -> list:
-    """The stored rows a consolidation may merge (in_ask), as (index, entry), newest first."""
-    return [(i, e) for i, e in _newest_first(_valid_rows(rows)) if in_ask(e, my_deck, enemy_deck)]
+def _ask_rows(rows, my_deck: dict | None, enemy_deck: dict | None, mine: str | None = None) -> list:
+    """The stored rows a consolidation may merge (in_ask, from `mine`'s side), as (index, entry), newest first. A note
+    `lessons` hides (a card fact in it is wrong: card_check) is not among them (fix round, review content #3: carried
+    into a consolidation it would refuse the whole consolidation)."""
+    return [
+        (i, e)
+        for i, e in _newest_first(_valid_rows(rows), mine)
+        if in_ask(_framed(e, mine), my_deck, enemy_deck) and not card_check(e.get("text"))[0]
+    ]
 
 
 def ask_needed(mine: str, enemy: str, rows, my_deck: dict | None = None, enemy_deck: dict | None = None) -> bool:
     """The notes a consolidation may merge (in_ask), shown as `lessons` would show them alone, leave some out."""
-    mergeable = [e for _, e in _ask_rows(rows, my_deck, enemy_deck)]
+    mergeable = [e for _, e in _ask_rows(rows, my_deck, enemy_deck, mine)]
     return render_lessons(mine, enemy, mergeable, my_deck, enemy_deck)[1]["left"] > 0
 
 
 def ask_text(mine: str, enemy: str, rows, my_deck: dict | None = None, enemy_deck: dict | None = None) -> tuple:
     """The ask added to the write's reply: (text, the entries it shows: the newest ASK_SHOW_MAX of the notes a
-    consolidation may merge, each with its deck mark; how many older ones it leaves for a later consolidation)."""
-    pairs = _ask_rows(rows, my_deck, enemy_deck)
+    consolidation may merge, numbered [1].. with their side and result, each with its deck mark; how many older ones
+    it leaves for a later consolidation)."""
+    pairs = _ask_rows(rows, my_deck, enemy_deck, mine)
     shown, left = pairs[:ASK_SHOW_MAX], max(0, len(pairs) - ASK_SHOW_MAX)
-    lines = [_entry_line(e, deck_group(e, my_deck, enemy_deck)[1]) for _, e in shown]
+    lines = [
+        _entry_line(e, deck_group(_framed(e, mine), my_deck, enemy_deck)[1], mine, number=k)
+        for k, (_, e) in enumerate(shown, 1)
+    ]
     lines = [ln if len(ln) <= ASK_LINE_MAX else ln[: ASK_LINE_MAX - 3] + "..." for ln in lines]
     head = (
         f"{CONSOLIDATE_ASK_HEAD} ({LESSONS_SHOWN_CAP:,} characters; the last in this order are left out). Rewrite "
         f"them once, now: `lessons consolidate <text>`, at most {CONSOLIDATE_MAX} notes, one per line, each by effect "
-        "and situation; where notes disagree, keep both sides; never name a seed or a game. Each note up to "
-        f"{LESSON_CAP} characters, all of them together within what `lessons` shows. They replace the notes below, "
-        "which are kept in the file's archive (never shown); notes of another deck are not among them and stay. If "
-        "you do not, nothing breaks: the last in this order stay unshown. "
+        "and situation, each ending with the numbers of the notes it comes from, as [1,3]; where notes disagree, keep "
+        f"both sides; never name a seed or a game. Each note up to {LESSON_CAP} characters, all of them together "
+        "within what `lessons` shows. They replace the notes below, which are kept in the file's archive (never "
+        "shown); notes of another deck are not among them and stay. If you do not, nothing breaks: the last in this "
+        "order stay unshown. "
         + (
             f"{left} older note{'s' if left != 1 else ''} of these decks stay for a later consolidation. "
             if left
             else ""
         )
-        + f"The {len(lines)} newest notes of {mine} vs {enemy} with these decks or none recorded, newest first:"
+        + f"The {len(lines)} newest notes of {mine} vs {enemy} (both sides) with these decks or none recorded, "
+        "newest first:"
     )
     return "\n".join([head, *lines]), [e for _, e in shown], left
 
 
 def split_consolidated(text: str) -> list[str]:
     """The notes of a `lessons consolidate` text: one per line; a leading "- ", "* ", "1." or "1)" is dropped, empty
-    lines skipped."""
+    lines skipped (each note keeps its closing sources, "[1,3]": parse_sources reads them)."""
     out = []
     for ln in str(text or "").splitlines():
         t = re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", ln)
@@ -1053,24 +2494,53 @@ def split_consolidated(text: str) -> list[str]:
     return out
 
 
-def check_consolidated(notes: list, allowed: set | None, mine: str, enemy: str) -> str | None:
-    """Why a consolidation is refused, or None: no note, more than CONSOLIDATE_MAX, a note a `lessons write` would
-    refuse (check_lesson), or all of them not fitting what `lessons` shows (each line counted with the longest deck
-    mark, so they fit whatever this game's decks)."""
+def parse_sources(note: str) -> tuple[str, list[int] | None]:
+    """(the note without its closing "[1,3]", the source numbers) or (the note, None) when it has none."""
+    m = SOURCES_RX.search(str(note or ""))
+    if not m:
+        return clean_text(note), None
+    nums = list(dict.fromkeys(int(x) for x in re.findall(r"\d+", m.group(1))))
+    return clean_text(note[: m.start()]), nums
+
+
+def check_consolidated(
+    notes: list, allowed: set | None, mine: str, enemy: str, shown: list | None = None
+) -> str | None:
+    """Why a consolidation is refused, or None: no note, more than CONSOLIDATE_MAX, a note without its sources
+    ("[1,3]" at its end) or naming a number the ask did not show (`shown`: the ask's notes; None: only 1 and up are
+    checked), a note a `lessons write` would refuse (check_lesson), or all of them not fitting what `lessons` shows
+    (each line counted with the longest marks)."""
     if not notes:
         return "no text (`lessons consolidate <text>`: one note per line)"
     if len(notes) > CONSOLIDATE_MAX:
         return f"{len(notes)} notes: at most {CONSOLIDATE_MAX}, one per line"
+    texts = []
     for k, t in enumerate(notes, 1):
-        why = check_lesson(t, allowed)
+        body, src = parse_sources(t)
+        if not src:
+            if len(clean_text(t)) > LESSON_CAP:
+                return f"note {k}: {check_lesson(t, allowed)}; `lessons consolidate` takes one note per line"
+            return (
+                f"note {k}: it does not end with the numbers of the notes it comes from, as [1,3] (the ask numbers "
+                "them)"
+            )
+        top = len(shown) if shown is not None else None
+        bad = [n for n in src if n < 1 or (top is not None and n > top)]
+        if bad:
+            return f"note {k}: [{', '.join(map(str, bad))}] names a number the ask did not show (1 to {top or '?'})"
+        why = check_lesson(body, allowed)
         if why:
             # a whole consolidation typed on one line reads as one note over the cap
             return f"note {k}: {why}" + (
                 "; `lessons consolidate` takes one note per line" if "over the cap" in why else ""
             )
+        texts.append(body)
     mark = max((MARK_OTHER, MARK_UNRECORDED, MARK_NOW_UNKNOWN), key=len)
-    entries = [make_entry(t, mine, enemy, source="consolidated") for t in notes]
-    need = len(_lessons_head(mine, enemy, 0, len(notes))) + sum(1 + len(_entry_line(e, mark)) for e in entries)
+    entries = [make_entry(t, mine, enemy, source="consolidated") for t in texts]
+    room = len(f"{enemy} side, ") + PROV_ROOM + len(VS_AGENT) + 1
+    need = len(_lessons_head(mine, enemy, 0, len(texts), 0, len(texts))) + sum(
+        1 + len(_entry_line(e, mark)) + room + _relic_room(e["text"]) for e in entries
+    )
     if need > LESSONS_SHOWN_CAP:
         return (
             f"together they take {need:,} characters as `lessons` shows them, more than its {LESSONS_SHOWN_CAP:,}: "
@@ -1079,37 +2549,117 @@ def check_consolidated(notes: list, allowed: set | None, mine: str, enemy: str) 
     return None
 
 
-def consolidate_lessons(mine: str, enemy: str, texts: list, replace: list, path: Path | None = None) -> str | None:
-    """Replaces `replace` (the notes the ask showed) among the matchup's notes with `texts` (source "consolidated",
-    dated today, each side's deck kept only when every replaced note recorded the same one); the replaced notes are
-    appended to the file's "archive" with the day and the matchup. A note not in `replace` (another connector's, added
-    since) is kept. Refused, nothing changed, when a note of `replace` is no longer there (another connector
-    consolidated or replaced it meanwhile). None when stored and read back, else why not. Under the file's lock, as
+def _relic_room(text: str) -> int:
+    return len(relic_marked(text)) - len(_norm(text))
+
+
+RESULT_KEYS = ("win", "loss", "draw", "unknown")
+
+
+def _result_key(r) -> str:
+    r = str(r or "").lower()
+    return r if r in ("win", "loss", "draw") else "unknown"
+
+
+def tally(sources: list) -> dict:
+    """What a consolidated note records of the notes it merges: games (a game note 1, a consolidated note its own
+    games), results and by_side {seeker: results} (each from its writer's side), sides {seeker: games}, sources
+    [{date, side, result}], unrecorded (consolidated notes stored before the counts: their games are not known)."""
+    results = dict.fromkeys(RESULT_KEYS, 0)
+    by_side: dict = {}
+    sides: dict = {}
+    games = 0
+    unrecorded = 0
+    for e in sources:
+        s = side_of(e) or "?"
+        if e.get("source") == "consolidated":
+            g = e.get("games")
+            if type(g) is not int:
+                unrecorded += 1
+                continue
+            games += g
+            sides[s] = sides.get(s, 0) + g
+            bs = e.get("by_side") if isinstance(e.get("by_side"), dict) else {s: e.get("results") or {}}
+            for side, res in bs.items():
+                tgt = by_side.setdefault(side, dict.fromkeys(RESULT_KEYS, 0))
+                for k in RESULT_KEYS:
+                    n = (res or {}).get(k, 0)
+                    n = n if type(n) is int else 0
+                    tgt[k] += n
+                    results[k] += n
+            unrecorded += int(e.get("unrecorded") or 0)
+            continue
+        games += 1
+        sides[s] = sides.get(s, 0) + 1
+        k = _result_key(e.get("result"))
+        results[k] += 1
+        by_side.setdefault(s, dict.fromkeys(RESULT_KEYS, 0))[k] += 1
+    return {
+        "games": games,
+        "results": results,
+        "by_side": by_side,
+        "sides": sides,
+        "sources": [{"date": e.get("date"), "side": side_of(e), "result": e.get("result")} for e in sources],
+        "unrecorded": unrecorded,
+    }
+
+
+def consolidate_lessons(
+    mine: str, enemy: str, texts: list, replace: list, path: Path | None = None, opponent: str | None = None
+) -> str | None:
+    """Replaces `replace` (the notes the ask showed, in its order) among the matchup's notes (any of its keys) with
+    `texts` (each ending with its sources, "[1,3]": indices into `replace`), stored under the pair key: source
+    "consolidated", dated today, side `mine`, with games / results / by_side / sides / sources summed over its sources
+    (tally), each side's deck kept only when every replaced note recorded the same one (from `mine`'s side). The
+    replaced notes are appended to the file's "archive" with the day and the key they were under. A note not in
+    `replace` (another connector's, added since) is kept. Refused, nothing changed, when a note of `replace` is no
+    longer there, or a text has no sources. None when stored and read back, else why not. Under the file's lock, as
     add_lesson."""
     p = Path(path) if path else lessons_path()
-    key = matchup_key(mine, enemy)
+    key = pair_key(mine, enemy)
     today = datetime.date.today().isoformat()
+    parsed = [parse_sources(t) for t in texts]
+    if any(src is None for _, src in parsed):
+        return "a note does not end with the numbers of the notes it comes from, as [1,3]"
+    if any(n < 1 or n > len(replace) for _, src in parsed for n in src):
+        return "a note names a number the ask did not show"
     try:
         with _file_lock(p):
             data = _read(p)
             if data.get("broken") or not _shape_ok(data):
                 return f"the lessons file {p.name} cannot be read as lessons; it is left as it is"
-            rows = data["matchups"].get(key) or []
-            kept = list(rows)
+            keys = read_keys(mine, enemy)
+            kept = {k: list(data["matchups"].get(k) or []) for k in keys}
+            came_from = []
             for r in replace:  # one stored copy per shown row: two identical notes shown once replace one of them
-                if r not in kept:
+                k = next((k for k in keys if r in kept[k]), None)
+                if k is None:
                     return "the notes changed since they were shown (another connector consolidated or replaced them)"
-                kept.remove(r)
-            my_deck, enemy_deck = shared_decks(replace)
+                kept[k].remove(r)
+                came_from.append(k)
+            my_deck, enemy_deck = shared_decks([_framed(r, mine) for r in replace])
             # stored last line first: within one day the later entry is shown first, so they read in the agent's order
-            new = [
-                make_entry(t, mine, enemy, source="consolidated", my_deck=my_deck, enemy_deck=enemy_deck)
-                for t in reversed(texts)
-            ]
+            new = []
+            for body, src in reversed(parsed):
+                e = make_entry(
+                    body,
+                    mine,
+                    enemy,
+                    source="consolidated",
+                    my_deck=my_deck,
+                    enemy_deck=enemy_deck,
+                    opponent=opponent,
+                    checked=lesson_checked(body),
+                )
+                e.update(tally([replace[n - 1] for n in src]))
+                new.append(e)
             data["about"] = FILE_ABOUT
-            data["matchups"][key] = kept + new
+            for k in keys:
+                if k in data["matchups"] or kept[k]:
+                    data["matchups"][k] = kept[k]
+            data["matchups"][key] = kept[key] + new
             archive = data.setdefault("archive", [])
-            archive.extend({**r, "archived": today, "matchup": key} for r in replace)
+            archive.extend({**r, "archived": today, "matchup": k} for r, k in zip(replace, came_from, strict=True))
             _write_back(p, data)
             back = _read(p)
             live = (back.get("matchups") or {}).get(key) or []
@@ -1137,18 +2687,15 @@ ALREADY_STORED = "already stored for this matchup"
 
 
 def import_lessons(src: Path, mine: str, enemy: str, path: Path | None = None, allowed: set | None = None) -> list:
-    """Adds the lesson texts of file `src` under the matchup, each with the same checks a game's `lessons write`
-    makes; a text already stored for the matchup, or archived from it by a consolidation, is skipped (a second run adds
+    """Adds the lesson texts of file `src` under the matchup (its pair key, side `mine`), each with the same checks a
+    game's `lessons write` makes; a text already stored for the matchup (either side, any key), or archived from it
+    by a consolidation, is skipped (a second run adds
     nothing, and a merged note never comes back): [(text, None when stored, else why not)]."""
     rows = []
-    key = matchup_key(mine, enemy)
+    keys = set(read_keys(mine, enemy))
     data = load_lessons(path)
-    archived = [a for a in data.get("archive") or [] if isinstance(a, dict) and a.get("matchup") == key]
-    stored = {
-        clean_text(e.get("text"))
-        for e in [*((data.get("matchups") or {}).get(key) or []), *archived]
-        if isinstance(e, dict)
-    }
+    archived = [a for a in data.get("archive") or [] if isinstance(a, dict) and a.get("matchup") in keys]
+    stored = {clean_text(e.get("text")) for e in [*pooled_rows(data, mine, enemy), *archived] if isinstance(e, dict)}
     for t in split_lessons(Path(src).read_text(encoding="utf-8-sig")):
         if t in stored:
             rows.append((t, ALREADY_STORED))

@@ -87,5 +87,713 @@
     "data/skill_taxonomy.json Soul Sacrifice: 'During this unit's activation'; engine spells.lua soul_sacrifice_unit reads the active unit"
    ]
   }
+ },
+ "sigrith": {
+  "wins": "It won all 16 of its games in the 72-game record. It wins with a tight group that is hard to hurt (Protection, Shield Wall, Aura of Fortitude, discards that prevent small hits) and Smite for what comes close.",
+  "plays": [
+   {
+    "name": "Smite with a damage channel",
+    "how": "Cast a channel adding 1 damage per engaged ally you own (e.g. [Rites of Might], 2 echo), then Smite (2 AP): ACC +2, a hit deals 10 + X, a graze 8 + X.",
+    "needs": "She starts within 1 inch of the target (2 AP: no paid move). X counts when the spell resolves: engage allies first.",
+    "fails": "An enemy swift barring action abilities and spells (e.g. [Speak no Evil]) stops both."
+   },
+   {
+    "name": "Prevent it all, attack back",
+    "how": "An enemy attack of 3 or less on your ally (most grazes): discard a card to prevent it all, and Divine Retribution gives that ally an attack on the attacker. A swift preventing more (e.g. [Ward of Valcaris], 5 for 3 echo) does it against a bigger hit.",
+    "needs": "A card in hand and the attacker in your ally's reach or range; on a prevented hit an ally with Counterattack hits back twice.",
+    "fails": "Relentless damage cannot be prevented, and an ability's damage that is not an attack gives no attack back."
+   },
+   {
+    "name": "Empty your hand, then even the hands",
+    "how": "Spend your cards, then cast a swift that makes the opponent discard down to your hand size (e.g. [Enforce Balance], 3 echo, from your unit's menu): at 0 against 6 they lose all 6, swifts too.",
+    "needs": "They hold more cards than you.",
+    "fails": "Each card you keep is one they keep."
+   }
+  ],
+  "watch": [
+   "Her Heal 3 reaches only allies within 1 inch (RNG 0)."
+  ],
+  "sources": {
+   "wins": [
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'sigrith plan 8/8 ... control 8/8'",
+    "data/card_database.json Knight of Astaris / Herald of Salvation Protection, Great Shield and Knight Shield Wall, Sigrith Aura of Fortitude and Smite, Andravon: Andravon's Protection 'discard a card to prevent up to 3 damage'; whyplan/A_plan_text.md games 000 and 133 (the armored block, the Smite kill); advice"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Rites of Might: 'an ally's next attack deals X extra damage, where X is the number of engaged allies you own'; data/skill_taxonomy.json Smite: '+2 ACC that deals 5 extra damage'; Sigrith POW 5/3"
+   ],
+   "plays.1.needs": [
+    "data/skill_taxonomy.json ap_cost 2; game_rules.md 6.1 (2 AP per activation) and 6.2 (a move costs 1 AP); HANDBOOK.md 'never follows a paid move'; game_rules.md 6.3 Melee: target within 1 inch and in LoE",
+    "docs/decisions.md owner rulings 2026-12-24, 'Kept as they were': 'Rites of Might's and Break the Striga's X is counted when the spell resolves'"
+   ],
+   "plays.1.fails": [
+    "data/card_database.json Speak no Evil: 'that enemy cannot use action abilities and spells cannot be played'; faults72/verify/G.md G55 (132_p2: 'Speak no Evil blocked Smite and Rites')"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Andravon: Andravon's Protection 'prevent up to 3 damage from that source'; Divine Retribution 'Whenever you fully prevent the damage that would be dealt by an enemy attack against an ally you own, that ally may perform an attack against that enemy'; graze POW 1-3 on most units (card stats)",
+    "data/card_database.json Ward of Valcaris (swift, 3): 'Prevent up to 5 damage that would be dealt to an ally from a single source'; Divine Retribution 'fully prevent'"
+   ],
+   "plays.2.needs": [
+    "Andravon's Protection 'you may discard a card'; game_rules.md 6.3 melee within 1 inch / ranged within RNG and LoS; faq_december2026.md ANDRAVON 'Does Divine Retribution allow ranged attacks? A: Yes.' and 'a unit with the Counterattack and/or Riposte abilities can perform two attacks against their attacker if both conditions are met? A: Yes.'; COUNTERATTACK 'damage was prevented or absorbed ... A: Yes.'"
+   ],
+   "plays.2.fails": [
+    "data/card_database.json Anga-Kith Fangs / Anga Ravager Relentless: 'Damage dealt by this unit cannot be prevented, absorbed, or reduced'; faq_december2026.md ANDRAVON 'If I prevent the damage dealt by an ability (such as Overrun), can my unit attack the unit who used the ability? A: No.'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Enforce Balance (swift, 3): 'An opponent that has more cards in hand than you must discard one card at a time until they have the same number of cards in hand as you'; a swift naming no trigger is cast from your own unit's menu (HANDBOOK.md; engine lua/effects/spells.lua proactive swift, G.md G7); G.md G39 (003_p1: 7 to 0)"
+   ],
+   "plays.3.needs": [
+    "Enforce Balance: 'An opponent that has more cards in hand than you'"
+   ],
+   "plays.3.fails": [
+    "Enforce Balance: 'until they have the same number of cards in hand as you'"
+   ],
+   "watch.1": [
+    "game_rules.md 15 Heal (owner ruling 2026-11-15): 'reach is max(1\", RNG), so an RNG-0 healer (Sigrith) heals only nearby allies'; data/card_database.json Sigrith Heal 3, range 0"
+   ]
+  }
+ },
+ "auric": {
+  "wins": "Auric turns items into damage, echo and cards: playing one may draw, destroying one refunds its cost, Reforge replays it free. In the 72-game record it won 8 of 24, losing when lone units walked into a protected group.",
+  "plays": [
+   {
+    "name": "Caldera's Fist item loop",
+    "how": "As your ally attacks or is attacked, destroy one of its items once the roll is known: +2 or -2 damage on that attack, and Hammerhaft's Heritage refunds its cost. Later Reforge (Auric, 2 AP) replays it free on an ally within 6 inches and draws a card.",
+    "needs": "An item adding nothing to that attack keeps the full 2 (e.g. [Ring of Vitality], 3 echo back). Reforge provokes: use it unengaged.",
+    "fails": "One item per attack; its own POW bonus leaves that attack, and a lost health item can defeat its bearer."
+   },
+   {
+    "name": "Four attacks, then more",
+    "how": "An Onslaught unit starting within 1 inch: Onslaught (2 AP, three melee attacks), then a channel granting an attack (e.g. [Valorous Command], 2 echo) to it. A swift that refreshes it (e.g. [Endless Rage], 5 echo) lets it activate again this round.",
+    "needs": "A gauntlet item (e.g. [Feral Gauntlets]) adds +2 ACC and 3 on the second melee hit on one enemy.",
+    "fails": "An enemy with Counterattack hits back after each hit."
+   },
+   {
+    "name": "Throw an item",
+    "how": "A channel making an item bearer throw (e.g. [Rebounding Throw], 2 echo): any ally with a non-relic item, RNG 0 too, shoots an enemy in sight within 6 inches at +2 POW (Auric: 7 on a hit); the item returns to hand.",
+    "needs": "Line of sight; if engaged, free hits come first.",
+    "fails": "A thrower defeated before its attack keeps nothing, and an item Caldera's Fist destroys does not return."
+   }
+  ],
+  "watch": [
+   "Counterattack answers every hit on Auric, absorbed or prevented too, if the attacker is within 1 inch."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Will of the Forge: Hammerhaft's Heritage 'Whenever you play an item, you may draw a card. Whenever an item you own is destroyed, gain echo equal to its cost.'; Auric Reforge 'Play and equip it ... without spending echo'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'auric plan 4/12 ... control 4/12'; whyplan/D_lessons.md section 3, Pairing 0 (games 002, 005, 006, 009, 010)"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Caldera's Fist: 'While an ally you own is performing attacks or being attacked, you may destroy an item equipped to it. If you do, choose one: This attack deals 2 extra damage, or This attack deals 2 fewer damage.'; faq_december2026.md WILL OF THE FORGE 'after knowing if the attack is a hit or a graze? A: Yes.'; Hammerhaft's Heritage 'gain echo equal to its cost'",
+    "data/card_database.json Reforge (ap 2): 'Choose an item of this unit's rank or lower from your discard pile. Play and equip it to an ally you own within 6 inches without spending echo'; Hammerhaft's Heritage 'Whenever you play an item, you may draw a card'; DECKS.md auric"
+   ],
+   "plays.1.needs": [
+    "data/card_database.json Ring of Vitality (cost 3): Regeneration 3 only; faq_december2026.md WILL OF THE FORGE: a destroyed item's POW or damage increase no longer applies",
+    "data/card_database.json Reforge 'Provokes retaliation'"
+   ],
+   "plays.1.fails": [
+    "faq_december2026.md WILL OF THE FORGE 'May I destroy multiple items ... on a single instance ...? A: No.'; POW / damage increase 'A: No.'; HP item 'is the unit defeated? A: Yes.'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Astaris Battlemaster / Twinblades Skirmisher Onslaught (ap 2, three melee attacks, data/skill_taxonomy.json ap_cost 2; game_rules.md 6.1 (2 AP per activation) and 6.2 (a move costs 1 AP); HANDBOOK.md 'never follows a paid move'); Valorous Command 'An ally performs an attack'; the active unit counts as an ally (game_rules.md 6.7 delegated ruling, confirmed by the owner 2026-12-16; G.md G7); a channel after the last action (game_rules.md 6.1)",
+    "data/card_database.json Endless Rage (swift, 5): 'Refresh an ally. (It can be activated again later during this action phase.)'"
+   ],
+   "plays.2.needs": [
+    "data/card_database.json Feral Gauntlets: Accuracy 2; Rend 3 'Whenever this unit scores a second melee hit against the same enemy during an activation, it deals 3 extra damage'"
+   ],
+   "plays.2.fails": [
+    "data/card_database.json Counterattack: 'Whenever a hit is scored against this unit, it may retaliate after the damage resolves'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Rebounding Throw: 'An ally equipped with an item performs a ranged attack with +2 POW against an enemy within 6 inches. After resolving the attack, return the equipped item to its owner's hand.'; faq_december2026.md REBOUNDING THROW RNG 0 'A: Yes.'; non-relic item: DECKS.md auric (owner ruling 2026-12-06); Auric POW 5 + 2"
+   ],
+   "plays.3.needs": [
+    "game_rules.md 6.3 Ranged Attack: LoS; a ranged attack while engaged provokes retaliation"
+   ],
+   "plays.3.fails": [
+    "faq_december2026.md REBOUNDING THROW 'defeated before resolving that attack (such as by suffering retaliation), can I still return the item? A: No.'; WILL OF THE FORGE + REBOUNDING THROW 'If I do destroy the item, does it return to my hand? A: No.'"
+   ],
+   "watch.1": [
+    "faq_december2026.md COUNTERATTACK 'prevented or absorbed ... A: Yes.'; game_rules.md 15 Counterattack: the attacker within the defender's melee reach (1 inch) and in LoE"
+   ]
+  }
+ },
+ "thundersteps": {
+  "wins": "It wins by charging: every charge of yours gets +2 POW and Knockback 5 (Brutal Charge), and the push comes before the damage. In the 72-game record it won 7 of 16.",
+  "plays": [
+   {
+    "name": "The Seeker's upgraded charge",
+    "how": "Relentless Surge may first move [Thundersteps] up to 3 inches for a discard (no AP); cast a channel upgrading the next attack (e.g. [Thunderous Devastation], 4 echo), then charge (2 AP). A graze becomes a hit for 9, a hit a critical for 15 (7 + 3, +2, Devastate 3), 17 under Berserk.",
+    "needs": "The channel goes before the charge. Line of sight at the declaration, the target's rim within 13 inches.",
+    "fails": "The Surge move is a move action: out of an engagement it provokes. Knockback 5 pushes on any hit, before the damage, even one later prevented; the channel's own push comes after the attack and is the damage dealt: a prevented hit gives it 0."
+   },
+   {
+    "name": "A charge in a cheap unit's activation",
+    "how": "Activate a Pray unit (e.g. [Primal Totem]): Pray (1 AP) gains up to 3 echo. Then a channel granting a 2-AP action (e.g. [Unstoppable Rush], 4 echo) lets any ally charge, an exhausted one too, with Brutal Charge.",
+    "needs": "Normal charge reach and line of sight; the charge uses the grant's 2 AP.",
+    "fails": "Pray provokes retaliation."
+   },
+   {
+    "name": "Long charges break husk denial",
+    "how": "A fast cheap unit (e.g. [Tarok Beast], SPD 10) charges from up to 21 inches; a hit pushes the denier up to 5 inches before the damage.",
+    "needs": "A hit, not a graze; push it beyond 1 inch of the husk and keep a unit that can claim beside it.",
+    "fails": "Obstacles stop the push and Heavy ignores it; pushed out of engagement with your others, it gives no Swarm bonus."
+   }
+  ],
+  "watch": [
+   "Brutal Charge's Knockback lasts only during the charge."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Storm's Eye Brutal Charge: 'While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill'; game_rules.md 15 Knockback 'Push triggers BEFORE damage is dealt'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'thundersteps plan 3/8 ... control 4/8'"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Storm's Eye Relentless Surge: 'Whenever you activate an ally you own, you may discard a card. If you do, that ally moves up to 3 inches.'; engine lua/effects/legacies.lua _register_relentless_surge: a granted move (max_inches 3), no AP; data/card_database.json Thunderous Devastation (channel, 4): graze -> hit, hit -> critical hit",
+    "engine lua/effects/spells.lua thunderous_devastation builder: graze -> pow_hit + pow_mod; hit -> crit_hit, pow_hit + pow_graze + pow_mod; Thundersteps POW 7/3; Brutal Charge +2 POW; Devastate 3 'extra damage on critical hits', added at the damage site (lua/effects/templates.lua attack_riders; faq_december2026.md ATTACK p12); Berserk 2 at half health or less; game_rules.md 6.3 critical hit; settled 2026-12-24 by a busted run with the real cards (Thundersteps, Thunderous Devastation on himself, a d20 15 hit on Fleshripper: crit_hit, 7 + 3 then 'Devastate adds 3 damage', 13 dealt)"
+   ],
+   "plays.1.needs": [
+    "game_rules.md 6.4 'Cannot play a Channel spell between the move and attack portions of a charge. (FAQ)'",
+    "game_rules.md 6.4: LoS at declaration; rim up to 2x SPD + melee reach (6 x 2 + 1)"
+   ],
+   "plays.1.fails": [
+    "faq_december2026.md STORM'S EYE 'Is the 3\" move granted by the Relentless Surge ability a move action? A: Yes. ... Does that mean it provokes retaliation? A: Yes.'",
+    "docs/decisions.md owner rulings 2026-12-24: 'Thunderous Devastation's push is always the damage the attack actually dealt ... a fully prevented hit pushes 0'; data/skill_taxonomy.json Knockback 5: 'Whenever this unit scores a hit, it may push the defender up to 5 inches.'; game_rules.md 15 Knockback 'Push triggers BEFORE damage is dealt'; engine lua/effects/registry.lua knockback: the push is offered before the damage step; lua/effects/spells.lua thunderous_devastation: X = the final damage, read at on_attack_resolved, only on the hit -> critical arm"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Primal Totem Pray 3 (ap 1): 'For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation)'",
+    "data/card_database.json Unstoppable Rush: 'An ally performs an action or uses an ability that costs up to 2AP'; game_rules.md 6.7 (a charge counts, owner ruling 2026-11-20; an exhausted unit may act); Brutal Charge 'While performing a charge, allies you own'"
+   ],
+   "plays.2.needs": [
+    "game_rules.md 6.4 charge conditions; 6.7 'each costing its 2 AP from the grant's budget'"
+   ],
+   "plays.2.fails": [
+    "data/card_database.json Pray: 'Provokes retaliation'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Tarok Beast SPD 10, cost 2; game_rules.md 6.4 (2 x 10 + 1); Brutal Charge Knockback 5; game_rules.md 15 Knockback before damage"
+   ],
+   "plays.3.needs": [
+    "data/card_database.json Knockback 'Whenever this unit scores a hit'; game_rules.md 12 claim condition 3 'No enemies are nearby the husk (within 1\")'; Tarok Beast Clumsy (HANDBOOK.md: Clumsy units cannot claim)"
+   ],
+   "plays.3.fails": [
+    "game_rules.md 14.5 'If the pushed/pulled unit contacts any obstacle -> movement stops immediately'; data/card_database.json Helena, Bane of the Striga Heavy; faq_december2026.md KNOCKBACK + SWARM 'A: No.'"
+   ],
+   "watch.1": [
+    "faq_december2026.md STORM'S EYE 'does a unit retain the Knockback ability granted by Storm's Eye after resolving the charge that granted it? A: No.'"
+   ]
+  }
+ },
+ "vorendal": {
+  "wins": "Vorendal wins with spell-fed attacks: in your own activation each damage spell lets one non-Seeker Fallen ally attack or move, and Undying Will gives every Fallen unit, Vorendal too, Persist. In the 72-game record it won 11 of 24; its wins sent fast cheap units to the far husks in round 1.",
+  "plays": [
+   {
+    "name": "Five attacks in one activation",
+    "how": "Vorendal's Onslaught (2 AP, three melee attacks), a damage channel (e.g. [Forced March], 2 echo) and a damage swift (e.g. [Brutal Outburst], 2 echo): each spell lets a different Fallen ally attack or move.",
+    "needs": "He starts within 1 inch (no paid move). A prevented spell still counts, a cancelled one does not.",
+    "fails": "The swift gives the unit it damages +3 ACC: on an enemy, that helps its retaliation."
+   },
+   {
+    "name": "Explode an ally in their group",
+    "how": "A channel that defeats your ally and deals 3 to every other unit within 3 inches (e.g. [Corpse Explosion], 2 echo), on a 2-cost unit among enemies: the enemy gains 2, and Dreadful Command gives another Fallen ally an action.",
+    "needs": "The exploded ally leaves before that action.",
+    "fails": "Your units within 3 inches take 3 too, and Persist cannot save the exploded one."
+   },
+   {
+    "name": "Exhaust a basic before it acts",
+    "how": "A channel exhausting a basic enemy (e.g. [Dark Bindings], 2 echo) takes its activation this round: a basic carrier cannot move away, attack or use Persist.",
+    "needs": "It has not activated yet.",
+    "fails": "Not on elite, unique or Seeker units; Spell Immunity may ignore it."
+   }
+  ],
+  "watch": [
+   "Not every unit here is Fallen (e.g. [Disciple of Anush-Vah] is Human): no Dreadful Command action, no Persist."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Heartlock: Dreadful Command 'During an ally's activation, whenever you play a damage-dealing spell, a non-Seeker, Fallen ally you own may perform an attack or a move'; engine lua/effects/legacies.lua 3966-4060 (one pick per spell, own activations only; G.md G13); Undying Will 'Fallen allies you own gain Persist'; Vorendal subtypes Fallen (no Seeker exclusion, G.md G3)",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'vorendal plan 5/12 ... control 6/12'; whyplan/D_lessons.md section 3, Pairing 1, games 018 and 021 ('Two archers took far husks R1')"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Vorendal Onslaught (ap 2); Forced March (channel) 'Deal 2 damage to a unit'; Brutal Outburst (swift) 'Deal 2 damage to a unit'; Dreadful Command 'once for each ally per activation', one ally per spell (legacies.lua 3966-4060)"
+   ],
+   "plays.1.needs": [
+    "data/skill_taxonomy.json ap_cost 2; game_rules.md 6.1 (2 AP per activation) and 6.2 (a move costs 1 AP); HANDBOOK.md 'never follows a paid move'; game_rules.md 6.3 melee within 1 inch",
+    "faq_december2026.md HEARTLOCK 'if the damage-dealing spell is cancelled? A: No.' and 'if the damage from the spell is prevented? A: Yes.'"
+   ],
+   "plays.1.fails": [
+    "data/card_database.json Brutal Outburst: 'Deal 2 damage to a unit. During this activation, it gets +3 ACC'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Corpse Explosion: 'Choose an ally you own. Deal 3 damage to all other units within 3 inches. That ally is defeated.'; Stitched Corpse cost 2; game_rules.md 11 FAQ 'Defeating your OWN unit ... DOES give your opponent mastery'; faq_december2026.md HEARTLOCK + CORPSE EXPLOSION 'Does playing Corpse Explosion trigger Dreadful Command? A: Yes.'"
+   ],
+   "plays.2.needs": [
+    "faq_december2026.md HEARTLOCK + CORPSE EXPLOSION 'Is the ally defeated through Corpse Explosion removed from the battlefield before performing the extra action ...? A: Yes.'"
+   ],
+   "plays.2.fails": [
+    "Corpse Explosion 'all other units within 3 inches'; faq_december2026.md PERSIST 'defeated without suffering lethal damage (such as with the Corpse Explosion spell), can it exhaust to stay on the battlefield? A: No.'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Dark Bindings: 'Exhaust a basic enemy.'; game_rules.md 6.1 'Only refreshed units can activate' and FAQ 'You cannot exhaust an already exhausted unit'; Persist 'you may exhaust it'"
+   ],
+   "plays.3.needs": [
+    "game_rules.md 6.1: a unit that has activated is already exhausted"
+   ],
+   "plays.3.fails": [
+    "Dark Bindings: 'a basic enemy'; data/card_database.json Spell Immunity 'it may ignore that spell'"
+   ],
+   "watch.1": [
+    "data/card_database.json Disciple of Anush-Vah subtypes Human (Sestinar, the Silent Human too); Dreadful Command 'Fallen ally'; Undying Will 'Fallen allies'; G.md G13"
+   ]
+  }
+ },
+ "ingor": {
+  "wins": "In'Gor wins by defeats that pay: Death Throes hits every unit within 3 inches, each defeated unit entering your discard reveals a spell to cast (Chaotic Impulse), and Essence Binder gives 3 echo per enemy defeated in his activation. In the 72-game record it won 7 of 8.",
+  "plays": [
+   {
+    "name": "Sacrifice a Boar inside their group",
+    "how": "In another unit's activation (In'Gor's, for Essence Binder), a channel defeating your ally (e.g. [Gift of Flesh], 1 echo) on a Death Throes unit among enemies (e.g. [Cursehost Boar]): 3 to every unit within 3 inches, the enemy +1, you +1 echo. Chaotic Impulse reveals your top card: a spell you may cast, else Cursed Resolve pays 2 echo.",
+    "needs": "In'Gor within 6 inches may first bottom the top card (Death's Whisper). The defeat lets a quickened spell follow (e.g. [Ravenous Swarm], 3 echo: 4 to an enemy, 2 to an ally).",
+    "fails": "Never in the Boar's own activation: it ends at once. Your units within 3 inches are hit too."
+   },
+   {
+    "name": "Blast deniers off a husk",
+    "how": "A channel centred on your ally (e.g. [Heartstab Blast], 2 echo): 3 to every other unit within 1 inch, each pushed 2 inches straight away from your ally: with your ally between a denier and its husk, the push carries it off.",
+    "needs": "Cast it before the End Phase; no retaliation.",
+    "fails": "It hits and pushes your units too."
+   },
+   {
+    "name": "Take control of an enemy",
+    "how": "A channel controlling a non-Seeker enemy (e.g. [Entrap the Mind], 6 echo) spends up to 2 AP of its actions: walk a denier off, or attack its own allies; defeated while yours, it scores for you.",
+    "needs": "A charge or shift only as its first action.",
+    "fails": "It keeps its own activation, and Spell Immunity may ignore it."
+   }
+  ],
+  "watch": [
+   "The Death Throes units here are Clumsy (e.g. [Fleshripper]): they deny but cannot claim."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Cursehost Boar Death Throes 3, Fleshripper Death Throes 4 ('units within 3 inches suffer'); Effigy of Chaos Chaotic Impulse 'Whenever a defeated unit enters your discard pile, reveal the top card of your deck. If it is a spell, you may play it.'; In'Gor Essence Binder 3 'during this unit's activation'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'ingor plan 3/4 ... control 4/4'"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Gift of Flesh: 'It is defeated, and your opponents gain half the mastery (rounded down) ... You gain echo equal to that amount.' (Boar cost 2 -> 1); Death Throes 3; DECKS.md ingor; whyplan/A_plan_text.md games 086 and 099",
+    "Chaotic Impulse 'Otherwise, discard it.'; faq_december2026.md EFFIGY OF CHAOS (echo paid; a channel after another channel; also in the opponent's activation); Cursed Resolve 'Whenever you discard a card, you gain 2 echo' (spec/s209_triumph_spec.lua 638: 'Chaotic Impulse discards the revealed unit card, Cursed Resolve pays 2')"
+   ],
+   "plays.1.needs": [
+    "data/card_database.json In'Gor Death's Whisper 'Whenever a unit within 6 inches of this unit is defeated, look at the top card of your deck. You may place it on the bottom'; faq_december2026.md EFFIGY OF CHAOS 'before or after resolving Chaotic Impulse? A: Before.'",
+    "data/card_database.json Ravenous Swarm 'If an ally was defeated during this activation, this card gains Quicken ... Deal 4 damage to an enemy and 2 damage to an ally.'; game_rules.md 7.1 a Quickened channel does not count"
+   ],
+   "plays.1.fails": [
+    "HANDBOOK.md 'A unit that defeats itself with a spell ... ends its activation at once: no swift or Quicken window follows'; docs/decisions.md owner rulings 2026-12-24 'Kept as they were'",
+    "Death Throes 'units within 3 inches' (both sides)"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Heartstab Blast: 'Choose an ally. Deal 3 damage to all other units nearby that ally. Push damaged units 2 inches away from it.'; game_rules.md 15 'Nearby: Within 1\" and in LoE'"
+   ],
+   "plays.2.needs": [
+    "game_rules.md 4.4 End Phase claims; 14.5 forced movement does not provoke retaliation (FAQ p14)"
+   ],
+   "plays.2.fails": [
+    "Heartstab Blast 'all other units nearby that ally'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Entrap the Mind: 'Choose a non-Seeker enemy to control. You may have that unit use up to 2AP to perform actions or use its abilities'; game_rules.md 15 Entrap the Mind (owner ruling 2026-12-16): 'a unit defeated while controlled gives its mastery to the caster'"
+   ],
+   "plays.3.needs": [
+    "game_rules.md 6.7 'a charge or a shift fits only as its first action'"
+   ],
+   "plays.3.fails": [
+    "game_rules.md 15 Entrap the Mind 'not exhausted (FAQ p20)'; Spell Immunity skill text"
+   ],
+   "watch.1": [
+    "data/card_database.json Cursehost Boar, Fleshripper, Bloodfeast Raptor: Clumsy; game_rules.md 12 FAQ 'Units with the Clumsy ability still contest husks'; G.md G16"
+   ]
+  }
+ },
+ "morrida": {
+  "wins": "Morrida wins with bodies that come back: Necromancy replays a basic Fallen unit from your discard free, and Call the Fallen fetches one to hand after each enemy you defeat. In the 72-game record it won 3 of 8; one loss spent all its echo in round 1 and had no cancel left.",
+  "plays": [
+   {
+    "name": "Necromancy: a free unit, an extra activation",
+    "how": "Necromancy (2 AP) plays a basic Fallen unit (e.g. [Umberland Shade]) from your discard within 1 inch of Morrida for 0 echo; it enters refreshed and activates this round.",
+    "needs": "She cannot move first (2 AP); she may be engaged, and the unit comes without attachments.",
+    "fails": "It provokes retaliation, and an enemy spell banishing a discard unit can empty the target first."
+   },
+   {
+    "name": "Place a unit for the husk",
+    "how": "Late in the round, a channel placing a unit up to 5 inches away over obstacles (e.g. [Telekinesis], 3 echo): lift the only enemy denier off a husk, or set your unit within 1 inch of one: a 10-point claim.",
+    "needs": "Your claimer unengaged at the End Phase.",
+    "fails": "Heavy or Spell Immunity may refuse it; an enemy that has not activated acts from where you put it."
+   },
+   {
+    "name": "Turn a hit into nothing",
+    "how": "As a hit is scored on your Phasing unit, a swift that makes it a graze (e.g. [Disembody], 2 echo): Phasing prevents the damage, and the unit may move off without retaliation at that activation's end.",
+    "needs": "Cast it as the hit is scored.",
+    "fails": "An attacker with Spell Immunity may refuse it; Relentless damage still lands."
+   }
+  ],
+  "watch": [
+   "A Death Throes 4 unit (e.g. [Fleshripper]) hits your units within 3 inches too.",
+   "The engine offers Soul Tethering only as one of your units activates."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Countess Morrida Umberland Necromancy: 'Choose a basic Fallen unit from your discard pile. Play and deploy it nearby without spending echo.'; Soul-Stitcher Call the Fallen 'Whenever you defeat an enemy, you may search your deck for a basic or elite Fallen unit ... add it to your hand'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'morrida plan 1/4 ... control 2/4'; whyplan/A_plan_text.md game 075 ('Spent all 20 echo in R1. No counter left for Unmake or Telekinesis')"
+   ],
+   "plays.1.how": [
+    "Necromancy (ap 2) text; 'nearby' = within 1 inch and LoE (game_rules.md 15); data/card_database.json Umberland Shade basic Fallen; faq_december2026.md NECROMANCY 'Refreshed. ... can it be activated later during the current round? A: Yes.'"
+   ],
+   "plays.1.needs": [
+    "data/skill_taxonomy.json ap_cost 2; game_rules.md 6.1 (2 AP per activation) and 6.2 (a move costs 1 AP); HANDBOOK.md 'never follows a paid move'; faq_december2026.md NECROMANCY 'deployed even if the unit that used this ability is engaged? A: Yes.' and 'play and equip an attachment to it? A: No.'"
+   ],
+   "plays.1.fails": [
+    "Necromancy 'Provokes retaliation'; faq_december2026.md CONSUME CARCASS + NECROMANCY '... having Necromancy bring nothing to the battlefield? A: Yes.'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Telekinesis: 'Place a unit anywhere within 5 inches of its current position ignoring obstacles.'; game_rules.md 12 claim conditions; 'Owner gains 10 mastery'"
+   ],
+   "plays.2.needs": [
+    "game_rules.md 12 claim condition 2 'Unit is not engaged'"
+   ],
+   "plays.2.fails": [
+    "data/card_database.json Helena Heavy ('placing ... are forced movement effects'); Spell Immunity text; DECKS.md morrida Telekinesis line ('an enemy that has not activated this round then acts from where you put it')"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Disembody: 'As a hit is scored against an ally, that hit becomes a graze. If it does, at the end of this activation that ally may perform a move without provoking retaliation.'; Umberland Shade / Thrice Murdered Phasing 'Whenever a graze is scored against this unit, it prevents the damage'; engine: lua/actions.lua passes result.result_type (after the hit window) as attack_result, which Phasing reads (lua/combat.lua Combat.phasing_prevents_attack, lua/effects/templates.lua Phasing); settled 2026-12-24 by a busted run with the real cards (Boneclaw Raider's d20 15 hit on Umberland Shade, Disembody played: 0 damage; the same on a Boneclaw Raider without Phasing: the graze deals 2)"
+   ],
+   "plays.3.needs": [
+    "Disembody 'As a hit is scored'"
+   ],
+   "plays.3.fails": [
+    "faq_december2026.md SPELL IMMUNITY + DISEMBODY 'A: No, unless the unit with Spell Immunity allows it.'; lua/combat.lua phasing_prevents_attack 'unless the dealer is Relentless'"
+   ],
+   "watch.1": [
+    "data/card_database.json Fleshripper Death Throes 4: 'units within 3 inches suffer 4 damage'; G.md (074_p1)"
+   ],
+   "watch.2": [
+    "engine only: lua/effects/legacies.lua Legacies._register_soul_tethering listens on on_activation_start of an own unit; faq_december2026.md SOUL-STITCHER 'Anytime during any activation and in response to any game step': the engine is narrower (owner question)"
+   ]
+  }
+ },
+ "polinore": {
+  "wins": "Polinore wins with damage that needs no roll, range or line of sight: her spells reach any enemy, and Empower Spell adds 1 per unit a spell damages in her activation or another Empower unit's (e.g. [Conclave Scholar]). In the 72-game record it won 7 of 8.",
+  "plays": [
+   {
+    "name": "The full Polinore turn",
+    "how": "Two ranged attacks (RNG 12, Pinpoint); after a hit, a spell dealing 4 to a unit hit this activation (e.g. [Liastrum Discharge], 3 echo) deals 5, and Dual Spell adds a second channel from hand (e.g. [Twin Flames], 2 echo) for 3 and 3: two hits of 4, then 5 and 3, is 16 on one unit for 5 echo.",
+    "needs": "Both channels from hand; an absorbed hit still counts as a hit.",
+    "fails": "Spell Immunity may ignore each spell, and an enemy cancel answers either."
+   },
+   {
+    "name": "Move the denier or the carrier",
+    "how": "A Knockback and Pull shooter (e.g. [Momentum Weaver]) hits: push a denier up to 5 inches away from it, or pull a carrier up to 5 inches toward your guns. A channel swapping two units within 10 inches (e.g. [Amblis Transposition], 4 echo) puts your unit where their denier stood.",
+    "needs": "Before the End Phase; no retaliation.",
+    "fails": "Heavy may ignore it."
+   },
+   {
+    "name": "A shield for Polinore",
+    "how": "A Protection unit within 1 inch of her (e.g. [Spellbound Bahig'udjin], Protection 2) absorbs two damage instances per activation for her, up to its health.",
+    "needs": "Nearby when the damage lands.",
+    "fails": "A Knockback push before the damage can break it."
+   }
+  ],
+  "watch": [
+   "A cancel swift (e.g. [Neutralizing Ward], 3 echo) answers a channel before its targets: hold the echo when the enemy's key channel is due."
+  ],
+  "sources": {
+   "wins": [
+    "game_rules.md 7.3 'Spells do NOT inherently require LoS ... Only if the spell specifies it'; data/card_database.json Twin Flames, Liastrum Discharge (no range, no roll); Polinore and Conclave Scholar Empower Spell 'During this unit's activation, whenever a unit suffers damage from a spell you play, it suffers 1 extra damage'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'polinore plan 4/4 ... control 3/4'"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Polinore RNG 12, POW 4/3, Pinpoint; Liastrum Discharge 'If a hit was scored against it during this activation, deal 4 damage instead' + Empower 1; Dual Spell 'if you played a channel from your hand you may play a second one from your hand'; Twin Flames 'Choose up to two enemies. Deal 2 damage to each' + Empower 1; 4 + 4 + 5 + 3 = 16; 3 + 2 = 5 echo"
+   ],
+   "plays.1.needs": [
+    "game_rules.md 7.1 'A Channel played from the discard ... is NOT \"from your hand\" for Dual Spell'; G.md G27 ('hit is a hit': an absorbed hit is scored, decisions.md)"
+   ],
+   "plays.1.fails": [
+    "faq_december2026.md SPELL IMMUNITY; data/card_database.json Neutralizing Ward 'As a channel is played, cancel it'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Momentum Weaver Knockback 5 'Whenever this unit scores a hit, it may push the defender up to 5 inches', Pull 5 'Whenever this unit scores a ranged hit, it may pull the defender up to 5 inches'",
+    "data/card_database.json Amblis Transposition 'Swap the positions of two units that are within 10 inches from each other ignoring obstacles.'"
+   ],
+   "plays.2.needs": [
+    "game_rules.md 4.4 End Phase; 14.5 forced movement does not provoke retaliation"
+   ],
+   "plays.2.fails": [
+    "data/card_database.json Helena Heavy 'Pushing, pulling, placing, and swapping are forced movement effects'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Spellbound Bahig'udjin Protection 2: 'Twice per activation, this unit may absorb damage that would be dealt to a nearby ally. Damage exceeding this unit's health is dealt to the original target.'"
+   ],
+   "plays.3.needs": [
+    "game_rules.md 15 'Nearby: Within 1\" and in LoE'"
+   ],
+   "plays.3.fails": [
+    "faq_december2026.md KNOCKBACK 'pushed out of range of another unit with Protection? A: Yes.'"
+   ],
+   "watch.1": [
+    "data/card_database.json Neutralizing Ward 'As a channel is played, cancel it before resolving its effects'; faq_december2026.md NEUTRALIZING WARD 'after my opponent has declared the target ...? A: No.'; whyplan/A_plan_text.md game 049 ('Neutralizing Ward cancelled Dilemma')"
+   ]
+  }
+ },
+ "londriel": {
+  "wins": "Londriel wins the long game: her swifts cancel or prevent the enemy's best plays, and each such spell looks at your top card, which draws a spell or gives 2 echo (Warding Insight with Ark's Vision). In the 72-game record it won 3 of 8; one loss held back for the enemy's deck end and was outscored first.",
+  "plays": [
+   {
+    "name": "Answer and refill",
+    "how": "When the enemy plays its key spell, cancel it with a swift (e.g. [Reversion], 3 echo: the card returns to its owner's hand at the end of that activation, its echo spent). Warding Insight looks at your top card; Ark's Vision draws it if it is a spell, else you gain 2 echo.",
+    "needs": "Echo kept for the enemy's activation; you see the spell's name, not its targets.",
+    "fails": "Attacks and abilities are not spells: only preventions answer them."
+   },
+   {
+    "name": "A prevention that pays",
+    "how": "A swift that prevents up to X damage from one source and gains X echo, X being the spells in your discard (e.g. [Resonant Guard], 3 echo): with 5 there it prevents 5 and nets 2 echo, and Warding Insight looks again.",
+    "needs": "Spells in your discard: it grows through the game.",
+    "fails": "With 1 or 2 spells there it costs more than it gives."
+   },
+   {
+    "name": "Londriel carries the relic",
+    "how": "Spell Immunity lets her ignore any spell that would affect her, so damage, forced-move and removal spells cannot take her relic; she may still accept your own spells. Riposte answers a melee graze with her POW 5/3.",
+    "needs": "Only attacks threaten her (DEF 14, 16 health): keep her out of two melee attackers' reach.",
+    "fails": "Knockback and Pull are abilities, not spells: they still move her."
+   }
+  ],
+  "watch": [
+   "A Protection unit with Resistance takes 1 less of each damage it absorbs: put it beside your carriers."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Reversion, Neutralizing Ward, Runefold Ward (cancel), Resonant Guard (prevent); Ark of Lamentation Warding Insight 'Whenever a spell you play prevents, cancels, or redirects an effect, look at the top card of your deck' and Ark's Vision 'If it is a spell, draw that card. Otherwise, place it on top of your deck and gain 2 echo.'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'londriel plan 2/4 ... control 1/4'; whyplan/A_plan_text.md game 062 ('I played for the enemy's earlier deck-out and held back')"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Reversion: 'As a spell is played, cancel it before resolving its effects. Instead of placing that spell in the discard pile, return it to its owner's hand at the end of the activation.'; game_rules.md 7.3 step 1 'Declare spell and spend echo'",
+    "Warding Insight and Ark's Vision texts; faq_december2026.md ARK OF LAMENTATION; docs/decisions.md 'Warding Insight after Ark's Vision drew the card: it stops there' (2026-12-23)"
+   ],
+   "plays.1.needs": [
+    "faq_december2026.md REVERSION 'after my opponent has declared the target ...? A: No.'; docs/decisions.md December FAQ batch 2 (2026-12-23): the counter window carries no targets"
+   ],
+   "plays.1.fails": [
+    "data/card_database.json Reversion / Runefold Ward 'As a spell is played', Neutralizing Ward 'As a channel is played'; Resonant Guard 'Prevent up to X damage'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Resonant Guard: 'Prevent up to X damage that would be dealt to an ally from a single source, where X is equal to the number of spell cards in your discard pile. You gain echo equal to that amount.'; faq_december2026.md RESONANT GUARD 'regardless of the amount of damage prevented? A: Yes.'; Warding Insight 'prevents'"
+   ],
+   "plays.2.needs": [
+    "Resonant Guard: X = spell cards in your discard pile"
+   ],
+   "plays.2.fails": [
+    "Resonant Guard cost 3 against X echo gained"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Londriel Spell Immunity 'Whenever a spell would affect this unit, it may ignore that spell'; faq_december2026.md SPELL IMMUNITY 'unless they choose to be affected'",
+    "data/card_database.json Londriel Riposte, POW 5/3; game_rules.md 15 Riposte (melee reach, LoE)"
+   ],
+   "plays.3.needs": [
+    "data/card_database.json Londriel DEF 14, HP 16; HANDBOOK.md 'An enemy with 2 AP ... attacks twice'; advice"
+   ],
+   "plays.3.fails": [
+    "data/card_database.json Knockback, Pull (unit skills, not spells); faq_december2026.md KNOCKBACK 'Does this ability trigger on ranged attacks? A: Yes.'"
+   ],
+   "watch.1": [
+    "game_rules.md 16 Protection + Resistance 'If absorber has Resistance, it reduces absorbed damage'; data/card_database.json Akhenzan Shieldmage, Gateway Guardian: Protection and Resistance 1"
+   ]
+  }
+ },
+ "liena": {
+  "wins": "This deck wins on spell-fed attacks: every non-Seeker ally has Spell Strike (+1 POW once you played a spell that activation), and each enemy you defeat lets you play a spell at once for 2 echo less. In the 72-game record it won 1 of 8, its weakest result.",
+  "plays": [
+   {
+    "name": "Kill, then a cheap extra spell",
+    "how": "After your unit defeats an enemy, Liastrum Transmuter plays a spell for 2 less, a channel even after one this activation: a spell making an ally attack in melee (e.g. [Trial of Stone]) costs 0.",
+    "needs": "Once per activation, for an enemy you defeat.",
+    "fails": "That spell's defender always swings back: pick one your ally outdamages."
+   },
+   {
+    "name": "One spell, two effects",
+    "how": "Once [Kar-Mamok] has activated, cast a basic or elite spell on him in another ally's activation: Mystic Reverberation repeats it on another unit within 6 inches. A melee-attack or shift spell (e.g. [Trample Through]) gives two attacks or two shifts for one channel.",
+    "needs": "The second unit must be a legal target of that spell.",
+    "fails": "Exhausted, he loses Shielded 2; some spells cannot repeat, and Spell Immunity refuses the repeat."
+   },
+   {
+    "name": "Shift through a line",
+    "how": "A channel giving an ally a shift over units (e.g. [Trample Through], 3 echo): no AP, no retaliation, 3 damage to each unit its base passes over, 1 more each in an Empower Spell or Witchcraft unit's activation.",
+    "needs": "A straight line within its SPD to a legal end point.",
+    "fails": "Your own units passed over take it too; a Single Minded unit cannot shift."
+   }
+  ],
+  "watch": [
+   "Spell Strike counts only a spell played in that unit's activation: play the channel before its attacks, not after."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Liena, Who Dreams: Fevered Surge 'Non-Seeker allies you own gain Spell Strike 1', Liastrum Transmuter 'Once per activation, whenever you defeat an enemy, you may play a spell and it costs 2 fewer echo'; Spell Strike 'If you played a spell this activation, this unit gets +1 POW'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'liena plan 0/4 ... control 1/4' (the lowest of the 12)"
+   ],
+   "plays.1.how": [
+    "Liastrum Transmuter text; faq_december2026.md LIENA, WHO DREAMS 'a Channel spell through Liastrum Transmuter if I have already played a Channel spell from my hand ...? A: Yes.'; data/card_database.json Trial of Stone (cost 2) 'An ally performs a melee attack.'"
+   ],
+   "plays.1.needs": [
+    "Liastrum Transmuter 'Once per activation, whenever you defeat an enemy'; faq_december2026.md LIENA 'if an opponent defeats an ally they own ...? A: No.'"
+   ],
+   "plays.1.fails": [
+    "data/card_database.json Trial of Stone 'Then the defender performs a melee attack against that ally. The owner of the unit that dealt the highest damage draws a card.'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Kar-Mamok Mystic Reverberation: 'While this unit is exhausted, whenever you resolve a basic or elite spell that affects this unit, you may repeat its effects on another unit within 6 inches.'; game_rules.md 6.1 activating exhausts",
+    "engine lua/effects/mystic_reverberation.lua CLASS: Trial of Stone and Trample Through 'rewalk' (the substitute takes the bearer's slot); both elite; game_rules.md 7.1 one channel"
+   ],
+   "plays.2.needs": [
+    "engine mystic_reverberation.lua header: 'The substitute must be a legal answer for the bearer's slot (R1)'"
+   ],
+   "plays.2.fails": [
+    "data/card_database.json Kar-Mamok Shielded 2 'While this unit is refreshed'; engine mystic_reverberation.lua CLASS 'refused' rows; faq_december2026.md MYSTIC REVERBERATION + CRACKLING TRAP 'A: No.' and + SPELL IMMUNITY 'A: No.'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Trample Through 'An ally performs a shift that can pass over and trace LoS through any unit. Deal 3 damage to each unit it passes over this way.'; game_rules.md 6.5 (no retaliation), 6.7 (extra actions cost no AP); faq_december2026.md TRAMPLE THROUGH (the whole base); data/card_database.json Seal of the Nexi Empower Spell 1, Woe-Caster Shaman Witchcraft 1"
+   ],
+   "plays.3.needs": [
+    "game_rules.md 6.5 'Trace LoS to a chosen destination point within SPD ... Move to that point in a straight line'"
+   ],
+   "plays.3.fails": [
+    "Trample Through 'each unit it passes over'; faq_december2026.md SINGLE MINDED 'such as a charge or a shift? A: No.'; game_rules.md 6.7"
+   ],
+   "watch.1": [
+    "data/skill_taxonomy.json Spell Strike: 'If you played a spell this activation, this unit gets +1 POW until the end of the activation'; Fevered Surge gives it to non-Seeker allies you own (Liena, Who Dreams); game_rules.md 7.1: a channel may be played before the first action or between actions"
+   ]
+  }
+ },
+ "jonru": {
+  "wins": "Jonru wins by banishing unit cards for value: Necrophage and Graft turn them into abilities and extra actions, and each action-phase banish heals an ally 2 (Salvage the Flesh). In the 72-game record it won 6 of 8.",
+  "plays": [
+   {
+    "name": "Graft twice: two extra actions",
+    "how": "Jonru's Graft (1 AP, twice): banish a unit card from your hand or discard and pick one of its stats or abilities; another ally within 3 inches, exhausted too, takes an action of up to 1 AP with it (a long RNG for a shot, a high POW for a hit). Two Grafts: two extra attacks and 4 healing for 0 echo.",
+    "needs": "A unit card for each; the engine offers only options the ally can use now.",
+    "fails": "Never on Jonru himself, and never DEF or health."
+   },
+   {
+    "name": "Necrophage: borrow a kit",
+    "how": "As Jonru activates, banish a unit card from any discard: he gains all its abilities this activation, AP skills too (e.g. Onslaught: three attacks at POW 5/3). Banishing from the enemy's discard also denies its replays.",
+    "needs": "A 2-AP skill still needs him in reach at the start.",
+    "fails": "A gained Regeneration does not heal that activation."
+   },
+   {
+    "name": "Strip the target first",
+    "how": "As you choose your unit to activate, a swift taking all abilities from a non-Seeker enemy for that activation (e.g. [Lobotomy], 3 echo): its Protection, Persist, Resistance and Counterattack are gone while you attack it.",
+    "needs": "Cast it before the activation starts.",
+    "fails": "One enemy only, never a Seeker; Spell Immunity may ignore it."
+   }
+  ],
+  "watch": [
+   "Feverish Study draws 3 each Refresh, so your deck runs out first unless you mill theirs (e.g. [Corpseleech]: 2 cards each time an engaged enemy activates)."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Mad Jonru Necrophage 'banish a unit from any discard pile. This unit gains all the abilities of the banished unit until the end of its activation' and Graft; Malwat Cauldron Salvage the Flesh 'During the action phase, whenever you banish one or more cards, an ally you own recovers 2 health'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'jonru plan 2/4 ... control 4/4'"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Graft (ap 1): 'Banish a unit from your hand or discard pile and choose one of its abilities or stats. If you do, another ally you own within 3 inches performs an action of up to 1AP using the chosen ability or stat.'; game_rules.md 6.7 (an exhausted unit acts on a grant); DECKS.md jonru (ACC, POW or RNG for an attack, SPD for a move)",
+    "Salvage the Flesh 2 per banish; Graft 1 AP, 2 AP per activation"
+   ],
+   "plays.1.needs": [
+    "Graft 'Banish a unit'; decisions.md 1336-1342 (only usable options are listed; G.md G32)"
+   ],
+   "plays.1.fails": [
+    "Graft 'another ally'; DECKS.md jonru 'never DEF or HP'"
+   ],
+   "plays.2.how": [
+    "Necrophage text; spec/s74_necrophage_spec.lua N8 'a copied AP skill is usable this activation'; Jonru POW 5/3",
+    "Necrophage 'from any discard pile'; a banished card is no longer in the discard for replays (game_rules.md 2.7 card zones)"
+   ],
+   "plays.2.needs": [
+    "data/skill_taxonomy.json Onslaught ap_cost 2; data/skill_taxonomy.json ap_cost 2; game_rules.md 6.1 (2 AP per activation) and 6.2 (a move costs 1 AP); HANDBOOK.md 'never follows a paid move'"
+   ],
+   "plays.2.fails": [
+    "faq_december2026.md NECROPHAGE + REGENERATION 'does it recover health from Regeneration? A: No.'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Lobotomy 'As a player chooses a unit to activate but before that unit is activated, choose a non-Seeker enemy. That enemy loses all abilities until the end of the activation.'; spec/s222_jonru_lobotomy_spec.lua header ('castable in any player's activation')"
+   ],
+   "plays.3.needs": [
+    "Lobotomy 'before that unit is activated'"
+   ],
+   "plays.3.fails": [
+    "Lobotomy 'choose a non-Seeker enemy'; spec/s222 header 'Spell Immunity may ignore the whole spell'"
+   ],
+   "watch.1": [
+    "data/card_database.json Malwat Cauldron Feverish Study 'draw an extra card'; G.md G31 (trails 110_p1, 121_p1, 122_p2 short at R9); Corpseleech Mind Drain 2 'Whenever an enemy engaged with this unit activates, its owner discards the top two cards of their deck'"
+   ]
+  }
+ },
+ "nartak": {
+  "wins": "Nar'Tak wins with big single hits and a spell tax: damage channels turn one attack into a kill, and Disruptor makes enemy spells near him cost 4 more. In the 72-game record it won 1 of 8, and at DEF 11 he is the easiest Seeker to hit.",
+  "plays": [
+   {
+    "name": "Rushdown with a damage channel",
+    "how": "A channel adding to the next attack (e.g. [Warana], +2, 2 echo), then Rushdown (2 AP): a charge from up to 17 inches and, on a hit, a second melee attack: 8 and 6 is 14. Later a channel adding the spells in the defender's owner's discard (e.g. [Break the Striga]) gives more.",
+    "needs": "Line of sight at the declaration, no paid move first. A swift for +3 ACC (e.g. [Ritual of the Bloodfruit], 3 echo) lifts a hit on DEF 15 from 50% to 65%.",
+    "fails": "A graze gives no second attack."
+   },
+   {
+    "name": "Tax the caster, punish the cast",
+    "how": "Stand Nar'Tak within 3 inches of the enemy's caster: its spells cost 4 more in its activation. When the opponent plays a spell in an enemy activation, Bloodboil lets you discard a card for an ally's melee attack on the active enemy.",
+    "needs": "Bloodboil once per enemy activation, never in yours, with the ally within 1 inch of the active enemy.",
+    "fails": "A caster that steps out of 3 inches first pays the normal cost."
+   },
+   {
+    "name": "Silence an activation",
+    "how": "As an enemy activates, a swift barring its action abilities and every spell for that activation (e.g. [Speak no Evil], 3 echo): no 2-AP skill, no heal skill, no spell from either side.",
+    "needs": "Cast it as that enemy is activated.",
+    "fails": "Plain moves, attacks and charges still happen, Single Minded's extra attack too."
+   }
+  ],
+  "watch": [
+   "A Spotter unit (e.g. [Hunter's Scenthound]) lets your allies charge and shoot through units at enemies within 6 inches of it."
+  ],
+  "sources": {
+   "wins": [
+    "data/card_database.json Warana, Break the Striga ('an ally's next attack deals ... extra damage'); Nar'Tak Disruptor 4 'spells your opponents play cost 4 extra echo'",
+    "72-game record (me-planstep scripts/cache/planeval/recap/recap_72.txt, 'per seeker'): 'nartak plan 0/4 ... control 1/4'; data/card_database.json Nar'Tak DEF 11, the lowest Seeker DEF"
+   ],
+   "plays.1.how": [
+    "data/card_database.json Warana 'an ally's next attack deals 2 extra damage'; data/skill_taxonomy.json Rushdown (ap 2) 'This unit performs a charge. If it scores a hit, it may perform a melee attack after the charge resolves.'; Nar'Tak SPD 8 (game_rules.md 6.4: 2 x 8 + 1), POW 6/2",
+    "data/card_database.json Break the Striga 'X is the number of spells in the discard pile of the defender's owner'"
+   ],
+   "plays.1.needs": [
+    "game_rules.md 6.4 LoS at declaration; data/skill_taxonomy.json ap_cost 2; game_rules.md 6.1 (2 AP per activation) and 6.2 (a move costs 1 AP); HANDBOOK.md 'never follows a paid move'",
+    "data/card_database.json Ritual of the Bloodfruit (swift, 3) '+1 POW, +2 SPD, and +3 ACC'; Nar'Tak ACC 4: d20 + 4 >= 15 on 11-20 (50%), d20 + 7 on 8-20 (65%) (game_rules.md 6.3)"
+   ],
+   "plays.1.fails": [
+    "Rushdown 'If it scores a hit'"
+   ],
+   "plays.2.how": [
+    "data/card_database.json Nar'Tak Disruptor 4 'During this unit's activation and the activation of enemies within 3 inches, spells your opponents play cost 4 extra echo.'",
+    "data/card_database.json Guise of the Videre Bloodboil 'Once per enemy activation, whenever an opponent plays a spell, you may discard a card. If you do, an ally you own performs a melee attack against the active enemy.'"
+   ],
+   "plays.2.needs": [
+    "Bloodboil 'Once per enemy activation'; G.md G33; game_rules.md 6.3 melee within 1 inch"
+   ],
+   "plays.2.fails": [
+    "faq_december2026.md DISRUPTOR 'moves out of range before playing a spell, does the ability still increase the spell's cost? A: No.'"
+   ],
+   "plays.3.how": [
+    "data/card_database.json Speak no Evil 'Choose an enemy that is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played.'"
+   ],
+   "plays.3.needs": [
+    "Speak no Evil 'an enemy that is being activated'"
+   ],
+   "plays.3.fails": [
+    "docs/decisions.md owner rulings 2026-12-24 'Speak no Evil does not stop Single Minded's extra attack (an attack action, not an ability)'"
+   ],
+   "watch.1": [
+    "data/card_database.json Hunter's Scenthound Spotter 'Allies ignore other units when moving or tracing LoS to perform charges and ranged attacks against enemies within 6 inches of this unit.'"
+   ]
+  }
  }
 }

@@ -15,7 +15,8 @@ view(), query(), stop(). The mod feeds it:
                         none). An answer served to an earlier poll whose seq is not `got` was lost and is served again.
                         (2026-12-23) Every reply but a bye may carry `activity` {key, age_s} (one of ACTIVITY_KEYS, the
                         agent's last command, for the table's narration) and `plan_done` (once); a held poll ends early
-                        (idle) for a new activity, at most once per ACTIVITY_GAP_S.
+                        (idle) for a new activity, at most once per ACTIVITY_GAP_S. (2026-12-24) `plan_stage`: "setup"
+                        rides with plan_done (the setup plan stored), "game" alone (the game plan stored), once each.
     POST /delivered     {game_id, id, ok, reason}   -> {ok}   (Bot.remote_answer's verdict on an answer)
     POST /query_result  {game_id, qid, result}      -> {ok}
     POST /bye           {game_id, reason: "switched" | "over" | "cancel", waited_s, result} -> {ok}
@@ -91,8 +92,12 @@ ACTIVITY_KEYS = frozenset(
     {
         "decks",
         "lessons",
+        # (2026-12-24, the plan rework) the setup plan, the round check and an amend (lua/agent_link.lua has the words)
+        "setup_write",
         "plan_write",
         "plan_read",
+        "plan_check",
+        "plan_amend",
         "board",
         "attack",
         "threats",
@@ -108,6 +113,9 @@ ACTIVITY_GAP_S = 1.0
 # (2026-12-23) the table's planning step (lua/agent_link.lua AL.PLAN_STEP; game_plan.STEP_TYPE): a decision of the
 # agent's seat raised before anyone's first prompt when the hello said `game_plan`; the mod ends it on plan_done
 PLAN_STEP = "agent_plan"
+# (2026-12-24) the two plans a poll reply names in `plan_stage`: "setup" (with plan_done, which an older mod reads as
+# its step's end) and "game" (alone: an older mod ignores it)
+PLAN_STAGES = ("setup", "game")
 NO_TOKEN_ROUTES = ("/pair", "/pair_request")
 ROUTES = (
     "/pair",
@@ -277,6 +285,7 @@ class HttpAdapter(GameAdapter):
         self.activity_told = 0
         self.activity_early_at = -1e9
         self.plan_done_owed = False
+        self.game_stage_owed = False  # (2026-12-24) plan_stage "game" owed to the next poll reply
         # (2026-12-23) the planning step: the game plan's switch (Session.start_mod_game sets it; the hello tells the
         # mod), and the game whose plan is stored (all three parts): its step is closed and plan_done said again
         self.plan_on = False
@@ -570,6 +579,7 @@ class HttpAdapter(GameAdapter):
                 self.cur, self.cur_events = None, []
                 # (2026-12-23) the narration of the old game is not this one's
                 self.activity, self.activity_next, self.plan_done_owed = None, None, False
+                self.game_stage_owed = False
                 self.activity_told = self.activity_seq
             # whatever was on its way to the old connection is stale: answers are refused by the engine anyway,
             # a query is told the mod reconnected
@@ -1074,11 +1084,16 @@ class HttpAdapter(GameAdapter):
     def _narration_news(self) -> bool:
         """(under cv; 2026-12-23) is there narration no poll reply has carried yet: a new activity on the agent's turn,
         the plan done?"""
-        return (self.activity_seq != self.activity_told and self._agent_turn()) or self.plan_done_owed
+        return (
+            (self.activity_seq != self.activity_told and self._agent_turn())
+            or self.plan_done_owed
+            or self.game_stage_owed
+        )
 
     def _narration_fields(self) -> dict:
         """(under cv; 2026-12-23) what a poll reply carries for the table's narration: the agent's activity key and its
-        age in seconds (only the fixed key, never game content), and `plan_done` once. {} with neither."""
+        age in seconds (only the fixed key, never game content), and `plan_done` once (with plan_stage "setup");
+        (2026-12-24) plan_stage "game" once, alone, in a later reply than the setup's. {} with none."""
         out: dict = {}
         if not self._agent_turn():
             # the agent's turn is over: its last activity is not carried into the next one
@@ -1094,7 +1109,11 @@ class HttpAdapter(GameAdapter):
                 self.activity_seq += 1
         if self.plan_done_owed:
             out["plan_done"] = True
+            out["plan_stage"] = "setup"
             self.plan_done_owed = False
+        elif self.game_stage_owed:
+            out["plan_stage"] = "game"
+            self.game_stage_owed = False
         return out
 
     def note_activity(self, key, after_told: bool = False) -> None:
@@ -1119,20 +1138,33 @@ class HttpAdapter(GameAdapter):
         """(under cv; 2026-12-23) is the game plan of the connected game stored (all three parts)?"""
         return self.plan_stored_game is not None and self.plan_stored_game == self.game_id
 
-    def note_plan_done(self) -> None:
-        """(2026-12-23) all three parts of the agent's plan are written: the next poll reply says so, once. The table's
-        planning step, when it is the decision open, is closed here (the mod ends it on plan_done): the agent's next
-        wait waits for its next decision."""
+    def note_plan_done(self, stage: str = "setup") -> None:
+        """(2026-12-23) the agent's plan is stored: the next poll reply says so, once. 2026-12-24: `stage` "setup" (the
+        setup plan; the default) rides as plan_done + plan_stage "setup": the table's planning step, when it is the
+        decision open, is closed here (the mod ends it on plan_done): the agent's next wait waits for its next decision.
+        "game" (the game plan) rides as plan_stage "game" alone and ends "is writing its game plan". Any other stage is
+        dropped."""
+        if stage not in PLAN_STAGES:
+            return
         with self.cv:
+            if stage == "game":
+                self.game_stage_owed = True
+                if self.activity is not None and self.activity[0] == "plan_write":
+                    self.activity = None
+                if self.activity_next == "plan_write":
+                    self.activity_next = None
+                self.cv.notify_all()
+                return
             self.plan_done_owed = True
             if self.game_id is not None:
                 self.plan_stored_game = self.game_id
             if self.cur_open and isinstance(self.cur, dict) and self.cur.get("type") == PLAN_STEP:
                 self.cur_open = False
-            # the plan is written: "is writing its game plan" ends (the mod drops it on plan_done too)
-            if self.activity is not None and self.activity[0] == "plan_write":
+            # the setup plan is written: "is writing its setup plan" (an older core's "game plan") ends (the mod drops
+            # both on plan_done too)
+            if self.activity is not None and self.activity[0] in ("setup_write", "plan_write"):
                 self.activity = None
-            if self.activity_next == "plan_write":
+            if self.activity_next in ("setup_write", "plan_write"):
                 self.activity_next = None
             self.cv.notify_all()
 

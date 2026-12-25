@@ -3911,11 +3911,14 @@ recorded positions, terrain left out; the header says what else differs) and
 While the Hard opponent decides, the thinking line on the table says what it is doing, in place of the plain
 "Blue (Agent) is thinking... 0:12": for example "Blue (Agent) is weighing an attack... 0:12".
 
-**Planning** at the start of a game (in a TTS game with the plan on: under the planning step's heading, below) reads, in the order measured on 8 recorded games: "is checking its notes
-from earlier games" (`lessons`, about 5 to 7 s in; true also when the matchup has no notes yet), "is studying both decks" (`plan material`, about 7 to 10 s in,
-shown at least 2 s), then "is writing its game plan" from the moment the material is read until the plan is stored
-(all three `plan write` calls come together, about 20 to 26 s in), then one chat line "Blue (Agent) has its game
-plan." and the line goes on to the next activity (or the plain line).
+**Planning** at the start of a game (in a TTS game with the plan on: under the planning step's heading, below) reads,
+in the order measured on 8 recorded games: "is checking its notes from earlier games" (`lessons`, about 5 to 7 s in;
+true also when the matchup has no notes yet), "is studying both decks" (`plan material`, about 7 to 10 s in, shown at
+least 2 s), then the setup plan's line (`setup_write`) from the moment the material is read at the planning step
+until `plan setup` is stored, then one chat line "Blue (Agent) has its setup plan." and the line goes on to the next
+activity (or the plain line). The game plan, at the first deploy decision, reads as `plan_write`, and once stored
+gets its own chat line, "Blue (Agent) has its game plan." (once a game, `AL.game_plan_told`); the round check
+from R2 as `plan_check`; an amend or a rule change as `plan_amend` (the words are in `AL.NARRATION`).
 
 - **The connector** keeps one activity key, set as each command of the agent arrives (`session.activity_of`, called
   from `Session._locked_call`, the one path of the CLI and MCP calls), with the time it was set:
@@ -3924,8 +3927,11 @@ plan." and the line goes on to the next activity (or the plain line).
   |---|---|
   | `decks` | `plan material`, `deck` (`state` detail `deck` / `deck enemy`) |
   | `lessons` | `lessons` (a read) |
-  | `plan_write` | `plan write`, `plan amend`; and when a `plan material` call returns (after `decks` has gone out in a reply) |
-  | `plan_read` | `plan`, `plan <part>` |
+  | `setup_write` | `plan setup <fields>`; and when a `plan material` call returns at the planning step (after `decks` has gone out in a reply) |
+  | `plan_write` | `plan game <fields>`; and when a `plan material` call returns anywhere else |
+  | `plan_read` | `plan`, `plan setup` / `plan game` with no fields |
+  | `plan_check` | `plan keep`, or an act whose leading steps are `plan keep` only; a `wait` or an `act` whose reply holds the round check block (`GAME PLAN CHECK (`) |
+  | `plan_amend` | `plan amend <field>: <text>`, `plan rule ...`, or an act whose leading plan steps include one of them |
   | `board` | `state`; a `wait` or an `act` whose call handed the agent a decision (set after it returns) |
   | `attack` | `odds`, `kill-plan` |
   | `threats` | `threats` |
@@ -3933,13 +3939,14 @@ plan." and the line goes on to the next activity (or the plain line).
   | `husks` | `husks` |
   | `card` | `rules <card, skill or relic name>` (the card text lookup), `combos` |
   | `rules` | `rules <anything else>`, `handbook` |
-  | `move` | `act` |
+  | `move` | `act`, `plan skip` |
 
   Any other command sets none. The key is kept and sent only on the agent's turn: a decision of its seat open (the
   adapter's `cur_open`) or its answer on its way (`_in_flight`); a lookup on the player's turn sets nothing, and the
   last key is dropped when the turn ends. Every `/poll` reply but a bye then carries `activity` {key, age_s}, and
-  `plan_done: true` once, in the first reply after all three plan parts are written (once per plan: a new game's plan
-  may say it again; it also ends `plan_write`). A held poll returns early, as an idle reply, when a new activity is
+  `plan_done: true` once, in the first reply after the setup plan is stored, with `plan_stage` `setup` (once per plan
+  book: a new game's book may say it again; it also ends `setup_write`). The game plan, once stored, is told as
+  `plan_stage` `game` alone (an older mod ignores it). A held poll returns early, as an idle reply, when a new activity is
   set, at most once a second (`ACTIVITY_GAP_S`); it leaves the loop only while nothing is queued, so an answer or a
   query is never lost or sent twice, and the `got` re-send, the write-backs and `moved_on` work as before. A post of
   another Lua VM and a link before pairing get none of it; a new game starts without the old activity.
@@ -3947,18 +3954,19 @@ plan." and the line goes on to the next activity (or the plain line).
 
 Three limits:
 
-1. **No game content.** The key is one of the twelve fixed words (`ACTIVITY_KEYS` in `http_adapter.py`; anything else
+1. **No game content.** The key is one of the fixed words (`ACTIVITY_KEYS` in `http_adapter.py`; anything else
    is dropped): never a unit, a target, a card name or any text.
 2. **Two seconds.** An activity is shown for 12 seconds after it was set (the age the connector sent plus the time
    since the reply arrived; over 1,313 recorded calls the median gap between the agent's commands is 6.5 s, p90 12 s).
-   "is writing its game plan" stays until another key replaces it, `plan_done` arrives, or 90 seconds pass
+   The setup plan's and the game plan's lines stay until another key replaces them, `plan_done` arrives, or 90
+   seconds pass
    (`AL.NARRATION_STICKY_S`). A line, once shown, stays at least 2 seconds before another replaces it, and only the
    latest waiting activity follows it.
 3. **The plain line is the fallback.** No fresh activity, an unknown key, an older connector (no `activity`) or an
    older mod (it ignores the field) all give the plain "is thinking..." line. The not-paired, bridge-lost, no-answer
    and game-over lines keep their priority, and the clock counts the whole wait as before.
 
-The "has its game plan." line is sent at most once: the flag goes out in one poll reply, and a reply lost on the
+The "has its setup plan." line is sent at most once: the flag goes out in one poll reply, and a reply lost on the
 network is not sent again. The mod's memory of it (`AL.plan_told`, by game id) is not saved with the game; after a
 load the connector does not send it again for the same plan, so the line does not repeat.
 
@@ -4010,12 +4018,12 @@ first prompt. Until it ends the human has nothing to answer.
   `game_plan: true` (`HttpAdapter.plan_on`, set by `Session.start_mod_game` from the Core's switch). With the plan
   off, or an older connector that says nothing (any value but `true` counts as off), no step is raised and the game
   starts exactly as before. No step either when the link is not paired at Start, when the seat is no longer the
-  agent's, or when this game's "has its game plan" line was already said (`AL.plan_told`).
+  agent's, or when this game's "has its setup plan" line was already said (`AL.plan_told`).
 - **What the player sees.** The prompt bar shows two lines:
 
   ```
-  Blue (Agent) is preparing its game plan, please wait
-  checking its notes from earlier games... 0:06
+  Blue (Agent) is preparing its setup plan, please wait
+  writing its setup plan... 0:12
   ```
 
   The second line is the agent's usual line without the seat and without the leading "is" (owner, 2026-12-23: under
@@ -4024,18 +4032,19 @@ first prompt. Until it ends the human has nothing to answer.
   heading alone (never "is placing terrain"; after Switch to Normal it no longer names the agent). The turn strip reads
   Blue's turn (`agent_plan` is in `UI_Engine.TURN_OWNER_TYPES`, as the mulligan). No button. Before it, the human's
   Start the Game prompt says so when Start will raise the step (`AgentLink.planning_wanted`): "SETUP READY — Decks
-  loaded. Start the Game: Blue (Agent) prepares its game plan first, then you roll for terrain order." (short enough
+  loaded. Start the Game: Blue (Agent) prepares its setup plan first, then you roll for terrain order." (short enough
   for the bar's two lines: the first wording was cut off in the live check; unchanged in every other game). The bar is global XmlUI with no seat restriction
   (`visibility` ""), so in an online game every seat sees the same two lines. After the step the agent's turns read
   the one-line narration again.
 - **What the agent sees.** Its first decision is `agent_plan`, handed by `wait_for_turn` like any decision (the CLI
   pilot and the MCP tools alike; `wait_for_turn` keeps its meaning). Each time it is shown it carries
-  `game_plan.step_line`:
+  `game_plan.setup_step_line` (2026-12-24: the step is the SETUP plan's; the game plan comes at the agent's first
+  deploy decision of R1, below):
 
   ```
-  GAME PLAN: the game waits for your game plan: nobody plays until it is stored. Read `lessons`, then `plan
-  material`, then write all three parts: `plan write plan <text>`, `plan write combos <text>`, `plan write threats
-  <text>`; the game starts once the third is stored (then call wait). `plan skip` starts it without a game plan.
+  GAME PLAN: the game waits for your setup plan: nobody plays until it is stored. Read `lessons`, then `plan
+  material`, then write it in one command: `plan setup` and one field a line (bid: max <N>, corner:, r1:; terrain:,
+  husks: optional); the game starts once it is stored (then call wait). `plan skip` starts it without one.
   ```
 
   (one line; "`lessons`, then" only with the lessons on). A second `wait` while the step is open replies with that
@@ -4043,15 +4052,16 @@ first prompt. Until it ends the human has nothing to answer.
   the step replies "plan skip: no planning step is open now (there is one only at the start of a TTS game, before
   anyone's first prompt)."; `plan` usage lists `plan skip`. Its one option is never answered for the agent
   (`core.NEVER_AUTO`; the mod sends it unmarked, and a body marked `forced` would not be answered either). An `act` on it sends nothing and replies
-  `game_plan.STEP_ACT_STOP` ("GAME PLAN: nothing was sent: the game starts once your game plan is stored (all three
-  parts, `plan write <part> <text>`) or skipped (`plan skip`); then call wait."). `plan skip` answers the step with
-  its option (an act: the reply is the next decision); it does not count as the game's first act stop. With the plan
-  stored, both reply `game_plan.STEP_DONE_LINE` ("GAME PLAN: your game plan is stored: the game starts now; call
-  wait.").
+  `game_plan.SETUP_STEP_ACT_STOP` ("GAME PLAN: nothing was sent: the game starts once your setup plan is stored
+  (`plan setup` ...) or skipped (`plan skip`); then call wait."). `plan skip` answers the step with its option (an
+  act: the reply is the next decision) and skips the setup plan only; it does not count as the setup plan's first
+  act stop. With the setup plan stored, both reply `game_plan.SETUP_STEP_DONE_LINE` ("GAME PLAN: your setup plan is
+  stored: the game starts now; call wait.").
 - **How it ends.**
-  1. The third part stored: `Session._narrate_after` calls `HttpAdapter.note_plan_done` as before. It also closes the
+  1. The setup plan stored (2026-12-24; before, the third part): `Session._narrate_after` calls
+     `HttpAdapter.note_plan_done` as before. It also closes the
      step on the connector's side (the agent's next wait waits for its next decision) and remembers the game whose
-     plan is stored. The next poll reply carries `plan_done`; the mod says "Blue (Agent) has its game plan." once
+     plan is stored. The next poll reply carries `plan_done`; the mod says "Blue (Agent) has its setup plan." once
      and answers the step ("start"), and placement begins. While the step is up, each `/poll` says `planning: true`;
      a connector with this game's plan stored says `plan_done` again, so a lost reply does not leave the step up. A
      step sent again after the plan is stored (a re-send, a re-pairing) is not opened for the agent; `plan_done` is
@@ -4060,7 +4070,7 @@ first prompt. Until it ends the human has nothing to answer.
      nothing (it would wake the mod's held poll each time).
   2. `plan skip`: the agent's answer, delivered as any answer.
   3. No `plan_done` for 90 s: the "Keep waiting / Switch to Normal" popup, with its own first sentence ("Blue
-     (Agent) is still preparing its game plan (1:30).", then the usual two choices). "Keep waiting"
+     (Agent) is still preparing its setup plan (1:30).", then the usual two choices). "Keep waiting"
      offers it again 90 s later; "Switch to Normal" hands the seat to the Normal bot, whose answer to `agent_plan` is
      "start" (`Bot.GENERIC`), and the game goes on.
   4. A lost link: the existing handling (the second line says the bridge is not answering; the popup at 90 s). A
@@ -4180,3 +4190,74 @@ gaps, a third correct behaviour. What changed, by place:
 - **Rulings** made on the way are in `docs/decisions.md` ("Owner rulings of 2026-12-24").
 - **Left out, with the reason:** the own Seeker's last hit sometimes has no damage line (cause not found); a
   Relentless Surge discard with no legal move gets no warning (a 0-inch move is legal).
+
+## The game plan rework: two plans, the round check, the rules (2026-12-24)
+
+The owner's decisions of 2026-12-24 (docs/decisions.md, "The agent's game plan: two plans, the round check and the
+rules"). What core.py does with the plan book (`game_plan.PlanBook`, kept on `Core.plan` and in `PLAN_STATE`); the
+plans' fields and checks are in docs/dev/agent_game_plan.md, the rule forms in `plan_rules.py`.
+
+- **The sheet, every seat.** The seat's first decision reply of a game carries `YOUR SEEKER'S SHEET (once a game;
+  combos shows it again):` and its Seeker's COMBOS.json sheet, for every agent seat whatever its switches (plan,
+  lessons, lookups; `Core._sheet_lines`). `combos sheet` shows it at any time, for any seat; bare `combos` answers as
+  before the rework: with the lookups off, the game side's answer (the active unit's spells, skills, relic and legacy
+  verbs); with the lookups on, the sheet (the old answer when the Seeker has none). A re-paired connector of the same game
+  does not show it again (`sheet_said` in PLAN_STATE). The recorded fixture views name no Seeker, so the golden replies
+  and the reply budgets did not change.
+- **The setup plan** at the seat's first decision: headless, the start line (`SETUP_START_LINE`) at
+  `turn:placement:terrain_1` and ONE stop of the first act (`SETUP_FIRST_ACT_STOP`; a forced step goes); in TTS, the
+  planning step (`agent_plan`) shows `setup_step_line` and ends on `plan setup` stored or `plan skip`.
+- **The game plan** at the seat's first R1 `deploy_order` / `deploy_select`: the start line (`GAME_START_LINE`) and
+  ONE stop of the first act there (`GAME_FIRST_ACT_STOP`). A Core made later in the game shows `GAME_LATE_LINE` once
+  and never stops. A Core first made during R1 setup or deploy after the seat's first decision (a connector started
+  again, nothing carried) shows the start lines as they fall due but stops no act (`_past_first_decision`). In the TTS
+  planning step, `plan game` is refused while no setup plan is stored (`SETUP_STEP_GAME`). A game plan written in a
+  round is first checked in the next.
+- **The round check** from R2, at the seat's first decision of the round that is not a reaction inside the enemy's
+  activation (`DEFER_AT`): the block starting `GAME PLAN CHECK (` (`game_plan.check_block` against the last snapshot).
+  An act with no plan answer while it is open is stopped ONCE a round (`CHECK_STOP`, nothing sent); the same act
+  again goes through, recorded `keep {how: implicit}`, its reply starting with `CHECK_IMPLICIT`. The check is also
+  answered by an amend, a rule set or off, a whole new `plan game`, and the change limit: a fourth change in the
+  round changes nothing and closes the check as a keep (`keep {how: limit}`), so the next act is not stopped.
+- **The `plan` command and the act's leading steps.** `plan` (the book), `plan help` (every form), `plan material
+  [mine|enemy|threats|table]`, `plan skip`; every other form goes to `PlanBook.apply`: `plan setup` / `plan game` (one
+  field a line), `plan keep`, `plan amend <field>: <text>`, `plan rule <n>: <rule>`, `plan rule <n> off`. An act's
+  leading steps of those forms (`act ["plan keep", "pass the bid"]`) are applied first, each with its reply line, and
+  an act of plan steps alone sends nothing. A refused plan step (an amend with no anchor, the fourth change of a
+  round, a rule that does not parse) stops the act: none of its game steps is sent; the reply ends with
+  `PLAN_STEP_REFUSED` (`NOT SENT: a plan step of this act was refused (its reason is above), so the act's game steps
+  were not sent; fix the plan step, or send the act without it`), and it answers no check (the change limit's closes
+  it as a keep). `plan keep` counts only while a round check is open (otherwise `NO_CHECK_KEEP`, `plan keep: no
+  check is open (nothing to answer)`, nothing counted or recorded). The old `plan write <part>` is answered with the new forms.
+- **The rule stops** (`Core._match` around `_match_core`; `_note_landing` from `_stops`, `_place_check`): before a
+  step is sent its facts are built (`_step_facts`: a stage, a cast, an item, a payment with health, a bid, a relic
+  claim, a charge or move row, an 'end', or the landing a toward / check_move / reach / check_place reply gave) and
+  checked against the rules in force (`plan_rules.check_all`); the Lua `rule_facts` op is asked for a move or a
+  charge step whose unit is the subject of a rule of forms 3 to 6, and only when one of those rules is of form 3 or
+  6, or the step is a charge (or a rerouted move) whose facts have no `exposed` (`Core._rule_landing_facts`). The first breach of a rule in a round stops the step (`STOPPED at step N ('...'): PLAN RULE
+  n ("..."): ...`; '!' does not skip it); the same step sent again goes (`rule_override`), a later breach that round is
+  sent with `(plan rule n broken again at '...': stopped once this round already, so sent)` (`rule_again`). The
+  nudges are keyed on the rule's text (`plan_rules.Nudges`, kept as `plan_nudges` in PLAN_STATE), so a renumbered or
+  replaced rule is a rule of its own. A focus rule (form 7) is judged when the activation ends (an 'end', or the step
+  that spends the unit's last AP: `_focus_facts`) or at a step that attacks another enemy, never at the act's start.
+  The echo rule (form 1) does not see a paid skill (Fervor's echo is chosen at a later amount prompt; the skill
+  option carries no cost). A rule whose name matches no card while a deck list is not known is stored with
+  `rule n stored, but cannot be checked: ...` in the reply. The setup plan's `bid: max N` (rule
+  0) is checked at the setup bid only. With no rule written nothing is asked and nothing changes.
+- **The record.** Trail rows of kind `plan` with an `event` (spec 2.10: `start` with the parts, `setup_write`,
+  `game_write`, `refused`, `check_shown`, `check_stop`, `keep`, `amend`, `rule_set`, `rule_off`, `rule_nudge`,
+  `rule_override` with `nudge_decision`, `rule_again`, `first_act_stop` with its kind), and one row with the call's
+  own text (`text`, `stored`, no `event`); the summary's `game_plan` block (`PlanBook.summary` plus
+  `first_act_stopped` and `parts`). Lessons writes record `checked` and `refused_claim`, and store `opponent`
+  (`agent` in a two-seat game, `human` in a mod game); a card fact the card data contradicts is refused as
+  `lessons write: REFUSED: <the claim>; nothing stored`.
+- **The hidden ablation switch** `AGENT_BRIDGE_PLAN_PARTS=setup,game,check,rules` (any subset; default all) turns
+  plan parts off for later 2x2 runs. The two-seat flags are unchanged: the control seat has no plan and no lessons,
+  the plan seat both.
+- **The handbook** keeps the short plan and lessons help (`game_plan.help_text`; the full forms are `plan help` and
+  `lessons help`, which answers with `LESSONS_HELP`). Every Seeker
+  stays under 29,000 characters headless and live, plan and lessons on and off (measured: worst 28,299, jonru live
+  with both on).
+
+Tests: `scripts/agent_bridge/tests/test_plan_wiring.py` (the hooks on recorded shapes; a real two-seat game),
+`test_planning_step.py`, `test_s292_handbook.py`, `test_game_plan.py`.

@@ -40,6 +40,9 @@ RED = "player1"  # the mod's Red seat is player1 (Blue player2); the agent's own
 VIEW_KEEP_ME = ("mastery", "echo", "hand", "seeker", "seat", "best_shots", "gains", "spirit_master", "deck")
 VIEW_KEEP_OPP = ("mastery", "echo", "seeker", "seat", "hand_size", "deck")
 DEC_KEEP = ("id", "type", "unit", "unit_mine", "round", "own_activation", "ap", "status", "seat", "options")
+# the setup decisions keep their INFO: the corner values (`corner N at (x,z), the enemy then deploys at corner M;
+# value +X`) are in it, and the seat that lost the bid sees them nowhere else
+SETUP_TYPES = ("setup_bid", "setup_bid_choice", "deployment_zone_choice")
 
 
 def _num_key(p: Path) -> int:
@@ -58,6 +61,8 @@ def _trim_view(v: dict) -> dict:
 
 def _trim_dec(d: dict) -> dict:
     out = {k: d.get(k) for k in DEC_KEEP if k in d}
+    if d.get("type") in SETUP_TYPES and isinstance(d.get("info"), str):
+        out["info"] = d["info"]
     if isinstance(d.get("stakes"), dict):  # a reaction window: the unit at stake and its attacker
         out["stakes"] = {k: d["stakes"].get(k) for k in ("unit", "attacker", "hp", "lethal")}
     if isinstance(out.get("options"), list):
@@ -158,6 +163,10 @@ def load(path: str | Path, seat: str | None = None) -> dict:
         except ValueError:
             row = None
     rec = {"name": p.name, "entries": entries, "trail": trail, "seats": list(seats)}
+    # a replay: the folder names the game id it replaces (eval_pairs.game_id) in a file `replay_of`
+    rp = p / "replay_of"
+    if rp.is_file():
+        rec["replay_of"] = rp.read_text(encoding="utf-8").strip() or None
     if two:
         sw = next(
             (
@@ -1408,6 +1417,334 @@ def resources(g: Game) -> dict:
     }
 
 
+# --- G. setup, scored apart from play -----------------------------------------------------------------------------
+
+# a corner's line in a setup decision's INFO or a zone-choice option ('corner 1 at (15,15), the enemy then deploys at
+# corner 4; value -3.6 (...)')
+CORNER_RE = re.compile(
+    r"corner (\d) at \((-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)\), the enemy then deploys at corner (\d); "
+    r"value ([+-]?\d+(?:\.\d+)?)"
+)
+OPP_CHOICE_RE = re.compile(r"^\[OPP\] setup_bid_choice -> (\w+)")
+OPP_CORNER_RE = re.compile(r"^\[OPP\] deployment_zone_choice -> chooses corner (\d)")
+OPPOSITE = {1: 4, 4: 1, 2: 3, 3: 2}
+TOOK = {"deployment_zone": "zone", "initiative": "initiative"}
+CAP_RE = re.compile(r"\bmax\s*(\d+)", re.I)
+
+
+def _plan_events(g: Game) -> list:
+    """The trail's plan records in order: (index, args) for rows of kind `plan` that carry an `event` (core writes one
+    such row per plan event and a second row with the call's own text, which has no `event`)."""
+    return [
+        (i, t["args"])
+        for i, t in enumerate(g.trail)
+        if t.get("kind") == "plan" and isinstance(t.get("args"), dict) and t["args"].get("event")
+    ]
+
+
+def _bid_cap(g: Game) -> int | None:
+    """The setup plan's `bid: max N` in force when the setup bid was revealed: the last setup_write or `bid` amend
+    before the first trail reply that shows a BID REVEAL (all of them when no reply shows one). None: no setup plan,
+    or its bid field names no cap."""
+    reveal = next((i for i, t in enumerate(g.trail) if "BID REVEAL" in t["reply"]), len(g.trail))
+    cap = None
+    for i, a in _plan_events(g):
+        if i > reveal:
+            break
+        text = None
+        if a["event"] == "setup_write":
+            text = (a.get("fields") or {}).get("bid") if isinstance(a.get("fields"), dict) else None
+        elif a["event"] == "amend" and a.get("field") == "bid":
+            text = a.get("new")
+        if text is not None:
+            m = CAP_RE.search(str(text))
+            cap = int(m.group(1)) if m else None
+    return cap
+
+
+def setup_measures(g: Game, led: dict, th: dict, res: dict) -> dict:
+    """The setup, apart from play: the setup bid's cost (each side), won or not, what its winner took (zone or
+    initiative) and which seat chose the corner, this seat's corner and its value (the CORNER VALUE the setup
+    decisions printed: +X favours this seat's corner), round-1 relic claims of each seat (claims, not points), the
+    lead after round 1, and whether the bid paid more than the setup plan's `bid: max N`. None: not in the record."""
+    won = took = took_by = corner = None
+    table: dict = {}
+    for it in g.items:
+        if it["k"] == "D" and it["d"].get("type") in SETUP_TYPES:
+            d = it["d"]
+            texts = [str(d.get("info") or "")] + [str(o.get("label") or "") for o in d.get("options") or []]
+            for t in texts:
+                for m in CORNER_RE.finditer(t):
+                    table[int(m.group(1))] = float(m.group(5))
+            if d.get("type") == "setup_bid_choice":
+                won = True
+        elif it["k"] == "A":
+            typ = (it.get("dec") or {}).get("type")
+            if typ == "setup_bid_choice":
+                won, took, took_by = True, TOOK.get(it["label"], it["label"] or None), "me"
+            elif typ == "deployment_zone_choice":
+                m = CORNER_RE.search(it["label"]) or re.match(r"corner (\d)", it["label"])
+                corner = int(m.group(1)) if m else None
+        elif it["k"] == "E":
+            m = OPP_CHOICE_RE.match(it["text"])
+            if m:
+                won, took, took_by = False, TOOK.get(m.group(1), m.group(1)), "opp"
+            m = OPP_CORNER_RE.match(it["text"])
+            if m:
+                corner = OPPOSITE.get(int(m.group(1)))
+    cost = {s: next((b["cost"] for b in res["bids"][s] if b["round"] == 1), None) for s in ("me", "opp")}
+    rows = led.get("rows") or [] if led.get("available") else None
+    r1 = (
+        {
+            s: sum(1 for r in rows if r["round"] == 1 and r["side"] == s and r["cause"] == "relic_claim")
+            for s in ("me", "opp")
+        }
+        if rows is not None
+        else {"me": None, "opp": None}
+    )
+    cap = _bid_cap(g)
+    # the setup bid's rule (rule 0, the setup plan's `bid: max N`): its nudges and overrides, scored here, not in play
+    sb = _setup_bid_rule(g)
+    return {
+        "setup_bid_nudges": sb[0],
+        "setup_bid_overrides": sb[1],
+        "setup_bid_cost": cost["me"],
+        "setup_bid_cost_opp": cost["opp"],
+        "setup_bid_won": won,
+        "took": took,
+        "took_by": took_by,
+        "corner": corner,
+        "corner_value": table.get(corner) if corner is not None else None,
+        "r1_claims_me": r1["me"],
+        "r1_claims_opp": r1["opp"],
+        "lead_after_r1": (th.get("lead_after_round") or {}).get(1),
+        "bid_cap": cap,
+        "bid_over_plan_cap": (cost["me"] > cap) if (cap is not None and cost["me"] is not None) else None,
+    }
+
+
+def _setup_bid_rule(g: Game) -> tuple:
+    """(nudges, overrides) of rule 0, the setup bid's `bid: max N`; (None, None) for a seat without the two-plan
+    records."""
+    if plan_format(g) not in ("v2", "none"):
+        return None, None
+    evs = [a for _i, a in _plan_events(g)]
+    return (
+        sum(1 for a in evs if a["event"] == "rule_nudge" and _is_setup_rule(a)),
+        sum(1 for a in evs if a["event"] == "rule_override" and _is_setup_rule(a)),
+    )
+
+
+def _is_setup_rule(a: dict) -> bool:
+    """Rule 0 is the setup bid's (game_plan: the setup plan's `bid: max N`, checked at the setup bid)."""
+    return a.get("n") == 0 or a.get("kind") == "bid"
+
+
+# --- H. play: the lead from round 2 and the plan's use ------------------------------------------------------------
+
+# the plan records of the two-plan trail (spec 2.10); an older trail has `write` (part plan / combos / threats) and
+# `shown` instead
+PLAN_EVENTS = (
+    "setup_write",
+    "game_write",
+    "refused",
+    "check_shown",
+    "keep",
+    "amend",
+    "rule_set",
+    "rule_off",
+    "rule_nudge",
+    "rule_override",
+    "rule_again",
+)
+# core's rows of a plan seat that need no stored plan: the start, the first-act stop, the round check's stop, a skip
+PLAN_SEAT_ROWS = ("start", "first_act_stop", "check_stop", "skip")
+LEGACY_EVENTS = ("write", "shown", "material")
+PLAN_PLAY_KEYS = (
+    "plan_versions",
+    "amends",
+    "keeps_explicit",
+    "keeps_implicit",
+    "keeps_limit",
+    "checks_shown",
+    "nudges",
+    "rule_again",
+    "nudges_by_form",
+    "overrides",
+    "overrides_by_form",
+    "override_rate",
+    "overrides_then_lost",
+    "override_rows",
+)
+
+
+def plan_format(g: Game) -> str | None:
+    """`v2` (the two-plan records with a stored plan), `none` (a plan seat's two-plan rows but no plan ever stored:
+    its counts are zero), `legacy` (only the older records: version 0) or None (no plan record at all)."""
+    evs = [a["event"] for _i, a in _plan_events(g)]
+    if any(e in ("setup_write", "game_write") for e in evs):
+        return "v2"
+    if any(e in PLAN_EVENTS or e in PLAN_SEAT_ROWS for e in evs):
+        return "none"
+    return "legacy" if any(e in LEGACY_EVENTS for e in evs) else None
+
+
+def play_measures(g: Game, th: dict, acts: list) -> dict:
+    """The lead by round and its mean from round 2 on (any record), and the plan's use (two-plan records only; None
+    for a legacy record or a seat without a plan): versions, amends, keeps (explicit / implicit / limit), checks shown,
+    rule nudges and overrides by form, later breaches sent (rule_again), the override rate (overrides per nudge), and
+    overrides whose unit was defeated before its next activation."""
+    leads = th.get("lead_after_round") or {}
+    rs = sorted(leads)
+    later = [leads[r] for r in rs if r >= 2]
+    fmt = plan_format(g)
+    out: dict = {
+        "lead_by_round": [leads[r] for r in rs],
+        "mean_lead_r2_on": round(statistics.mean(later), 2) if later else None,
+        "plan_format": fmt,
+    }
+    out.update({k: None for k in PLAN_PLAY_KEYS})
+    if fmt not in ("v2", "none"):
+        if fmt == "legacy":
+            parts = [a.get("part") for _i, a in _plan_events(g) if a["event"] == "write"]
+            out["legacy_parts"] = sorted({p for p in parts if p})
+        return out
+    evs = [a for _i, a in _plan_events(g)]
+    vs = [a.get("v") for a in evs if isinstance(a.get("v"), int)]
+    vs += [a.get("v_to") for a in evs if isinstance(a.get("v_to"), int)]
+    # play's rules only: the setup bid's rule 0 is scored with the setup
+    nudges = [a for a in evs if a["event"] == "rule_nudge" and not _is_setup_rule(a)]
+    ovs = [a for a in evs if a["event"] == "rule_override" and not _is_setup_rule(a)]
+    keeps = _check_answers(evs)
+    rows = []
+    for o in ovs:
+        # its nudge: the same rule at the decision the override names, else the last nudge of that rule before it.
+        # The same rule: the same text when both rows carry it (fix round 2: `plan rule <n> off` renumbers the
+        # rules), else the same number
+        cand = [x for x in nudges if _same_rule(x, o)]
+        nd = next((x for x in cand if x.get("decision") == o.get("nudge_decision")), None)
+        if nd is None:
+            before = [x for x in cand if evs.index(x) < evs.index(o)]
+            nd = before[-1] if before else None
+        unit = str((nd or {}).get("unit") or "")
+        rnd = (nd or {}).get("round") or o.get("round")
+        lost = None
+        if re.fullmatch(r"M\d+", unit):
+            own = [a for a in acts if a["unit"] == unit and a["round"] == rnd]
+            lost = _died_before_next_activation(g, own[-1], acts, during=True) if own else None
+        rows.append(
+            {
+                "n": o.get("n"),
+                "form": (nd or {}).get("form"),
+                "step": o.get("step"),
+                "unit": unit or None,
+                "round": rnd,
+                "same_step": o.get("same_step"),
+                "lost": lost,
+            }
+        )
+    out.update(
+        {
+            "plan_versions": max(vs) if vs else 0,
+            "amends": sum(1 for a in evs if a["event"] == "amend"),
+            "keeps_explicit": sum(1 for a in keeps if a.get("how") == "explicit"),  # answers to a check only
+            "keeps_implicit": sum(1 for a in keeps if a.get("how") == "implicit"),
+            "keeps_limit": sum(1 for a in keeps if a.get("how") == "limit"),
+            "checks_shown": sum(1 for a in evs if a["event"] == "check_shown"),
+            "nudges": len(nudges),
+            # a later breach of a rule already nudged this round, sent with its line: neither a nudge nor an override
+            "rule_again": sum(1 for a in evs if a["event"] == "rule_again" and not _is_setup_rule(a)),
+            "nudges_by_form": dict(sorted(collections.Counter(str(a.get("form")) for a in nudges).items())),
+            "overrides": len(ovs),
+            "overrides_by_form": dict(sorted(collections.Counter(str(r["form"]) for r in rows).items())),
+            "override_rate": _rate(len(ovs), len(nudges)),
+            "overrides_then_lost": sum(1 for r in rows if r["lost"]),
+            "override_rows": rows,
+        }
+    )
+    return out
+
+
+def _rule_text(a: dict) -> str:
+    return " ".join(str(a.get("text") or "").lower().split())
+
+
+def _same_rule(nudge: dict, override: dict) -> bool:
+    """A rule_nudge row and a rule_override row name the same rule: by its text when both carry one, else by n."""
+    if _rule_text(nudge) and _rule_text(override):
+        return _rule_text(nudge) == _rule_text(override)
+    return nudge.get("n") == override.get("n")
+
+
+def _check_answers(evs: list) -> list:
+    """The keeps that answer a round check: the first keep after a check_shown row of the same round, before a change
+    (an amend, a rule set or off, a new game plan) answers it (a keep with no check open, or a second one, answers
+    nothing). A `limit` keep (the change limit closed the check: core writes it only while a check is open) counts
+    once per check in that check's round, after the round's changes too."""
+    out = []
+    open_round = None
+    shown_round = None
+    limit_done = False
+    for a in evs:
+        e = a["event"]
+        if e == "check_shown":
+            open_round = shown_round = a.get("round")
+            limit_done = False
+        elif e == "keep" and a.get("how") == "limit":
+            if shown_round is not None and a.get("round") == shown_round and not limit_done:
+                out.append(a)
+                limit_done = True
+                open_round = None
+        elif e == "keep" and open_round is not None and a.get("round") == open_round:
+            out.append(a)
+            open_round = None
+        elif e in ("amend", "rule_off", "game_write") or (e == "rule_set" and a.get("parsed") is not False):
+            if a.get("round") == open_round:
+                open_round = None
+    return out
+
+
+# the opponent's totals in one seat's ledger, and the other seat's own figure for the same thing
+OPP_FROM_OTHER = {
+    "opp_relic_claims": "me_relic_claims",
+    "opp_husk_reclaims": "me_husk_reclaims",
+    "opp_from_defeats": "me_from_defeats",
+    "opp_carrier_lost": "me_carrier_lost",
+    "r1_claims_opp": "r1_claims_me",
+    "opp_relic_claims_per_round": "me_relic_claims_per_round",
+    "opp_husk_reclaims_per_round": "me_husk_reclaims_per_round",
+    "opp_from_defeats_per_round": "me_from_defeats_per_round",
+}
+
+
+def cross_fill(games: list) -> list:
+    """Where both seats of a two-agent game were mined, each seat's opponent totals are taken from the other seat's
+    own figures (its `me_*`), which are complete: a seat's own record can miss the other side's claims (recap C §7:
+    005 p2 booked the winner's last two claims, +20, as `other`). The figures the seat's own record gave are kept
+    under `opp_own_record`; `opp_source` says which was used. In place; returns the games."""
+    by: dict = collections.defaultdict(dict)
+    for g in games:
+        if g.get("seat"):
+            by[str(g["game"]).rsplit("/", 1)[0]][g["seat"]] = g
+    for pair in by.values():
+        if len(pair) != 2:
+            continue
+        a, b = pair.get("player1"), pair.get("player2")
+        for me, other in ((a, b), (b, a)):
+            own = {}
+            for k, src in OPP_FROM_OTHER.items():
+                v = other["scalars"].get(src)
+                if v is None:
+                    continue
+                own[k] = me["scalars"].get(k)
+                me["scalars"][k] = v
+                if k == "r1_claims_opp" and isinstance(me.get("setup"), dict):
+                    me["setup"][k] = v
+            me["opp_own_record"] = own
+            me["opp_source"] = "other seat"
+    return games
+
+
 # --- one game -----------------------------------------------------------------------------------------------------
 
 
@@ -1428,13 +1765,14 @@ def mine(rec_or_path) -> dict:
     lr = last_round_husk(g, led, ls or []) if led.get("available") else None
     res = resources(g)
     led.pop("_defeats", None)
+    th = through_game(g)
     out = {
         "game": g.name,
         "set": re.sub(r"_s\d+$", "", g.name),
         "seed": int(m.group(1)) if (m := re.search(r"_s(\d+)$", g.name)) else None,
         "seeker": g.seats[0],
         "enemy": g.seats[1],
-        "through": through_game(g),
+        "through": th,
         "ledger": led,
         "losses": ls,
         "kill_chances": kc,
@@ -1449,6 +1787,9 @@ def mine(rec_or_path) -> dict:
         "echo_at_end": echo_at_end(g),
         "last_round_husks": lr,
         "resources": res,
+        "setup": setup_measures(g, led, th, res),
+        "play": play_measures(g, th, acts),
+        "replay_of": rec.get("replay_of"),
     }
     ts = rec.get("two_seat")
     if isinstance(ts, dict):
@@ -1538,7 +1879,63 @@ def scalars(m: dict) -> dict:
         "bid_cards_opp": rs["bid_cards"]["opp"],
         "soul_sacrifice_health": rs["soul_sacrifice_health"],
     }
+    # setup (scored apart from play) and the plan's use: the numeric ones (a yes / no as 1 / 0)
+    su, pl = m.get("setup") or {}, m.get("play") or {}
+    for k in SETUP_SCALARS:
+        v = su.get(k)
+        s[k] = int(v) if isinstance(v, bool) else v
+    for k in PLAY_SCALARS:
+        s[k] = pl.get(k)
+    # the counts per round (a raw count grows with the game's length)
+    for k in PER_ROUND:
+        v = s.get(k)
+        s[k + "_per_round"] = _rate(v, rounds) if isinstance(v, int | float) and not isinstance(v, bool) else None
     return s
+
+
+# the counts that get a per-round version (own_losses, risky ends, spells and echo have theirs above)
+PER_ROUND = (
+    "mastery_given_by_losses",
+    "own_carriers_lost",
+    "me_relic_claims",
+    "me_husk_reclaims",
+    "me_from_defeats",
+    "opp_relic_claims",
+    "opp_husk_reclaims",
+    "opp_from_defeats",
+    "seeker_low_exposed",
+    "overrides_50",
+    "ap_left_with_attack",
+    "unspent_echo_rounds",
+)
+
+
+SETUP_SCALARS = (
+    "setup_bid_cost",
+    "setup_bid_cost_opp",
+    "setup_bid_won",
+    "corner_value",
+    "r1_claims_me",
+    "r1_claims_opp",
+    "lead_after_r1",
+    "bid_over_plan_cap",
+    "setup_bid_nudges",
+    "setup_bid_overrides",
+)
+PLAY_SCALARS = (
+    "mean_lead_r2_on",
+    "plan_versions",
+    "amends",
+    "keeps_explicit",
+    "keeps_implicit",
+    "keeps_limit",
+    "checks_shown",
+    "nudges",
+    "rule_again",
+    "overrides",
+    "override_rate",
+    "overrides_then_lost",
+)
 
 
 # --- aggregation --------------------------------------------------------------------------------------------------
@@ -1725,7 +2122,7 @@ def main(argv=None) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
-    games = [mine(r) for r in recs]
+    games = cross_fill([mine(r) for r in recs])
     for g in games:
         s = g["scalars"]
         rec = "reconciles" if g["ledger"].get("reconciles") else f"DOES NOT RECONCILE {g['ledger'].get('check')}"

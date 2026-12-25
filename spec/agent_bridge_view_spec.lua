@@ -3897,7 +3897,7 @@ describe("agent bridge: the seat's view", function()
         it("item 3: the setup bid restates the corner stakes, the husks nearer each corner", function()
             local dd = { type = "setup_bid", player_key = "player1", context = {} }
             local info = AB.prompt_info({ pk = "player1", kind = "decision", decision = dd }, dd, {}, {})
-            assert.truthy(info:find("AT STAKE (the zone choice)", 1, true), info)
+            assert.truthy(info:find("AT STAKE: the winner picks the corner OR round-1 initiative", 1, true), info)
             local hs = 0
             for _, h in pairs(State.husks or {}) do
                 hs = hs + ((h.active ~= false and h.position) and 1 or 0)

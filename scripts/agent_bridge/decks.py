@@ -197,8 +197,9 @@ COMBOS = {
         "Spell damage: Woe-Caster Shaman's Witchcraft (+1, +2 at half health) or Seal of the Nexi's Empower Spell "
         "(+1) adds to each unit your spell damages in that unit's activation; Seal's Spell Focus (1 AP) cuts the next "
         "spell by 1 echo. Trample Through (3) cast then deals 3 (+1) to each unit its shifting ally passes over.",
+        # spec/s73_mystic_reverberation_spec.lua C2a-C2d: both are class "rewalk" and repeat
         "Mystic Reverberation: while Kar-Mamok is exhausted, a basic / elite spell affecting it may be repeated on "
-        'another unit within 6" (Trial of Stone, Trample Through on Kar-Mamok: unverified in the engine).',
+        'another unit within 6" (Trial of Stone and Trample Through on Kar-Mamok repeat too, in the engine).',
         # Shielded 2: "While this unit is refreshed"; Single Minded text + FAQ SINGLE MINDED (no charge, no shift)
         "Kar-Mamok's Shielded 2 works only while he is refreshed. Uncaged Experiment has Single Minded: in its "
         "activation only moves or only attacks (never both), plus one free action of that kind; no charge, no shift "
@@ -292,7 +293,7 @@ COMBOS = {
     "thundersteps": [
         "Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and "
         "attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by "
-        "rules 6.3 (unverified in the engine), and a push up to the damage dealt.",
+        "rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt.",
         "Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or "
         "a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); "
         "Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.",
@@ -391,8 +392,9 @@ STRATEGY = {
             "scored as usual: you gain the enemy's cost and the enemy gains your ally's. A relic carrier on either "
             "side costs its owner 10 (its mastery stops at 0) and leaves a husk, which either side may claim. On a "
             "Spirit, Last Wail gives it its one action first.",
-            "- Two claims in round 1. The corner, the husk placed beside it at setup and the bid for that corner "
-            "often decide this before a unit moves.",
+            # spec 2.5: the setup bid's mechanism only (rules 3: the winner chooses the corner or round-1 initiative)
+            "- Two claims in round 1 come from units placed near the husks; the setup-bid winner picks the corner or "
+            "round-1 initiative and hands the other to the opponent.",
             "- Several cheap units out in round 1 rather than one or two dear ones: a side with five units out takes "
             "the husks the other cannot reach.",
             "",
