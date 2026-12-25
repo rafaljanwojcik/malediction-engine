@@ -135,7 +135,7 @@ Combos (AP / echo costs in brackets):
 - Fevered Surge (legacy): your non-Seeker units have Spell Strike 1, so cast a channel before they attack (+1 POW this activation).
 - Liastrum Transmuter: once per activation, after you defeat an enemy, play a spell for 2 less echo.
 - Spell damage: Woe-Caster Shaman's Witchcraft (+1, +2 at half health) or Seal of the Nexi's Empower Spell (+1) adds to each unit your spell damages in that unit's activation; Seal's Spell Focus (1 AP) cuts the next spell by 1 echo. Trample Through (3) cast then deals 3 (+1) to each unit its shifting ally passes over.
-- Mystic Reverberation: while Kar-Mamok is exhausted, a basic / elite spell affecting it may be repeated on another unit within 6" (Trial of Stone, Trample Through on Kar-Mamok: unverified in the engine).
+- Mystic Reverberation: while Kar-Mamok is exhausted, a basic / elite spell affecting it may be repeated on another unit within 6" (Trial of Stone and Trample Through on Kar-Mamok repeat too, in the engine).
 - Kar-Mamok's Shielded 2 works only while he is refreshed. Uncaged Experiment has Single Minded: in its activation only moves or only attacks (never both), plus one free action of that kind; no charge, no shift (FAQ).
 - Nariev: Call Spellbound (2 AP) fetches a Spellbound unit (Uncaged Experiment, Arcane Sentinel) and deploys it within 6" for its printed echo (offered only when you can pay; otherwise it goes to your hand); Swap Spellbound swaps places with one within 10".
 
@@ -284,7 +284,7 @@ AP skills (each is an action; compare with `odds`):
 - Wild Strike (1 AP; Bloodfrenzy Berserker, Cabra Mauler): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
 
 Combos (AP / echo costs in brackets):
-- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (unverified in the engine), and a push up to the damage dealt.
+- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt.
 - Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.
 - Thunderous Devastation, Unstoppable Rush and Adrenaline Rush are channels: one per activation.
 - Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: "While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).

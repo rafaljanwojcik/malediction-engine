@@ -166,7 +166,8 @@ TOOLS = [
         "name": "combos",
         "title": "Combos",
         "description": "What the active (or named) unit can add now: castable spells, usable skills, relic and legacy "
-        "verbs with text and cost, its best target's odds, and the order to play them.",
+        "verbs with text and cost, its best target's odds, and the order to play them. args 'sheet': your Seeker's "
+        "sheet again (it is in your first decision reply).",
         "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
     },
     {
@@ -252,8 +253,8 @@ LOOKUP_DESCRIPTIONS = {
     "forced movement, exhausting a unit, extra attacks and refreshes, cancels a spell, reach after a move, healing, "
     "cards coming back), copies and echo costs; public only. args: one of "
     "your units: first what could punish it this round, then the per-attacker answer.",
-    "combos": "No args: a short sheet on how to play your Seeker, when there is one. args: a unit id: what that unit "
-    "can add now (castable spells, usable skills, relic and legacy verbs).",
+    "combos": "No args (or args 'sheet'): a short sheet on how to play your Seeker, when there is one. args: a unit "
+    "id: what that unit can add now (castable spells, usable skills, relic and legacy verbs).",
 }
 
 
@@ -261,11 +262,15 @@ LOOKUP_DESCRIPTIONS = {
 PLAN_TOOL = {
     "name": "plan",
     "title": "Your game plan",
-    "description": "No args: your game plan's three parts. args 'material': both deck lists with card texts (the "
-    "enemy's starting list is public), the enemy's cards by effect, your Seeker's sheet, the table now ('material "
-    "mine|enemy|threats|sheet|table' for one). 'write <plan|combos|threats> <text>' stores a part (replacing it); "
-    "'amend <part> <text>' adds a line; '<part>' shows one. 'skip' (only while the game waits for your plan at its "
-    "start) starts the game without one.",
+    # (2026-12-24, the plan rework: docs/dev/agent_game_plan.md) two plans and the round check
+    "description": "No args: your setup plan and game plan. 'help': the fields and the rule forms. 'material': both "
+    "deck lists with card texts (the enemy's starting list is public), the enemy's cards by effect, the table now "
+    "('material mine|enemy|threats|table' for one). 'setup' and then one field per line (bid: max <N>, corner:, r1:; "
+    "terrain: and husks: optional) stores your setup plan, at your first decision. 'game' and then one field per line "
+    "(win:, targets:, carrier:, echo:, husks:, up to 5 rule: lines, note:) stores your game plan, at your first deploy "
+    "decision. At a GAME PLAN CHECK (from round 2): 'keep', 'amend <field>: <text>', 'rule <n>: <rule>' or "
+    "'rule <n> off'; the same work as the first steps of an act: act [\"plan keep\", \"pass the bid\"]. 'skip' (only "
+    "while the game waits for your setup plan at its start) starts the game without one.",
     "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
 }
 LESSONS_TOOL = {
@@ -274,7 +279,7 @@ LESSONS_TOOL = {
     "description": "No args: notes from earlier games of this matchup (your two decks first; another deck's notes "
     "marked). args 'write <text>' (only after the game is over or conceded): a few lines on what decided this game, "
     "by effects and situations; a second write replaces the first. 'consolidate <text>' (only when a write's reply "
-    "asks): the matchup's notes rewritten as a few, one per line.",
+    "asks): the matchup's notes rewritten as a few, one per line. 'help': every form.",
     "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
 }
 

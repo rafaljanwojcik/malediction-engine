@@ -75,10 +75,15 @@ class Interface(unittest.TestCase):
                 self.assertIsNone(combos.start_line(k))
 
     def test_seeker_without_entry_is_none(self):
-        missing = sorted(set(core.SEEKER_CARDS.values()) - set(RAW))
-        self.assertTrue(missing)
-        self.assertIsNone(combos.sheet(missing[0]))
-        self.assertIsNone(combos.start_line(missing[0]))
+        # every Seeker has a sheet now (step 2): drop one from a copy of the loaded data
+        saved = combos._data()
+        try:
+            combos._DATA = {k: v for k, v in saved.items() if k != "sigrith"}
+            self.assertIsNone(combos.sheet("sigrith"))
+            self.assertIsNone(combos.start_line("sigrith"))
+            self.assertIsNotNone(combos.sheet("griza"))
+        finally:
+            combos._DATA = saved
 
     def test_entry_keys_are_seeker_keys(self):
         self.assertLessEqual(set(RAW), set(core.SEEKER_CARDS.values()))
@@ -239,6 +244,114 @@ class Content(unittest.TestCase):
                     with self.subTest(key=key, card=name):
                         hit = re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", bare, re.I)
                         self.assertIsNone(hit, t)
+
+
+def _ngrams(text: str, n: int = 3) -> set:
+    words = re.findall(r"[a-z0-9']+", _plain(text).lower())
+    return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
+
+
+def _plain(text: str) -> str:
+    return text.replace("[", "").replace("]", "")
+
+
+class AllSeekers(unittest.TestCase):
+    """Step 2 (spec 2.7): a sheet for every Seeker, shown to every agent seat at its first decision."""
+
+    def test_every_seeker_key_has_a_sheet(self):
+        self.assertEqual(set(RAW), set(core.SEEKER_CARDS.values()))
+        self.assertEqual(len(RAW), 12)
+
+    def test_every_decks_key_has_a_sheet(self):
+        import decks
+
+        self.assertEqual(set(decks.TAGS["decks"]), set(RAW))
+        for key in decks.TAGS["decks"]:
+            with self.subTest(key=key):
+                self.assertIsInstance(combos.sheet(key), str)
+                self.assertIsInstance(combos.start_line(key), str)
+
+    def test_every_sheet_validates_and_renders_within_the_cap(self):
+        data = combos.load()
+        for key, entry in data.items():
+            with self.subTest(key=key):
+                combos.validate(key, entry)
+                self.assertLessEqual(len(combos.render(key, entry)), combos.MAX_CHARS)
+                self.assertLessEqual(len(combos.sheet(key)), 1800)
+
+    def test_no_sheet_names_a_relic(self):
+        """A relic is only had if claimed: no play, win line or watch item may rest on one (bracketed or not)."""
+        cards = json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8"))["cards"]
+        relics = sorted({c["name"] for c in cards if c.get("card_type") == "relic" and c.get("name")})
+        self.assertTrue(relics)
+        for key, e in RAW.items():
+            text = _plain(" ".join(_texts(e)))
+            for name in relics:
+                with self.subTest(key=key, relic=name):
+                    self.assertIsNone(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.I))
+
+    def test_no_sentence_copies_a_decks_line(self):
+        """The sheets are not DECKS.md again: each sentence shares under 80% of its word 3-grams with any one line."""
+        lines = [ln for ln in (HERE / "DECKS.md").read_text(encoding="utf-8").splitlines() if ln.strip()]
+        grams = [g for g in (_ngrams(ln) for ln in lines) if g]
+        for key, e in RAW.items():
+            if key == "griza":
+                continue
+            for t in _texts(e):
+                for s in re.split(r"(?<=[.!?])\s+", t):
+                    mine = _ngrams(s)
+                    if len(mine) < 3:
+                        continue
+                    worst = max(len(mine & g) / len(mine) for g in grams)
+                    with self.subTest(key=key, sentence=s):
+                        self.assertLess(worst, 0.8)
+
+
+class ThunderstepsPushes(unittest.TestCase):
+    """Review (content 4): each push of the upgraded charge by its own rule. Knockback 5 (Brutal Charge) pushes on a
+    hit before the damage (registry.lua), so a prevented hit still pushes; only Thunderous Devastation's push is the
+    damage dealt (spells.lua, owner ruling 2026-12-24)."""
+
+    def test_play_1_fails_names_each_push(self):
+        play = RAW["thundersteps"]["plays"][0]
+        self.assertEqual(play["name"], "The Seeker's upgraded charge")
+        fails = play["fails"]
+        self.assertNotIn("a prevented hit pushes nothing", fails)
+        self.assertIn("Knockback 5 pushes on any hit, before the damage, even one later prevented", fails)
+        self.assertIn("the channel's own push comes after the attack and is the damage dealt", fails)
+        # the win line it must agree with
+        self.assertIn("the push comes before the damage", RAW["thundersteps"]["wins"])
+
+
+class SetupBidLines(unittest.TestCase):
+    """Spec 2.5 / brief decision 3: nothing steers a seat toward winning the setup bid; the mechanism only."""
+
+    def test_griza_strategy_line_names_the_trade_not_the_win(self):
+        import decks
+
+        guide = " ".join(decks.STRATEGY["griza"]["guide"])
+        self.assertNotIn("the bid for that corner often decide", guide)
+        self.assertIn(
+            "- Two claims in round 1 come from units placed near the husks; the setup-bid winner picks the corner or "
+            "round-1 initiative and hands the other to the opponent.",
+            decks.STRATEGY["griza"]["guide"],
+        )
+        written = json.loads((HERE / "STRATEGY.json").read_text(encoding="utf-8"))
+        self.assertEqual(written, json.loads(decks.strategy_json()), "run python scripts/agent_bridge/decks.py")
+
+    def test_handbook_states_the_mechanism_without_a_figure(self):
+        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        self.assertIn("the winner picks the corner or round-1 initiative and the other seat gets the other", hb)
+        self.assertNotIn("35 of 72", hb)
+        self.assertNotRegex(hb, r"won 35")
+
+    def test_handbook_points_at_the_sheet(self):
+        hb = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+        line = next((ln for ln in hb.splitlines() if "Seeker's sheet" in ln), None)
+        self.assertIsNotNone(line)
+        self.assertEqual(
+            line, "- Your Seeker's sheet is shown once at your first decision; `combos sheet` shows it again."
+        )
 
 
 class GrizaNumbers(unittest.TestCase):

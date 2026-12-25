@@ -6749,7 +6749,7 @@ function UI_Decision._show_setup_ready(_d)
         _show_hud_prompt(
             "SETUP READY — Decks loaded. Start the Game: "
                 .. ((p2 and p2.color) or "Blue")
-                .. " (Agent) prepares its game plan first, then you roll for terrain order.",
+                .. " (Agent) prepares its setup plan first, then you roll for terrain order.",
             "Start the Game",
             nil
         )

@@ -55,7 +55,8 @@ require("agent_link")
 local PRISTINE_EVENTS = Events.snapshot()
 
 local TOKEN = "tok_S285_secret_0123456789abcdef"
-local HEADING = "Blue (Agent) is preparing its game plan, please wait"
+-- (2026-12-24, S293) the step is the setup plan's: spec/s293_plan_narration_spec.lua has the new lines
+local HEADING = "Blue (Agent) is preparing its setup plan, please wait"
 local ROLL = "setup_bid_tiebreak_roll"
 
 local saved = {}
@@ -546,8 +547,8 @@ describe("S285 -- the agent's planning step", function()
         planning()
         wait_s(90)
         assert.are.equal(
-            "Blue (Agent) is still preparing its game plan (1:30). Switch Blue to Normal, so the bot finishes the game "
-                .. "automatically? Or go to the agent's chat and ask it to continue.",
+            "Blue (Agent) is still preparing its setup plan (1:30). Switch Blue to Normal, so the bot finishes the "
+                .. "game automatically? Or go to the agent's chat and ask it to continue.",
             attrs["engineAgentStuckText.text"]
         )
         State.pending_decision = { type = "mulligan", player_key = "player2", context = {} }
@@ -565,7 +566,7 @@ describe("S285 -- the agent's planning step", function()
         assert.are.equal(plain, setup_ready_text(), "no link")
         pair_from_menu({ game_plan = true })
         assert.are.equal(
-            "SETUP READY — Decks loaded. Start the Game: Blue (Agent) prepares its game plan first, then you roll "
+            "SETUP READY — Decks loaded. Start the Game: Blue (Agent) prepares its setup plan first, then you roll "
                 .. "for terrain order.",
             setup_ready_text()
         )

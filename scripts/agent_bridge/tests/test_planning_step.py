@@ -1,8 +1,8 @@
 """The table's planning step (2026-12-23; docs/dev/agent_bridge.md "The planning step", docs/dev/agent_game_plan.md
 "When the agent plans"). With the game plan on, the connector's hello says `game_plan: true`; the mod then opens the
 game with one decision of the agent's seat, `agent_plan`, before anyone's first prompt. The agent reads it like any
-decision (wait_for_turn, CLI and MCP alike), plans (`lessons`, `plan material`, three `plan write`), and the step ends
-when the third part is stored: Session tells the adapter (note_plan_done), the next poll reply carries `plan_done`, the
+decision (wait_for_turn, CLI and MCP alike), plans (`lessons`, `plan material`, `plan setup` with its fields), and
+(2026-12-24) the step ends when the setup plan is stored: Session tells the adapter (note_plan_done), the next poll reply carries `plan_done`, the
 mod answers the step and the game starts. `plan skip` answers the step itself; an act is refused with a plain line; the
 step is never answered for the agent. With the switch off nothing of it exists (the hello is as before). The Lua half
 is spec/s285_agent_planning_step_spec.lua.
@@ -30,6 +30,8 @@ from test_game_plan import clean_env, plan_core, setup_case  # noqa: E402
 from test_sd import FakeClock, call, code_of, decision  # noqa: E402
 
 GID = "gP001"
+# a setup plan as the agent writes it (spec 2.1): one command, one field a line
+SETUP = "setup\nbid: max 2 keep echo for the deploy\ncorner: win -> initiative; lose -> either\nr1: two cheap units to husk_1"
 
 
 def step(i=1, gen=1, seat="player2", forced=False):
@@ -211,30 +213,30 @@ class TestCore(CoreBase):
         c = self.core()
         text = c.wait_for_turn(1.0)
         self.assertIn("DECISION #1 agent_plan", text)
-        self.assertIn(G.step_line(False), text)
-        self.assertNotIn(G.START_LINE, text, "the step's line in place of the start block")
+        self.assertIn(G.setup_step_line(False), text)
+        self.assertNotIn(G.SETUP_START_LINE, text, "the step's line in place of the start line")
         self.assertEqual([], c.adapter.answers, "one forced option, still the agent's")
         # each time it is shown
-        self.assertIn(G.step_line(False), c.state("full"))
+        self.assertIn(G.setup_step_line(False), c.state("full"))
         # the own list is read at it (round 1, setup), as at the first decision before
         self.assertTrue(c.plan_own)
 
     def test_with_the_lessons_on_the_line_names_lessons_first(self):
         c = self.core(lessons=True)
         text = c.wait_for_turn(1.0)
-        self.assertIn(G.step_line(True), text)
-        self.assertIn("`lessons`, then `plan material`", G.step_line(True))
+        self.assertIn(G.setup_step_line(True), text)
+        self.assertIn("`lessons`, then `plan material`", G.setup_step_line(True))
         self.assertIn(G.START_LESSONS, text)
-        self.assertNotIn("`lessons`", G.step_line(False))
+        self.assertNotIn("`lessons`", G.setup_step_line(False))
 
     def test_an_act_on_the_step_sends_nothing_and_says_so(self):
         c = self.core()
         c.wait_for_turn(1.0)
         for plan in (["1"], ["1!"], [{"code": "1", "force": True}]):
             with self.subTest(plan=plan):
-                self.assertEqual(G.STEP_ACT_STOP, c.act(plan))
+                self.assertEqual(G.SETUP_STEP_ACT_STOP, c.act(plan))
         self.assertEqual([], c.adapter.answers)
-        self.assertFalse(c.plan_stop_said, "the first act's own stop is still to come")
+        self.assertIn("setup", c.plan.stops_said, "the step is the setup plan's one stop")
         self.assertIn("step_act_stop", [a.get("event") for k, a in self.trail if k == "plan"])
 
     def test_plan_skip_answers_the_step_and_shows_the_next_decision(self):
@@ -245,7 +247,7 @@ class TestCore(CoreBase):
         self.assertIn("place here", out, "the next decision (the placement prompt) is the reply")
         self.assertIn("skip", [a.get("event") for k, a in self.trail if k == "plan"])
         # the game's first real act is not stopped again: skipping was the agent's choice
-        self.assertNotEqual(G.FIRST_ACT_STOP, c.act(["1"]))
+        self.assertNotEqual(G.SETUP_FIRST_ACT_STOP, c.act(["1"]))
         self.assertEqual(2, len(c.adapter.answers))
 
     def test_plan_skip_with_no_step_open(self):
@@ -258,35 +260,46 @@ class TestCore(CoreBase):
     def test_once_stored_the_step_reads_stored_and_an_act_or_skip_sends_nothing(self):
         c = self.core()
         c.wait_for_turn(1.0)
-        for p in G.PARTS:
-            self.assertIn("stored", c.plan_cmd(f"write {p} go wide early and hold the centre"))
-        self.assertEqual(G.STEP_DONE_LINE, c.act(["1"]))
-        self.assertEqual(G.STEP_DONE_LINE, c.plan_cmd("skip"))
-        self.assertIn(G.STEP_DONE_LINE, c.state("full"))
+        self.assertIn("stored", c.plan_cmd(SETUP))
+        self.assertEqual(G.SETUP_STEP_DONE_LINE, c.act(["1"]))
+        self.assertEqual(G.SETUP_STEP_DONE_LINE, c.plan_cmd("skip"))
+        self.assertIn(G.SETUP_STEP_DONE_LINE, c.state("full"))
         self.assertEqual([], c.adapter.answers)
 
     def test_a_second_wait_on_the_step_repeats_the_step_line_never_answer_it_with_act(self):
         c = self.core()
         c.wait_for_turn(1.0)
         again = c.wait_for_turn(1.0)
-        self.assertEqual(G.step_line(False), again)
+        self.assertEqual(G.setup_step_line(False), again)
         self.assertNotIn("answer it with act", again)
-        for p in G.PARTS:
-            c.plan_cmd(f"write {p} go wide early and hold the centre")
-        self.assertEqual(G.STEP_DONE_LINE, c.wait_for_turn(1.0))
+        c.plan_cmd(SETUP)
+        self.assertEqual(G.SETUP_STEP_DONE_LINE, c.wait_for_turn(1.0))
 
-    def test_one_or_two_parts_written_the_step_still_waits_and_skip_is_sent(self):
-        for n in (1, 2):
-            with self.subTest(parts=n):
+    def test_a_refused_setup_plan_the_step_still_waits_and_skip_is_sent(self):
+        for bad in ("setup\nbid: max 2\ncorner: either", "setup\nbid: all of it\ncorner: zone\nr1: husk_1"):
+            with self.subTest(bad=bad):
                 c = self.core()
                 c.wait_for_turn(1.0)
-                for p in G.PARTS[:n]:
-                    self.assertIn("stored", c.plan_cmd(f"write {p} go wide early"))
+                self.assertIn("REFUSED", c.plan_cmd(bad))
                 self.assertFalse(c.plan.complete())
-                self.assertIn(G.step_line(False), c.state("full"))
-                self.assertEqual(G.STEP_ACT_STOP, c.act(["1"]))
+                self.assertIn(G.setup_step_line(False), c.state("full"))
+                self.assertEqual(G.SETUP_STEP_ACT_STOP, c.act(["1"]))
                 c.plan_cmd("skip")
                 self.assertEqual([(1, "1", None)], c.adapter.answers)
+                # the game plan is still asked for at R1 deploy: skip skips the setup plan only
+                self.assertNotIn("game", c.plan.stops_said)
+
+    def test_a_game_plan_at_the_step_is_refused_with_its_reason(self):
+        # fix round (review lua #3): a game plan written while the step is open would leave the table's "preparing
+        # its setup plan" heading up until the 90 s popup: refused, nothing stored, the step still open
+        c = self.core()
+        c.wait_for_turn(1.0)
+        out = c.plan_cmd("game\nwin: claims on husk_1 for 40 by R6")
+        self.assertEqual(G.SETUP_STEP_GAME, out)
+        self.assertIsNone(c.plan.game)
+        self.assertIn(G.setup_step_line(False), c.state("full"))
+        self.assertIn("stored", c.plan_cmd(SETUP))
+        self.assertIn("stored", c.plan_cmd("game\nwin: claims on husk_1 for 40 by R6"), "after the setup plan: stored")
 
     def test_a_forced_body_is_not_answered_either(self):
         d, _v, _de = setup_case()
@@ -311,7 +324,7 @@ class TestCoreOff(CoreBase):
 
 
 class TestSessionEndToEnd(AdapterBase):
-    """A real Session, Core and HttpAdapter: the step handed by a wait, three writes, the table told, the step closed."""
+    """A real Session, Core and HttpAdapter: the step handed by a wait, the setup plan, the table told, the step closed."""
 
     def setUp(self):
         super().setUp()
@@ -324,17 +337,18 @@ class TestSessionEndToEnd(AdapterBase):
         self.ad.view = lambda active=None, full=False: copy.deepcopy(self.v)
         self.ad.query = lambda op, **kw: {}
 
-    def test_plan_three_parts_and_the_table_is_told(self):
+    def test_the_setup_plan_and_the_table_is_told(self):
         st = step()
         st["view"] = copy.deepcopy(self.v)
         self.post("/decision", st)
         text = self.s.call("wait_for_turn", {"timeout_s": 0.2})
         self.assertIn("agent_plan", text)
-        self.assertIn(G.step_line(False), text)
+        self.assertIn(G.setup_step_line(False), text)
         self.assertEqual("board", self.ad.activity[0])
-        for p in G.PARTS:
-            self.assertFalse(self.ad.plan_done_owed)
-            self.s.call("plan", {"args": f"write {p} go wide early"})
+        self.assertFalse(self.ad.plan_done_owed)
+        self.assertIn("REFUSED", self.s.call("plan", {"args": "setup\nbid: max 2"}))
+        self.assertFalse(self.ad.plan_done_owed, "a refused setup plan tells the table nothing")
+        self.s.call("plan", {"args": SETUP})
         self.assertTrue(self.ad.plan_done_owed)
         self.assertFalse(self.ad.cur_open, "the step closed for the agent")
         self.assertIs(True, self.poll().get("plan_done"))
@@ -345,8 +359,7 @@ class TestSessionEndToEnd(AdapterBase):
         st["view"] = copy.deepcopy(self.v)
         self.post("/decision", st)
         self.s.call("wait_for_turn", {"timeout_s": 0.2})
-        for p in G.PARTS:
-            self.s.call("plan", {"args": f"write {p} go wide early"})
+        self.s.call("plan", {"args": SETUP})
         self.assertIs(True, self.poll().get("plan_done"))
         for _ in range(3):
             self.s.call("wait_for_turn", {"timeout_s": 0.05})
@@ -355,9 +368,8 @@ class TestSessionEndToEnd(AdapterBase):
 
     def test_the_step_handed_again_with_the_plan_stored_tells_the_table_again(self):
         # a connector started again in the same game (its adapter has no memory): the step comes, the plan is there
-        for p in G.PARTS:
-            self.s.core.plan.parts[p] = "x"
-        self.s._plan_told = self.s.core.plan
+        self.s.core.plan.setup = G.SetupPlan()
+        self.s._plan_told = {"setup": self.s.core.plan}
         self.post("/decision", step())
         self.s.call("wait_for_turn", {"timeout_s": 0.2})
         self.assertTrue(self.ad.plan_done_owed)
@@ -376,9 +388,8 @@ class TestTwoSeatsAndHeadless(Env):
         c = plan_core()
         c.adapter = Bare()
         s.core = c
-        for p in G.PARTS:
-            c.plan.parts[p] = "x"
-        s._narrate_after("plan", {"args": "write threats x"}, None)
+        c.plan.setup = G.SetupPlan()
+        s._narrate_after("plan", {"args": "setup\nbid: max 1"}, None)
         s._narrate_after("wait_for_turn", {}, 0)
 
     def test_no_headless_adapter_has_the_step(self):

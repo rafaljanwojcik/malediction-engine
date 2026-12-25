@@ -10,7 +10,7 @@ be read from one number; this is what each game gives beyond it.
     python scripts/agent_bridge/mine_games.py <game folder> --pack fixture.json.xz      # a trimmed test fixture
 
 Tests: `python -m unittest scripts.agent_bridge.tests.test_mine_games` (four records read by hand, packed under
-`tests/fixtures/mine_*.json.xz`). Griza run 3's output: `scripts/cache/seeker_runs/griza/metrics/` (untracked).
+`tests/fixtures/mine_*.json.xz`; the planeval extracts `mine_setup_*` and `mine_s292_*` are packed the same way). Griza run 3's output: `scripts/cache/seeker_runs/griza/metrics/` (untracked).
 
 ## What it reads
 
@@ -172,6 +172,134 @@ Each is a list of rows (game, round, unit, what the view showed, what was done, 
 - **Cards spent as bids**: `BID REVEAL — Red bid X (echo N)   vs   Blue bid Y (echo M)` lines, per side and round.
 - **Health paid by the Seeker** (Soul Sacrifice): `[Soul Sacrifice] <Seeker> takes N damage instead of N echo for
   <spell>.`, per game and round.
+
+## G. The setup, scored apart from play (`setup`)
+
+The setup bid decides the corner or round-1 initiative before a unit moves. In the 72 planeval games the plan seat
+bid more and won the bid 2:1, and the bid winner won the game 35 of 72 (recap C §2). So the setup is scored on its
+own and never mixed into the play measures.
+
+| Measure | Rule |
+|---|---|
+| `setup_bid_cost`, `setup_bid_cost_opp` | the echo of each side's card in the round-1 `BID REVEAL` line |
+| `setup_bid_won` | this seat got the `setup_bid_choice` decision (true), or saw `[OPP] setup_bid_choice -> ...` (false). A tie is settled by a die roll; the winner is the seat that chose |
+| `took`, `took_by` | what the winner took (`zone` or `initiative`) and who won (`me` / `opp`) |
+| `corner`, `corner_value` | this seat's corner: its own `deployment_zone_choice` answer, or the corner diagonally opposite the enemy's `[OPP] deployment_zone_choice -> chooses corner N`. The value is that corner's `value +X` in the setup decisions' CORNER VALUE text (the record keeps the INFO of `setup_bid`, `setup_bid_choice` and `deployment_zone_choice` for this) |
+| `r1_claims_me`, `r1_claims_opp` | relic claims in round 1 (claims, not points), from the ledger |
+| `lead_after_r1` | the lead after round 1's End Phase |
+| `bid_cap`, `bid_over_plan_cap` | the setup plan's `bid: max N` in force at the reveal (the last `setup_write`, or `amend` of `bid`, before the first trail reply that shows a `BID REVEAL`), and whether the bid cost more. None without a setup plan |
+| `setup_bid_nudges`, `setup_bid_overrides` | the `rule_nudge` / `rule_override` rows of rule 0 (`n` 0, `kind` `bid`: the setup plan's `bid: max N`, checked at the setup bid). Scored here, never in play's `nudges` / `overrides`. None for a seat without two-plan rows |
+
+Checked by hand on three records: 002 player1 (2 against 2, lost on the die, the enemy took the zone at corner 4, so
+corner 1 at -3.6); 048 player1 (3 against 1, won, chose corner 1 at -1.3); 008 player1 (won 2 against 1 and took
+initiative; corner 4 at +2.8). Packed records made before this rule keep no INFO, so `corner_value` is None for the
+seat that did not choose.
+
+## H. Play: the lead from round 2 and the plan's use (`play`)
+
+- `lead_by_round`: the lead after each round, in order (A); `mean_lead_r2_on`: its mean over rounds 2 on, the
+  measurement's main outcome. Round 1 is left out because the setup bid shapes it and it does not predict the end
+  (r = 0.04 with the final margin, C §2). Read from any record.
+- The plan's use, from the trail's `plan` rows (core writes `{"event": ..., "round": ..., "decision": ...}`; spec
+  2.10). `plan_format` is `v2` when a plan was stored (a `setup_write` or `game_write` row); `none` for a plan seat
+  whose rows (`start`, `first_act_stop`, `check_stop`, `skip`, `refused`, ...) show no plan ever stored: every
+  measure below is then 0; `legacy` for an older trail (`write` of the parts plan / combos / threats, `shown`,
+  `material`; read as version 0, `legacy_parts` lists the parts) and None without a plan row (a control seat). For
+  `legacy` and None every measure below is None; the old measures do not change.
+- The setup bid's rule (rule 0) is scored with the setup (G), not here.
+
+| Measure | Rule |
+|---|---|
+| `plan_versions` | the highest version named (`v` of `setup_write` / `game_write` / `keep` / `check_shown`, `v_to` of `amend`) |
+| `amends`, `checks_shown` | `amend` and `check_shown` rows |
+| `keeps_explicit`, `keeps_implicit` | the `keep` rows that answer a round check, by `how`: the first `keep` after a `check_shown` row of the same round (an `amend`, a `rule_set` that parsed, a `rule_off` or a `game_write` there answers the check instead). A `keep` with no check open, or a second one, is not counted |
+| `keeps_limit` | the `keep` rows with `how` `limit`: the change limit (a fourth change in the round) closed the check as a keep. A check answered, neither explicit nor implicit; core writes it only while a check is open, so it counts once per check in that check's round, after the round's changes too |
+| `nudges`, `nudges_by_form` | `rule_nudge` rows of play's rules (rule 0 left out), by the rule's form |
+| `overrides`, `overrides_by_form`, `override_rate` | `rule_override` rows; the form is its nudge's (same rule `n` at `nudge_decision`, else that rule's last nudge before it); the rate is overrides per nudge |
+| `rule_again` | `rule_again` rows of play's rules (rule 0 left out): a later breach that round of a rule already nudged, sent with its one-line note. Never a nudge or an override, and not in `override_rate` |
+| `overrides_then_lost` | overrides whose nudge named an own unit (`M<n>`) that was defeated before its next activation (`_died_before_next_activation` from the start of its activation in that round). `override_rows` has each |
+
+## I. The opponent's totals from the other seat
+
+A seat's own record can miss the other side's mastery: in game 005 player2 the winner's last two claims (+20) were
+booked as `other` (recap C §7; S292 fixed the cause, the game-over decision's events). When both seats of a
+two-agent game are mined together, each seat's `opp_relic_claims`, `opp_husk_reclaims`, `opp_from_defeats`,
+`opp_carrier_lost` and `r1_claims_opp` (and the `_per_round` versions of the first three) are taken from the other
+seat's own `me_*` figures (`cross_fill`, run by
+`main`). The own record's values are kept under `opp_own_record`, and `opp_source` reads `other seat`. The two
+records are paired by the game folder's name.
+
+## The paired design (eval_pairs.py)
+
+The agreed measurement compares a plan seat against a control seat in the same games.
+
+- **Unit: the seed pair.** Each seed of a matchup is played twice on the same seats and Seekers: game A with the plan
+  on player1, game B with the plan on player2. Every second seed puts the matchup's second Seeker on player1, so seat
+  and Seeker are balanced (exactly, with an even seed count).
+- **Seeds:** pairing i (in the order given) plays seeds `--seed` + 100 * i + k, k from 0; `--seed` defaults to 2001.
+  `design` refuses any seed of the earlier 72 games (1-6, 101-106, ..., 1101-1106) and any seed in `--used-seeds FILE`
+  (a manifest, mine_games `--json` output, or a list of numbers), and names them. A matchup takes its own seed count
+  as `a:b=N` (else `--seeds`), so one call gives the whole run.
+- **Plan seat:** `--game-plan-seat X --lessons-seat X --lessons-file F` (the setup plan, the game plan, the round
+  check and the rules, and the lessons; one lessons file for the run). **Control seat:** no plan and no lessons. Both
+  get the Seeker sheets and every fix.
+- **Briefs:** one per seat, the planeval run's wording. The control seat's command list has no `plan` and no
+  `lessons` (two control pilots tried `plan` in that run). The plan seat's brief adds `plan setup`, `plan game` and
+  the round check's `"plan keep"` / `"plan amend <field>: <text>"` as the first step of an act.
+- **Analysis:** per seed pair, each seat's value with the plan minus its own value as control (same seat, Seeker and
+  seed), averaged over the two seats. A lead is zero-sum, so for `mean_lead_r2_on`, `final_margin` and
+  `lead_after_r1` that difference is halved: the figure is **the plan seat's lead per game**, the mean of its leads in
+  the pair's two games (a plan seat leading by +3 in both games gives +3, not +6). The test statistic does not change.
+  The other measures stay plan seat minus control seat. Over the seed pairs: the mean, its standard error (SD / sqrt
+  n) and a 95% interval (t with n - 1 df), overall and per matchup. Outcomes: `mean_lead_r2_on` (main),
+  `final_margin`, `win`; then the quality measures (losses, claims, kill and claim shares, risky ends, overrides,
+  echo), each count per round (`_per_round`: the two games of a pair differ in length, partly by who is winning); the
+  setup measures (G) in a block of their own. The plan's own counts (keeps, nudges, overrides, the setup bid's rule)
+  exist for the plan seat only and are not paired.
+- **Unfinished games:** a game with no result (no `GAME OVER` line: a stall, a crash, a stopped game) leaves its whole
+  seed pair out of every measure, the outcomes, the quality measures and the setup alike. `analyze` prints how many
+  games and pairs were left out, and which; `stop` counts only complete pairs.
+- **Game ids and replays:** each manifest row has an `id`, the Seekers on their seats, the seed and the plan seat
+  (`griza_polinore_s2001_planp1`: the folder label without its index). The analysis matches every mined game to its
+  id (by its folder label; else its folder's `replay_of` file; else its seed, seats and plan seat), never by a sorted
+  Seeker pair. To replay a failed game, run its `command` again with a new `--workdir` folder and write the game's id
+  into a file named `replay_of` in that folder before mining. The replay then takes the place of the original. Two
+  folders of one id without exactly one `replay_of` among them stop the analysis with an error that names both.
+- **Stopping (`stop`), the agreed rule:** a first look at 120 games (60 complete seed pairs) and the final look at
+  330 games (165 pairs). Under 60 complete pairs there is no verdict; the line says how many more are needed. From 60
+  pairs up to 164 it is the first look, on a 99% interval; from 165 the final look, on a 95% interval (the stricter
+  first look keeps the two looks' combined false-positive rate near 5%). The line names the look, the interval and
+  the verdict: "clear, the plan seat is better", "clear, the plan seat is worse", or at the first look "not clear:
+  continue to 330" (at the final look "not clear at the final look: no difference shown"). Run `stop` once at 120
+  games and once at 330; a look in between is not part of the rule.
+
+To run and reproduce (the run agreed for step 3: eight matchups, 60 new seeds, 120 games, in one call):
+
+    python scripts/agent_bridge/eval_pairs.py design auric:vorendal=8 vorendal:thundersteps=8 \
+        thundersteps:griza=8 polinore:londriel=8 londriel:morrida=7 morrida:ingor=7 liena:jonru=7 jonru:nartak=7 \
+        --token-dir T --workdir-base W --lessons-dir L --manifest run.json --brief-dir B --repo <repo>
+    # seeds 2001-2008, 2101-2108, 2201-2208, 2301-2308, 2401-2407, 2501-2507, 2601-2607, 2701-2707;
+    # each seed twice, the plan seat swapped; the lessons seat is the plan seat.
+    # Start each game with its manifest `command`, in the listed order (the lessons file is shared),
+    # and give each seat's pilot its brief (`briefs`). Keep run.json and the folders outside the repo.
+    python scripts/agent_bridge/mine_games.py W/* --json mined.json
+    python scripts/agent_bridge/eval_pairs.py analyze mined.json --manifest run.json
+    python scripts/agent_bridge/eval_pairs.py stop mined.json --manifest run.json
+    # the continuation to 330 games: a second design call with --index-base 120 --pairing-base 8 and
+    # --used-seeds run.json (no seed of the first 120 games is used again)
+
+The Seeker keys are the ones `cli.py serve --p1-seeker` accepts (auric, griza, ingor, jonru, liena, londriel,
+morrida, nartak, polinore, sigrith, thundersteps, vorendal).
+
+The manifest holds, per game: `index`, `id`, `label` (the game folder's name), `matchup`, `seed`, `game` (A / B),
+`plan_seat`, `control_seat`, `seekers` (player1 / player2), `plan_seeker`, `port`, `token_files`, `workdir`, `args`,
+`command` and `briefs`. Rerunning `design` with the same arguments gives the same manifest.
+
+Tests: `test_mine_games` (`SetupScoring`, `PlanPlayV2`: a recorded game with the spec 2.10 rows added,
+`LegacyPlanTrail`, `Review2Mine`: the setup bid's rule, a plan seat without a plan, the keeps that answer a check,
+the counts per round, a replay's folder), `test_s292_mine` (the legacy records, the 005 opponent totals),
+`test_eval_pairs` (the design's balance and seeds, the briefs, the paired analysis on a hand-made table with a known
+answer, unfinished games, replays, the stop rule, the scale).
 
 ## Left out, and why
 

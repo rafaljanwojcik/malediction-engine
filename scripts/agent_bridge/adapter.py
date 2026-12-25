@@ -336,6 +336,7 @@ class ConsoleAdapter(GameAdapter):
         "combos",
         "husks",
         "kill_plan",
+        "rule_facts",  # (2026-12-24) a plan rule's facts at a landing (lua/agent_view.lua AB.rule_facts)
         "deck",  # round 12b: the seat's own remaining deck (a sorted multiset, built by the game side)
     )
 

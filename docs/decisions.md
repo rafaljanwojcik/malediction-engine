@@ -1880,8 +1880,9 @@ At the table:
   show up if we're waiting for the agent to write the plan, it should go into agent planning its move immediately.
   It should also say above a general 'Agent is preparing its game plan, please wait' or something like that, during
   entire planning phase." With the connector's game plan on, Start the Game raises one decision of the agent's seat
-  (`agent_plan`) before the terrain-order roll; the prompt bar reads "Blue (Agent) is preparing its game plan, please
-  wait" over the narration line. It ends when the plan is stored, on `plan skip`, or on Switch to Normal (the 90 s
+  (`agent_plan`) before the terrain-order roll; the prompt bar reads "Blue (Agent) is preparing its setup plan, please
+  wait" over the narration line (2026-12-24: the step is the setup plan's; the game plan comes at R1 deploy). It ends
+  when the setup plan is stored, on `plan skip`, or on Switch to Normal (the 90 s
   popup); a connector without the plan, or an older one, starts the game as before. A reload drops the step (Start
   the Game again raises it only once paired again). `docs/dev/agent_bridge.md` "The planning step".
 - **Taking back a granted move takes back only the move**: the unit goes back and the grant is open again; the card
@@ -2701,13 +2702,50 @@ centre more than 0.5" past the mat edge is ignored on purpose, yet the piece can
 - Not covered: the agent opponent's offered terrain spots (`AB.place_check`) use the records only; its real drop
   is checked like any other.
 
-## The agent's game plan: what is pushed and what is refused (2026-12-22)
+## The agent's game plan: two plans, the round check and the rules (2026-12-24)
 
-- The round reminder (`your plan: \`plan\``) is shown only while a plan is written; the enemy list in `plan material`
-  is the standard list's printed copies (`deck enemy`), so an imported enemy deck still shows no list (ruling 24
-  stands until the owner's 2026-12-21 decision is confirmed for imported decks); a card name is refused only on an
-  exact printed name, and a single-word name that is also a common word (Unmake, Barter ...) never at a sentence
-  start; lessons live in one local JSON file grouped by matchup (docs/dev/agent_game_plan.md).
+The owner's decisions of 2026-12-24, after the 72-game plan check (planeval: the setup-bid winner won 35 of 72; most
+recorded plan text named nothing of its game). They replace the three free-text parts (plan / combos / threats) and
+the whole-plan reprint each round of 2026-12-22.
+
+- **Two plans.** A SETUP PLAN at the seat's first decision (`plan setup`: `bid: max <N>`, `corner:` for both outcomes,
+  `r1:`, optional `terrain:` / `husks:`), when the board and the hand are still empty; a GAME PLAN at its first deploy
+  decision of R1 (`plan game`: `win:`, `targets:`, `carrier:`, `echo:`, `husks:`, up to 5 `rule:` lines, `note:`), when
+  terrain, husks, corner and hand are known. One stop of the first act per plan kind and game, never more; a
+  connector started again in R1 setup after the seat's first decision shows the start line but stops no act. In
+  the TTS planning step `plan game` is refused while no setup plan is stored.
+- **The round check.** From R2, at the seat's first decision of the round (not at a reaction inside the enemy's
+  activation): the plan with names resolved to current codes and what changed since the last check. The answer rides
+  in the next act (`plan keep`, `plan amend <field>: <text>`, `plan rule <n>: <rule>`, `plan rule <n> off`); a whole
+  new `plan game` answers it too, and reaching the change limit (3 changes a round) closes it as a keep. `plan keep`
+  with no check open counts nothing. An act whose leading plan step is refused sends none of its game steps.
+  Session owner's interim choice (spec open question 1): "an act sent without `plan keep` while the check is open is
+  stopped once per round, then counted as a keep" (an implicit keep; an act that starts with a plan step is never
+  stopped).
+- **The single nudge.** A rule line is checked before each step is sent; its first breach in a round stops the step
+  once ('!' does not skip it), the same step sent again goes through and is recorded as an override, and later
+  breaches that round are sent with a one-line note (recorded `rule_again`, neither a nudge nor an override). The
+  nudge is keyed on the rule's text. A focus rule is judged when the activation ends (an 'end', the step that spends
+  the last AP) or when another enemy is attacked. The echo rule does not see a paid skill (its echo is chosen at a
+  later amount prompt). A rule that cannot be checked because a deck list is unknown is stored with a "cannot be
+  checked" note. A seat with no rule written plays exactly as before.
+- **Game-specific content only.** A field is refused when it names nothing of this game (a husk, a card, a unit, a
+  round, a number), holds more than one such sentence, or copies the handbook, the deck guide or the sheet. Names
+  are read as a pilot writes them: short Seeker names, plurals, unit codes, husk numbers (`husk 2`); the `echo` field
+  may name the enemy card the echo answers.
+- **Lessons pooled by matchup, with card checks.** Notes of both sides of a matchup are read together (each marked
+  with its side); a note whose checkable card fact is wrong is refused. Session owner's interim choice (spec open
+  question 2): "old lessons notes stay on file, ones the card check refuses are hidden at display" (nothing stored is
+  changed or deleted; the footer `(+N not shown: a card fact in them is wrong)`).
+- **Sheets for every seat.** All twelve Seekers have a sheet; every agent seat gets it once in its first decision reply
+  (plan or not), and `combos sheet` shows it again; bare `combos` answers as before the rework (the active unit's
+  verbs with the lookups off). It is not in the handbook, which stays under the reply cap: the handbook carries the
+  short plan and lessons help, `plan help` and `lessons help` the full texts.
+- **No steering on the setup bid.** The setup plan asks for a ceiling, not a win; the plan help and the lessons'
+  fact line state the record (winners won 35 of 72); the setup-bid INFO and HANDBOOK.md state the mechanism only (the
+  winner picks the corner or round-1 initiative, the other seat gets the other; the bid card is banished).
+
+How it is built: docs/dev/agent_game_plan.md, docs/dev/agent_bridge.md ("The game plan rework").
 
 ## Warding Insight after Ark's Vision drew the card: it stops there (2026-12-23)
 

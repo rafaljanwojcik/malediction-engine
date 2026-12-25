@@ -92,8 +92,12 @@ class TestFingerprint(unittest.TestCase):
                 "source",
                 "my_deck",
                 "enemy_deck",
+                "side",
+                "opponent",
+                "checked",
             },
         )
+        self.assertEqual((e["side"], e["opponent"], e["checked"]), ("griza", None, None))
         self.assertEqual((e["my_deck"], e["enemy_deck"]), (GRIZA, POL))
         self.assertEqual(G.make_entry("x", "griza", "polinore")["my_deck"], None)
 
@@ -111,8 +115,8 @@ class TestGroups(Base):
         lines = text.split("\n")
         self.assertIn("0 with these two decks", lines[0])
         self.assertIn("2 with another or unrecorded deck", lines[0])
-        self.assertEqual(lines[1], "- [2026-12-01, win 40-30, R6] (deck not recorded) old one")
-        self.assertEqual(lines[2], "- [2026-11-01, win 40-30, R6] (deck not recorded) older")
+        self.assertEqual(lines[1], "- [your side, 2026-12-01, win 40-30, R6] (deck not recorded) old one")
+        self.assertEqual(lines[2], "- [your side, 2026-11-01, win 40-30, R6] (deck not recorded) older")
         # and with no decks known now at all (the old call)
         self.assertIn("(deck not recorded) old one", G.lessons_text("griza", "polinore"))
         # a write keeps the old rows as they were
@@ -131,9 +135,7 @@ class TestGroups(Base):
         )
         text, info = G.lessons_view("griza", "polinore", None, GRIZA, POL)
         lines = text.split("\n")
-        self.assertTrue(
-            lines[0].startswith("LESSONS for griza vs polinore (2 with these two decks, then 4 with"), lines[0]
-        )
+        self.assertIn("2 with these two decks, then 4 with", lines[0])
         body = [re.sub(r"^- \[[^\]]*\] ", "", ln) for ln in lines[1:]]
         self.assertEqual(
             body,
@@ -149,7 +151,10 @@ class TestGroups(Base):
         self.assertEqual(G.MARK_OTHER, "(another deck: weigh it against the cards in play)")
         self.assertEqual(G.MARK_UNRECORDED, "(deck not recorded)")
         # indices into the matchup's stored list, by group, for the record
-        self.assertEqual(info, {"same": [3, 0], "other": [1, 2, 4, 5], "left": 0, "in_file": 6})
+        self.assertEqual(
+            {k: info[k] for k in ("same", "other", "left", "in_file")},
+            {"same": [3, 0], "other": [1, 2, 4, 5], "left": 0, "in_file": 6},
+        )
         # this game's deck not known: nothing is "the same decks"; a note that recorded both is marked so
         text2, info2 = G.lessons_view("griza", "polinore", None, GRIZA, None)
         self.assertEqual(info2["same"], [])
@@ -179,8 +184,9 @@ class TestGroups(Base):
         text, info = G.lessons_view("griza", "polinore", None, GRIZA, POL)
         self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP)
         self.assertEqual(info["same"], [1, 0])
-        self.assertEqual(info["other"], [7, 6, 5])
-        self.assertIn("2 with these two decks, then 3 with", text.split("\n")[0])
+        # (2026-12-24: each line now says whose side wrote it, so one fewer fits)
+        self.assertEqual(info["other"], [7, 6])
+        self.assertIn("2 with these two decks, then 2 with", text.split("\n")[0])
         for n in range(1, 25):
             mixed = [
                 entry(f"e{i} " + "z" * (i * 53 % 590), f"2026-12-{i % 28 + 1:02d}", my_deck=(GRIZA, AURIC)[i % 2])
@@ -189,7 +195,7 @@ class TestGroups(Base):
             self.write(*mixed)
             self.assertLessEqual(len(G.lessons_text("griza", "polinore", None, GRIZA, None)), G.LESSONS_SHOWN_CAP, n)
 
-    def test_another_seeker_pair_is_never_shown(self):
+    def test_another_seeker_pair_is_never_shown_and_the_other_side_is(self):
         data = {
             "matchups": {
                 "griza_vs_auric": [entry("vs auric, same decks", enemy="auric", my_deck=GRIZA, enemy_deck=POL)],
@@ -201,8 +207,9 @@ class TestGroups(Base):
         text, info = G.lessons_view("griza", "polinore", None, GRIZA, POL)
         self.assertIn("this one", text)
         self.assertNotIn("auric", text)
-        self.assertNotIn("mirror side", text)
-        self.assertEqual(info["in_file"], 1)
+        # (2026-12-24) the other side's notes of this matchup are shown, marked as theirs
+        self.assertIn("[polinore side, 2026-12-20] " + G.MARK_OTHER + " mirror side", text)
+        self.assertEqual(info["in_file"], 2)
 
     def test_the_archive_is_never_shown(self):
         self.write(entry("live", my_deck=GRIZA, enemy_deck=POL), archive=[{**entry("archived one"), "archived": TODAY}])
@@ -216,7 +223,9 @@ class TestGroups(Base):
         raw = json.dumps({"matchups": {}, "archive": "text"})
         self.file.write_text(raw, encoding="utf-8")
         self.assertIn("cannot be read as lessons", G.add_lesson(entry("x")))
-        self.assertIn("cannot be read as lessons", G.consolidate_lessons("griza", "polinore", ["a"], [], None))
+        self.assertIn(
+            "cannot be read as lessons", G.consolidate_lessons("griza", "polinore", ["a [1]"], [entry("x")], None)
+        )
         self.assertEqual(self.file.read_text(encoding="utf-8"), raw)
 
 
@@ -233,10 +242,10 @@ class TestConsolidateStore(Base):
         shown = [a, b]
         late = entry("added by another connector", "2026-12-22")
         G.add_lesson(late)
-        why = G.consolidate_lessons("griza", "polinore", ["first point", "second point"], shown, None)
+        why = G.consolidate_lessons("griza", "polinore", ["first point [1]", "second point [1,2]"], shown, None)
         self.assertIsNone(why)
         data = self.rows()
-        live = data["matchups"]["griza_vs_polinore"]
+        live = data["matchups"]["griza~polinore"]
         self.assertIn(late, live, "a note the agent was not shown is kept")
         new = [e for e in live if e.get("source") == "consolidated"]
         self.assertEqual(sorted(e["text"] for e in new), ["first point", "second point"])
@@ -245,43 +254,43 @@ class TestConsolidateStore(Base):
             self.assertEqual(e["my_deck"], GRIZA, "every merged note had the same own deck: kept")
             self.assertIsNone(e["enemy_deck"], "the enemy decks differed: not recorded")
             self.assertEqual((e["result"], e["score"], e["round"]), (None, None, None))
-        self.assertEqual(data["matchups"]["griza_vs_auric"], [other], "another matchup untouched")
+        self.assertEqual(data["matchups"]["auric~griza"], [other], "another matchup untouched")
         arch = data["archive"]
         self.assertEqual([{k: v for k, v in r.items() if k not in ("archived", "matchup")} for r in arch], [a, b])
-        self.assertTrue(all(r["archived"] == TODAY and r["matchup"] == "griza_vs_polinore" for r in arch))
+        self.assertTrue(all(r["archived"] == TODAY and r["matchup"] == "griza~polinore" for r in arch))
         # shown in the agent's order (the first line first) right after the newest
         body = [
             re.sub(r"^- \[[^\]]*\] (\([^)]*\) )?", "", ln) for ln in G.lessons_text("griza", "polinore").split("\n")
         ]
         self.assertEqual(body[1:3], ["first point", "second point"])
         # a second consolidation appends to the archive, never replaces it
-        live = self.rows()["matchups"]["griza_vs_polinore"]
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["merged"], live, None))
+        live = self.rows()["matchups"]["griza~polinore"]
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["merged [1,2,3]"], live, None))
         data = self.rows()
         self.assertEqual(len(data["archive"]), 5)
-        self.assertEqual([e["text"] for e in data["matchups"]["griza_vs_polinore"]], ["merged"])
+        self.assertEqual([e["text"] for e in data["matchups"]["griza~polinore"]], ["merged"])
 
     def test_all_same_decks_are_kept(self):
         a = entry("a", my_deck=GRIZA, enemy_deck=POL)
         b = entry("b", "2026-12-21", my_deck=GRIZA, enemy_deck=POL)
         G.add_lesson(a)
         G.add_lesson(b)
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["x"], [a, b], None))
-        e = self.rows()["matchups"]["griza_vs_polinore"][0]
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["x [1,2]"], [a, b], None))
+        e = self.rows()["matchups"]["griza~polinore"][0]
         self.assertEqual((e["my_deck"], e["enemy_deck"]), (GRIZA, POL))
         c = old_entry("unrecorded")
         G.add_lesson(c)
-        live = self.rows()["matchups"]["griza_vs_polinore"]
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["y"], live, None))
-        e = self.rows()["matchups"]["griza_vs_polinore"][0]
+        live = self.rows()["matchups"]["griza~polinore"]
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["y [1,2]"], live, None))
+        e = self.rows()["matchups"]["griza~polinore"][0]
         self.assertEqual((e["my_deck"], e["enemy_deck"]), (None, None), "one note without decks: none kept")
 
     def test_notes_changed_since_they_were_shown(self):
         a = entry("a")
         G.add_lesson(a)
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["x"], [a], None))
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["x [1]"], [a], None))
         before = self.file.read_text(encoding="utf-8")
-        why = G.consolidate_lessons("griza", "polinore", ["y"], [a], None)
+        why = G.consolidate_lessons("griza", "polinore", ["y [1]"], [a], None)
         self.assertIn("changed since", why)
         self.assertEqual(self.file.read_text(encoding="utf-8"), before)
 
@@ -292,12 +301,12 @@ class TestConsolidateStore(Base):
         lock.write_text("1", encoding="utf-8")
         try:
             with mock.patch.object(G, "LOCK_WAIT_S", 0.2):
-                self.assertIn("busy", G.consolidate_lessons("griza", "polinore", ["x"], [a], None))
+                self.assertIn("busy", G.consolidate_lessons("griza", "polinore", ["x [1]"], [a], None))
         finally:
             lock.unlink()
         with mock.patch.object(G.os, "replace", lambda s, d: None):
-            self.assertIn("did not keep", G.consolidate_lessons("griza", "polinore", ["x"], [a], None))
-        self.assertEqual(self.rows()["matchups"]["griza_vs_polinore"], [a])
+            self.assertIn("did not keep", G.consolidate_lessons("griza", "polinore", ["x [1]"], [a], None))
+        self.assertEqual(self.rows()["matchups"]["griza~polinore"], [a])
 
     def test_two_connectors_consolidating_at_once(self):
         rows = [entry(f"n{i}", f"2026-12-{i + 1:02d}") for i in range(5)]
@@ -308,7 +317,7 @@ class TestConsolidateStore(Base):
 
         def seat(name):
             go.wait()
-            said.append(G.consolidate_lessons("griza", "polinore", [f"by {name}"], rows, None))
+            said.append(G.consolidate_lessons("griza", "polinore", [f"by {name} [1,2,3,4,5]"], rows, None))
 
         ts = [threading.Thread(target=seat, args=(n,)) for n in ("red", "blue")]
         for t in ts:
@@ -318,7 +327,7 @@ class TestConsolidateStore(Base):
         self.assertEqual(sum(1 for w in said if w is None), 1, said)
         self.assertEqual(sum(1 for w in said if w and "changed since" in w), 1, said)
         data = self.rows()
-        self.assertEqual(len(data["matchups"]["griza_vs_polinore"]), 1)
+        self.assertEqual(len(data["matchups"]["griza~polinore"]), 1)
         self.assertEqual(len(data["archive"]), 5, "each replaced note archived once")
 
 
@@ -338,7 +347,7 @@ class TestCoreDecks(Base):
         return c.wait_for_turn(1.0)
 
     def rows(self):
-        return json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        return json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]
 
     def events(self, ev):
         return [a for k, a in self.trail if k == "lessons" and a["event"] == ev]
@@ -437,12 +446,15 @@ class TestCoreDecks(Base):
     def test_consolidate_accepted(self):
         c = self.asked_core()
         G.add_lesson(entry("written meanwhile by another seat", "2026-12-23"))
-        text = "Their swaps pull a carrier off its husk.\nTwin Flames finishes a wounded carrier.\n- Keep two near."
+        text = (
+            "Their swaps pull a carrier off its husk. [1,2]\nTwin Flames finishes a wounded carrier. [3]\n- Keep two "
+            "near. [4,5,6,7]"
+        )
         out = c.lessons_cmd("consolidate " + text)
         self.assertIn("consolidated", out)
         self.assertIn("7 notes archived", out)
         data = json.loads(self.file.read_text(encoding="utf-8"))
-        live = data["matchups"]["griza_vs_polinore"]
+        live = data["matchups"]["griza~polinore"]
         self.assertEqual(
             sorted(e["text"] for e in live if e["source"] == "consolidated"),
             sorted(
@@ -463,7 +475,7 @@ class TestCoreDecks(Base):
         self.assertLessEqual(len(G.lessons_text("griza", "polinore", None, GRIZA, POL)), G.LESSONS_SHOWN_CAP)
         self.assertEqual(G.lessons_view("griza", "polinore", None, GRIZA, POL)[1]["left"], 0)
         # once per game
-        again = c.lessons_cmd("consolidate Another merge.")
+        again = c.lessons_cmd("consolidate Another merge. [1]")
         self.assertIn("once a game", again)
         self.assertFalse(self.events("consolidate")[-1]["stored"])
         self.assertEqual(c.summary()["lessons"]["consolidated"], 1)
@@ -471,17 +483,19 @@ class TestCoreDecks(Base):
     def test_consolidate_refusals_leave_the_file_as_it_is(self):
         c = self.asked_core()
         before = self.file.read_text(encoding="utf-8")
-        seven = "\n".join(f"point {i}" for i in range(G.CONSOLIDATE_MAX + 1))
-        too_wide = "\n".join("n" * 590 for _ in range(5))
+        seven = "\n".join(f"point {i} [1]" for i in range(G.CONSOLIDATE_MAX + 1))
+        too_wide = "\n".join("n" * 590 + " [1]" for _ in range(5))
         for text, why in (
             ("", "no text"),
             (seven, f"at most {G.CONSOLIDATE_MAX}"),
             ("x" * (G.LESSON_CAP + 1), "over the cap"),
-            ("Seed 3 went badly.", "seed"),
-            ("game b4p_s5 showed it", "seed"),
-            ("M3 died early.", "unit code"),
-            ("Healing Light saved them.", "Healing Light"),
-            ("fine\nM3 died early.", "note 2"),
+            ("Seed 3 went badly. [1]", "seed"),
+            ("game b4p_s5 showed it [1]", "seed"),
+            ("M3 died early. [1]", "unit code"),
+            ("Healing Light saved them. [1]", "Healing Light"),
+            ("fine [1]\nM3 died early. [2]", "note 2"),
+            ("no sources here", "numbers of the notes it comes from"),
+            ("a fine note [99]", "a number the ask did not show"),
             (too_wide, "does not fit"),
         ):
             out = c.lessons_cmd("consolidate " + text)
@@ -490,7 +504,7 @@ class TestCoreDecks(Base):
             self.assertEqual(self.file.read_text(encoding="utf-8"), before, text)
             r = self.events("consolidate")[-1]
             self.assertFalse(r["stored"])
-        self.assertIn("consolidated", c.lessons_cmd("consolidate Now a good one."), "refusals use up nothing")
+        self.assertIn("consolidated", c.lessons_cmd("consolidate Now a good one. [1]"), "refusals use up nothing")
 
     def test_consolidate_before_the_game_is_over(self):
         self.fill()
@@ -505,14 +519,14 @@ class TestCoreDecks(Base):
     def test_the_notes_changed_by_another_connector(self):
         c = self.asked_core()
         live = self.rows()
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["the other seat's merge"], live, None))
-        out = c.lessons_cmd("consolidate mine")
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["the other seat's merge [1]"], live, None))
+        out = c.lessons_cmd("consolidate mine [1]")
         self.assertIn("changed since", out)
         self.assertEqual([e["text"] for e in self.rows()], ["the other seat's merge"])
 
     def test_a_new_game_asks_again(self):
         c = self.asked_core()
-        self.assertIn("consolidated", c.lessons_cmd("consolidate merged"))
+        self.assertIn("consolidated", c.lessons_cmd("consolidate merged [1]"))
         c._reset_plan_state()
         self.assertFalse(c.lessons_asked)
         self.assertFalse(c.lessons_consolidated)
@@ -526,7 +540,7 @@ class TestImportAndDocs(Base):
         src = Path(self.tmp.name) / "n.txt"
         src.write_text("Their swaps decided it.\n", encoding="utf-8")
         G.import_lessons(src, "griza", "polinore")
-        e = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"][0]
+        e = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"][0]
         self.assertEqual((e["my_deck"], e["enemy_deck"], e["source"]), (None, None, "import"))
         self.assertIn(G.MARK_UNRECORDED, G.lessons_text("griza", "polinore", None, GRIZA, POL))
 
@@ -542,13 +556,30 @@ class TestImportAndDocs(Base):
 
 
 def fit_notes(mark: str, n: int = G.CONSOLIDATE_MAX, extra: int = 0) -> list:
-    """n notes that fill LESSONS_SHOWN_CAP exactly when each line carries `mark` (plus `extra` characters over)."""
-    head = len(G._lessons_head("griza", "polinore", 0, n))
-    fixed = len(f"- [{TODAY}] {mark} ") + 1
+    """n notes that fill LESSONS_SHOWN_CAP exactly as `lessons` shows them from the writer's side, each line carrying
+    `mark` (plus `extra` characters over)."""
+    head = len(G._lessons_head("griza", "polinore", 0, n, n, 0))
+    fixed = len(f"- [your side, {TODAY}] {mark} ") + 1
     budget = G.LESSONS_SHOWN_CAP - head - n * fixed + extra
     sizes = [budget // n] * n
     sizes[0] += budget - sum(sizes)
     return [f"n{i} " + "a" * (sz - 3) for i, sz in enumerate(sizes)]
+
+
+def widest_consolidation(n: int = G.CONSOLIDATE_MAX) -> list:
+    """The longest n same-size notes (each with its sources "[1]") check_consolidated still takes."""
+
+    def notes(k):
+        return [f"n{i} " + "a" * k + " [1]" for i in range(n)]
+
+    lo, hi = 1, G.LESSON_CAP
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if G.check_consolidated(notes(mid), None, "griza", "polinore") is None:
+            lo = mid
+        else:
+            hi = mid - 1
+    return notes(lo)
 
 
 LONGEST = max((G.MARK_OTHER, G.MARK_UNRECORDED, G.MARK_NOW_UNKNOWN), key=len)
@@ -562,20 +593,23 @@ class TestFixRoundStore(Base):
         return json.loads(self.file.read_text(encoding="utf-8"))
 
     def test_s1_six_notes_that_pass_the_check_always_show_whole(self):
-        notes = fit_notes(LONGEST)
+        notes = widest_consolidation()
         self.assertEqual(len(notes), 6)
         self.assertIsNone(G.check_consolidated(notes, None, "griza", "polinore"))
         a = entry("a", my_deck=GRIZA, enemy_deck=POL)
         G.add_lesson(a)
         self.assertIsNone(G.consolidate_lessons("griza", "polinore", notes, [a], None))
-        for now in ((None, POL), (GRIZA, POL), (None, None), (AURIC, POL)):
-            text, info = G.lessons_view("griza", "polinore", None, *now)
-            self.assertEqual(info["left"], 0, now)
-            self.assertEqual(len(info["same"]) + len(info["other"]), 6, now)
-            self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP, now)
-        # one character more, or notes sized for the shortest mark: refused
-        self.assertIn("does not fit", G.check_consolidated(fit_notes(LONGEST, extra=1), None, "griza", "polinore"))
-        self.assertIn("does not fit", G.check_consolidated(fit_notes(SHORTEST), None, "griza", "polinore"))
+        # shown from either side, whatever this game's decks, live or not
+        for mine, enemy in (("griza", "polinore"), ("polinore", "griza")):
+            for now in ((None, POL), (GRIZA, POL), (None, None), (AURIC, POL), (POL, GRIZA)):
+                for live in (False, True):
+                    text, info = G.lessons_view(mine, enemy, None, *now, live=live)
+                    self.assertEqual(info["left"], 0, (mine, now))
+                    self.assertEqual(len(info["same"]) + len(info["other"]), 6, (mine, now))
+                    self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP, (mine, now))
+        # one character more: refused
+        wider = [n.replace(" [1]", "a [1]") for n in notes]
+        self.assertIn("does not fit", G.check_consolidated(wider, None, "griza", "polinore"))
 
     def test_s1_no_footer_room_held_when_everything_fits(self):
         rows = [entry(t, TODAY) for t in fit_notes(G.MARK_UNRECORDED)]
@@ -584,18 +618,19 @@ class TestFixRoundStore(Base):
         self.assertEqual(len(text), G.LESSONS_SHOWN_CAP, "exactly the cap, no footer")
 
     def test_s6_exactly_six_accepted_and_seven_refused(self):
-        self.assertIsNone(G.check_consolidated([f"point {i}" for i in range(6)], None, "griza", "polinore"))
-        self.assertIn("at most 6", G.check_consolidated([f"point {i}" for i in range(7)], None, "griza", "polinore"))
+        six = [f"point {i} [1]" for i in range(6)]
+        self.assertIsNone(G.check_consolidated(six, None, "griza", "polinore"))
+        self.assertIn("at most 6", G.check_consolidated([*six, "point 6 [1]"], None, "griza", "polinore"))
 
     def test_s2_import_never_re_adds_an_archived_note(self):
         src = Path(self.tmp.name) / "n.txt"
         src.write_text("Their swaps decided it.\n\nKeep two near the husk.\n", encoding="utf-8")
         G.import_lessons(src, "griza", "polinore")
-        live = self.data()["matchups"]["griza_vs_polinore"]
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["merged"], live, None))
+        live = self.data()["matchups"]["griza~polinore"]
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["merged [1,2]"], live, None))
         rows = G.import_lessons(src, "griza", "polinore")
         self.assertEqual([w for _, w in rows], [G.ALREADY_STORED, G.ALREADY_STORED])
-        self.assertEqual([e["text"] for e in self.data()["matchups"]["griza_vs_polinore"]], ["merged"])
+        self.assertEqual([e["text"] for e in self.data()["matchups"]["griza~polinore"]], ["merged"])
         # another matchup's archive does not count
         rows = G.import_lessons(src, "griza", "auric")
         self.assertEqual([w for _, w in rows], [None, None])
@@ -614,9 +649,9 @@ class TestFixRoundStore(Base):
     def test_s6_the_head_line_count_from_9_to_10(self):
         # eleven notes; the tenth fits only if the head is counted with 9 notes, not 10: it must be left out
         base = [entry(f"n{i:02d} " + "b" * 150, f"2026-12-{20 - i:02d}") for i in range(11)]
-        lines = [G._entry_line(e, G.MARK_UNRECORDED) for e in base]
+        lines = [G._entry_line(e, G.MARK_UNRECORDED, "griza") for e in base]
         reserve = len(G._lessons_footer(11)) + 1
-        used = len(G._lessons_head("griza", "polinore", 0, 10)) + sum(1 + len(ln) for ln in lines[:10]) + reserve
+        used = len(G._lessons_head("griza", "polinore", 0, 10, 10, 0)) + sum(1 + len(ln) for ln in lines[:10]) + reserve
         grow = G.LESSONS_SHOWN_CAP - used + 1  # one character over with the 10-note head
         base[9]["text"] += "c" * grow
         text, info = G.render_lessons("griza", "polinore", base, GRIZA, POL)
@@ -646,7 +681,7 @@ class TestFixRoundStore(Base):
             real(p, {k: v for k, v in data.items() if k != "archive"})
 
         with mock.patch.object(G, "_write_back", drop_archive):
-            self.assertIn("did not keep", G.consolidate_lessons("griza", "polinore", ["x"], [a], None))
+            self.assertIn("did not keep", G.consolidate_lessons("griza", "polinore", ["x [1]"], [a], None))
 
     def test_n1_an_archive_of_non_objects_is_never_overwritten(self):
         raw = json.dumps({"matchups": {}, "archive": ["junk", 3]})
@@ -658,16 +693,16 @@ class TestFixRoundStore(Base):
         a = entry("same text")
         G.add_lesson(a)
         G.add_lesson(dict(a))
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["merged"], [a], None))
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["merged [1]"], [a], None))
         d = self.data()
-        self.assertEqual(sorted(e["text"] for e in d["matchups"]["griza_vs_polinore"]), ["merged", "same text"])
+        self.assertEqual(sorted(e["text"] for e in d["matchups"]["griza~polinore"]), ["merged", "same text"])
         self.assertEqual(len(d["archive"]), 1)
         # both shown: both replaced; three shown when two are stored: changed
         self.file.unlink()
         G.add_lesson(a)
         G.add_lesson(dict(a))
-        self.assertIn("changed since", G.consolidate_lessons("griza", "polinore", ["m"], [a, a, a], None))
-        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["m"], [a, a], None))
+        self.assertIn("changed since", G.consolidate_lessons("griza", "polinore", ["m [1]"], [a, a, a], None))
+        self.assertIsNone(G.consolidate_lessons("griza", "polinore", ["m [1,2]"], [a, a], None))
         self.assertEqual(len(self.data()["archive"]), 2)
 
     def test_n5_one_long_line_is_told_one_note_per_line(self):
@@ -764,7 +799,7 @@ class TestFixRoundCore(TestCoreDecks):
 
     def test_s6_a_write_after_the_consolidation_is_refused(self):
         c = self.asked_core()
-        self.assertIn("consolidated", c.lessons_cmd("consolidate merged one"))
+        self.assertIn("consolidated", c.lessons_cmd("consolidate merged one [1]"))
         rows = self.rows()
         out = c.lessons_cmd("write After merge.")
         self.assertIn("REFUSED", out)
@@ -778,7 +813,7 @@ class TestFixRoundCore(TestCoreDecks):
         c = self.asked_core()
         ask = [a for a in self.events("write") if a.get("asked")][-1]
         self.assertEqual(ask["ask_notes"], 7)
-        self.assertIn("consolidated", c.lessons_cmd("consolidate merged"))
+        self.assertIn("consolidated", c.lessons_cmd("consolidate merged [1]"))
         live = [e["text"] for e in self.rows()]
         self.assertIn("vs another deck", live)
         self.assertNotIn(
@@ -794,7 +829,7 @@ class TestFixRoundCore(TestCoreDecks):
         self.assertIn("6 older notes of these decks stay for a later consolidation", out)
         w = self.events("write")[-1]
         self.assertEqual((w["ask_notes"], w["ask_left"]), (15, 6))
-        self.assertIn("consolidated", c.lessons_cmd("consolidate merged"))
+        self.assertIn("consolidated", c.lessons_cmd("consolidate merged [1]"))
         self.assertEqual(len(self.rows()), 7)
         self.assertEqual(len(json.loads(self.file.read_text(encoding="utf-8"))["archive"]), 15)
 

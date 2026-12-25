@@ -36,8 +36,13 @@ do
     AL.NARRATION = {
         decks = "is studying both decks",
         lessons = "is checking its notes from earlier games",
+        -- (2026-12-24, the plan rework: docs/dev/agent_game_plan.md) the setup plan at the planning step, the game plan
+        -- at the first deploy decision, the round check from round 2 on and an amend
+        setup_write = "is writing its setup plan",
         plan_write = "is writing its game plan",
         plan_read = "is going back to its game plan",
+        plan_check = "is checking its game plan",
+        plan_amend = "is changing its game plan",
         board = "is reading the board",
         attack = "is weighing an attack",
         threats = "is checking what you can do to it",
@@ -51,16 +56,21 @@ do
     ---6.5 s, p90 12 s); and the least seconds a line stays up.
     AL.NARRATION_FRESH_S = 12
     AL.NARRATION_MIN_S = 2
-    ---"is writing its game plan" stays until another key replaces it, plan_done arrives, or this many seconds pass
-    ---(composing the plan takes 10 to 20 s with no command in between).
+    ---"is writing its setup plan" / "is writing its game plan" stays until another key replaces it, the plan is told
+    ---stored (plan_done / plan_stage), or this many seconds pass (composing a plan takes 10 to 20 s with no command in
+    ---between).
     AL.NARRATION_STICKY_S = 90
-    ---The games whose "has its game plan" chat line was said ({ [game_id] = true }): kept across a link's reset
+    AL.NARRATION_STICKY = { setup_write = true, plan_write = true }
+    ---The games whose setup plan was told stored ({ [game_id] = true }; its chat line said, its planning step not
+    ---raised again): kept across a link's reset
     AL.plan_told = {}
+    ---(2026-12-24) The games whose "has its game plan" chat line was said: kept across a link's reset
+    AL.game_plan_told = {}
     ---(2026-12-23) The planning step (docs/dev/agent_bridge.md "The planning step"): the decision type it is raised as,
     ---owned by the agent's seat, before anyone's first prompt; and the fixed heading the prompt bar shows above the
     ---narration for as long as it is up.
     AL.PLAN_STEP = "agent_plan"
-    AL.PLAN_HEADING = "is preparing its game plan, please wait"
+    AL.PLAN_HEADING = "is preparing its setup plan, please wait"
     ---Back-off after a failed request, by consecutive failure.
     AL.BACKOFF_S = { 1, 2, 4, 8, 15, 30 }
     ---Consecutive failures before a paired link reads "lost".
@@ -111,6 +121,8 @@ do
         combos = true,
         husks = true,
         kill_plan = true,
+        -- S293: the facts a plan rule is checked on at a landing (AgentView AB.rule_facts)
+        rule_facts = true,
     }
 
     -- The session token (decision 4): this upvalue only. Specs read it from the request headers they capture.
@@ -3236,7 +3248,8 @@ do
         return text
     end
 
-    ---(2026-12-23) The planning step's heading: "Blue (Agent) is preparing its game plan, please wait".
+    ---(2026-12-23) The planning step's heading: "Blue (Agent) is preparing its setup plan, please wait" (2026-12-24:
+    ---the step is the setup plan's; the game plan is written at the first deploy decision).
     ---@param seat string|nil
     ---@return string
     function AL.planning_heading(seat)
@@ -3277,21 +3290,31 @@ do
     end
 
     ---(2026-12-23) A poll reply's narration: `activity` {key, age_s} (the agent's last command as one fixed key; its
-    ---age when the reply was built) and `plan_done` (all three parts of its plan written). Anything else is ignored.
+    ---age when the reply was built), `plan_done` (the setup plan stored: the planning step ends) and (2026-12-24)
+    ---`plan_stage` ("setup" with plan_done; "game" alone: the game plan stored). A plan_done with no plan_stage is an
+    ---older connector's (its one plan, written at the step): the step ends and the old line "has its game plan." is
+    ---said. An older mod ignores plan_stage. Anything else is ignored.
     ---@param r table
     function AL._note_narration(r)
         local a = r.activity
         if type(a) == "table" and type(a.key) == "string" and type(a.age_s) == "number" then
             AL.activity = { key = a.key, t = AL._narr_clock() - math.max(0, a.age_s) }
         end
+        local stage = (r.plan_stage == "setup" or r.plan_stage == "game") and r.plan_stage or nil
         if r.plan_done == true then
-            -- the plan is written: "is writing its game plan" ends
+            -- the plan is written: "is writing its setup plan" (an older connector's "game plan") ends
+            if AL.activity ~= nil and AL.NARRATION_STICKY[AL.activity.key] then
+                AL.activity = nil
+            end
+            AL._on_plan_done(stage)
+            -- the plan is stored: the planning step ends and the game starts
+            AL._end_planning()
+        end
+        if stage == "game" then
             if AL.activity ~= nil and AL.activity.key == "plan_write" then
                 AL.activity = nil
             end
-            AL._on_plan_done()
-            -- the plan is stored: the planning step ends and the game starts
-            AL._end_planning()
+            AL._on_game_plan()
         end
     end
 
@@ -3360,27 +3383,51 @@ do
         end
     end
 
-    ---(2026-12-23) The agent has its game plan: one chat line, once a game (AL.plan_told outlives a link's reset).
-    function AL._on_plan_done()
+    ---The agent seat's colour ("Blue").
+    ---@return string
+    function AL._colour()
+        return (State and State.players and State.players[AL.SEAT] and State.players[AL.SEAT].color) or "Blue"
+    end
+
+    ---(2026-12-23) The agent's setup plan is stored (plan_done): one chat line, once a game (AL.plan_told outlives a
+    ---link's reset). `stage` nil (an older connector, whose one plan was written at the step): the old line "has its
+    ---game plan.", which also counts as the game plan's line.
+    ---@param stage string|nil
+    function AL._on_plan_done(stage)
         local gid = AL.game_id or ""
         if AL.plan_told[gid] then
             return
         end
         AL.plan_told[gid] = true
-        local colour = (State and State.players and State.players[AL.SEAT] and State.players[AL.SEAT].color) or "Blue"
-        AL._say(colour .. " (Agent) has its game plan.")
+        if stage == nil then
+            AL.game_plan_told[gid] = true
+            AL._say(AL._colour() .. " (Agent) has its game plan.")
+            return
+        end
+        AL._say(AL._colour() .. " (Agent) has its setup plan.")
+    end
+
+    ---(2026-12-24) The agent's game plan is stored (plan_stage "game"): one chat line, once a game (AL.game_plan_told
+    ---outlives a link's reset). Never the planning step's end: only plan_done ends it.
+    function AL._on_game_plan()
+        local gid = AL.game_id or ""
+        if AL.game_plan_told[gid] then
+            return
+        end
+        AL.game_plan_told[gid] = true
+        AL._say(AL._colour() .. " (Agent) has its game plan.")
     end
 
     ---(2026-12-23) The narration's words at time `now`, or nil (the plain line): the agent's activity while it is
-    ---fresh (AL.NARRATION_FRESH_S; plan_write AL.NARRATION_STICKY_S) and its key is known. A line once shown stays
-    ---AL.NARRATION_MIN_S (the plain line too); meanwhile only the latest activity waits (it is read again when the
-    ---time is up).
+    ---fresh (AL.NARRATION_FRESH_S; setup_write and plan_write AL.NARRATION_STICKY_S) and its key is known. A line
+    ---once shown stays AL.NARRATION_MIN_S (the plain line too); meanwhile only the latest activity waits (it is read
+    ---again when the time is up).
     ---@param now number
     ---@return string|nil
     function AL._narration(now)
         local a = AL.activity
         local want = false
-        local limit = (a ~= nil and a.key == "plan_write") and AL.NARRATION_STICKY_S or AL.NARRATION_FRESH_S
+        local limit = (a ~= nil and AL.NARRATION_STICKY[a.key]) and AL.NARRATION_STICKY_S or AL.NARRATION_FRESH_S
         if a ~= nil and AL.NARRATION[a.key] and now - a.t < limit then
             want = a.key
         end
@@ -3419,7 +3466,7 @@ do
         elseif AL.planning_open() then
             -- (2026-12-23 fix round) the planning step: its own words, the same two buttons
             local colour = (State.players and State.players[AL.SEAT] and State.players[AL.SEAT].color) or "Blue"
-            first = colour .. " (Agent) is still preparing its game plan (" .. AL.clock(w) .. ")."
+            first = colour .. " (Agent) is still preparing its setup plan (" .. AL.clock(w) .. ")."
         elseif type(AL.agent_seen_s) == "number" and AL.agent_seen_s >= AL.STUCK_S then
             first = "The agent has not called for " .. AL.clock(AL.agent_seen_s) .. "."
         elseif AL._refused() then

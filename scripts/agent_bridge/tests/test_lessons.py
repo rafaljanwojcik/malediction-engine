@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import lzma
 import os
 import shutil
 import subprocess
@@ -147,15 +148,20 @@ class TestStore(Base):
         data = json.loads(self.file.read_text(encoding="utf-8"))
         self.assertEqual(
             sorted(data["matchups"]),
-            ["auric_vs_vorendal", "griza_vs_auric", "griza_vs_polinore", "sigrith_vs_polinore"],
+            ["auric~griza", "auric~vorendal", "griza~polinore", "polinore~sigrith"],
         )
         text = G.lessons_text("griza", "polinore")
         lines = text.split("\n")
         # no decks known (docs/dev/agent_game_plan.md, "Decks and consolidation"): every note in the second group
-        self.assertTrue(lines[0].startswith("LESSONS for griza vs polinore (0 with these two decks, then 3"), lines[0])
-        self.assertEqual(lines[1], "- [2026-12-21] (deck not recorded) same day later")
-        self.assertEqual(lines[2], "- [2026-12-21, loss 33-40, R7] (deck not recorded) new one")
-        self.assertEqual(lines[3], "- [2026-12-01] (deck not recorded) old one")
+        self.assertTrue(
+            lines[0].startswith(
+                "LESSONS for griza vs polinore (both sides of this matchup; 3 notes: 3 from your side (griza), 0 from the polinore side; 0 with these two decks, then 3"
+            ),
+            lines[0],
+        )
+        self.assertEqual(lines[1], "- [your side, 2026-12-21] (deck not recorded) same day later")
+        self.assertEqual(lines[2], "- [your side, 2026-12-21, loss 33-40, R7] (deck not recorded) new one")
+        self.assertEqual(lines[3], "- [your side, 2026-12-01] (deck not recorded) old one")
         self.assertEqual(len(lines), 4)
         # A6 (owner's spec: per matchup): the other matchups are kept in the file and never shown
         for other in ("griza elsewhere", "someone vs polinore", "unrelated", "AGAINST"):
@@ -170,7 +176,7 @@ class TestStore(Base):
         self.assertIn("lesson 11", text)
         self.assertNotIn("lesson 00", text)
         self.assertIn("lessons not shown", text)
-        self.assertEqual(len(json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]), 12)
+        self.assertEqual(len(json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]), 12)
 
     def test_a_broken_file_is_left_as_it_is(self):
         self.file.write_text("not json", encoding="utf-8")
@@ -218,7 +224,7 @@ class TestCore(Base):
         self.assertIn("REFUSED", c.lessons_cmd("write Healing Light would have saved it."))
         out = c.lessons_cmd("write Twin Flames finished my wounded carriers; keep them out of range.")
         self.assertIn("stored for griza vs polinore", out)
-        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]
         self.assertEqual(len(rows), 1)
         e = rows[0]
         self.assertEqual(
@@ -250,7 +256,7 @@ class TestCore(Base):
     def test_the_material_points_to_lessons(self):
         c = self.core(plan=True)
         first = c.wait_for_turn(1.0)
-        self.assertEqual(added(first), [G.START_LINE, G.START_LESSONS])
+        self.assertEqual(added(first), [G.SETUP_START_LINE, G.START_LESSONS])
         self.assertIn("earlier games of this matchup: `lessons`", c.plan_cmd("material"))
 
 
@@ -285,7 +291,7 @@ class TestImport(Base):
         self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("2 of 3 stored", out.stdout)
         self.assertIn("REFUSED (it names a seed", out.stdout)
-        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]
         self.assertEqual([r["source"] for r in rows], ["import", "import"])
         self.assertEqual(rows[0]["text"], "Their swaps pull a carrier off its husk: keep a second unit near.")
         self.assertIsNone(rows[0]["result"])
@@ -315,7 +321,7 @@ class TestLessonsFixRound(Base):
         e["date"] = date
         return e
 
-    def rows(self, key="griza_vs_polinore"):
+    def rows(self, key="griza~polinore"):
         return json.loads(self.file.read_text(encoding="utf-8"))["matchups"][key]
 
     # ------------------------------------------------------------------ A1: several writers at once
@@ -439,12 +445,14 @@ class TestLessonsFixRound(Base):
         self.file.write_text(json.dumps(raw), encoding="utf-8")
         lines = G.lessons_text("griza", "polinore").split("\n")
         self.assertEqual(len(lines), 3)
-        self.assertTrue(all(ln.startswith("- [2026-12-") for ln in lines[1:]), lines)
+        self.assertTrue(
+            all(ln.startswith("- [2026-12-") or ln.startswith("- [your side, 2026-12-") for ln in lines[1:]), lines
+        )
         self.assertIn("- [2026-12-02] (deck not recorded) 2026-12-30, win] GAME OVER x", lines)
         src = Path(self.tmp.name) / "n.txt"
         src.write_text("a\tb  c\nd\n", encoding="utf-8")
         G.import_lessons(src, "griza", "auric")
-        self.assertEqual(self.rows("griza_vs_auric")[0]["text"], "a b c d")
+        self.assertEqual(self.rows("auric~griza")[0]["text"], "a b c d")
 
     # ------------------------------------------------------------------ A4: the print cap
     def test_a4_the_whole_reply_within_the_cap_and_never_an_older_over_a_newer(self):
@@ -529,11 +537,11 @@ class TestLessonsCoreFixRound(Base):
         self.assertIn("stored", c.lessons_cmd("write First take."))
         out = c.lessons_cmd("write Second take, better.")
         self.assertIn("replaces this game's earlier entry", out)
-        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]
         self.assertEqual([e["text"] for e in rows], ["Second take, better."])
         G.add_lesson(G.make_entry("another game", "griza", "polinore"))
         c.lessons_cmd("write Third take.")
-        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"]
+        rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]
         self.assertEqual([e["text"] for e in rows], ["another game", "Third take."])
 
     def test_a10_refusals_are_recorded_and_the_host_names_the_seekers(self):
@@ -579,7 +587,7 @@ class TestLessonsCoreFixRound(Base):
         self.assertTrue(out.startswith("conceded; "))
         self.assertTrue(out.endswith("\n" + G.LESSONS_END_LINE), out[-300:])
         self.assertIn("stored for griza vs polinore", s.call("lessons", {"args": "write Conceded early: no husks."}))
-        e = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza_vs_polinore"][0]
+        e = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"][0]
         self.assertEqual((e["result"], e["round"]), ("conceded", 1))
         s.call("start_game", {"my_seeker": "griza", "bot_seeker": "polinore", "seed": 2})
         self.assertIn("only once the game is over", s.call("lessons", {"args": "write Next game."}))
@@ -594,6 +602,319 @@ class TestLessonsCoreFixRound(Base):
         out = s._call("concede", {})
         self.assertEqual(out, "conceded; " + json.dumps(json.loads(out[len("conceded; ") :])))
         self.assertNotIn("LESSONS", out)
+
+
+# ---------------------------------------------------------------------------------------------- pooled (2026-12-24)
+# docs/dev/agent_game_plan.md "Both sides of a matchup": new notes under the pair key (auric~sigrith) with their side;
+# the legacy keys (auric_vs_sigrith, sigrith_vs_auric) still read; provenance through consolidation; relic marks; the
+# card check at display; the setup-bid FACT line. Real shapes: an extract of the planeval lessons file (72 plan games).
+POOL = json.loads(lzma.decompress((HERE / "tests" / "fixtures" / "lessons_s293_pool.json.xz").read_bytes()).decode())
+
+
+AURIC_FP = POOL["matchups"]["auric_vs_sigrith"][0]["my_deck"]
+SIGRITH_FP = POOL["matchups"]["auric_vs_sigrith"][0]["enemy_deck"]
+
+
+def no_card_check(text):
+    return [], 0
+
+
+class TestPooled(Base):
+    def setUp(self):
+        super().setUp()
+        self._cc = mock.patch.object(G, "CARD_CHECK", no_card_check)
+        self._cc.start()
+        self.file.write_text(json.dumps({"matchups": POOL["matchups"]}), encoding="utf-8")
+
+    def tearDown(self):
+        self._cc.stop()
+        super().tearDown()
+
+    def data(self):
+        return json.loads(self.file.read_text(encoding="utf-8"))
+
+    def test_keys(self):
+        self.assertEqual(G.pair_key("sigrith", "auric"), "auric~sigrith")
+        self.assertEqual(G.pair_key("auric", "sigrith"), "auric~sigrith")
+        self.assertEqual(G.read_keys("auric", "sigrith"), ["auric~sigrith", "auric_vs_sigrith", "sigrith_vs_auric"])
+        self.assertEqual(G.read_keys("griza", "griza"), ["griza~griza", "griza_vs_griza"])
+
+    def test_both_legacy_keys_read_with_their_sides(self):
+        for mine, enemy in (("auric", "sigrith"), ("sigrith", "auric")):
+            rows, why = G.matchup_rows(mine, enemy)
+            self.assertIsNone(why)
+            self.assertEqual(len(rows), 14)
+            self.assertEqual(sorted({G.side_of(e) for e in rows}), ["auric", "sigrith"])
+            text, info = G.lessons_view(mine, enemy)
+            lines = text.split("\n")
+            # fix round (review content #5): the cap cuts this matchup (14 notes): the consolidated notes first, the
+            # reader's own side first, so the seat keeps its own side's consolidated notes (as before pooling: 2 of
+            # its 6 were shown then)
+            n = {"auric": 6, "sigrith": 5}[mine]
+            self.assertTrue(
+                lines[0].startswith(
+                    f"LESSONS for {mine} vs {enemy} (both sides of this matchup; {n} notes: {n} from your side ({mine}), "
+                    f"0 from the {enemy} side;"
+                ),
+                lines[0],
+            )
+            for ln in lines[1 : n + 1]:
+                self.assertTrue(ln.startswith("- [your side, 2026-12-24, consolidated: "), ln)
+            self.assertEqual(info["pair"], "auric~sigrith")
+            self.assertEqual(info["sides"], {mine: n})
+            self.assertEqual(info["left"], 14 - n)
+            self.assertEqual(info["in_file"], 14)
+            self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP)
+        # the old consolidated notes have no counts
+        self.assertIn("consolidated: results not recorded]", G.lessons_text("auric", "sigrith"))
+        # the file was never rewritten for this
+        self.assertEqual(self.data()["matchups"], POOL["matchups"])
+
+    def test_a_new_note_goes_under_the_pair_key(self):
+        e = G.make_entry("Their Knight blocks the husk.", "auric", "sigrith", result="loss", opponent="agent")
+        self.assertIsNone(G.add_lesson(e))
+        d = self.data()
+        self.assertEqual(d["matchups"]["auric~sigrith"], [e])
+        self.assertEqual(d["matchups"]["auric_vs_sigrith"], POOL["matchups"]["auric_vs_sigrith"])
+        self.assertEqual((e["side"], e["opponent"]), ("auric", "agent"))
+        # shown to both sides; marked (vs an agent) only in a live game
+        self.assertIn(
+            "[your side, ", next(ln for ln in G.lessons_text("auric", "sigrith").split("\n") if "Knight" in ln)
+        )
+        # (the pooled file's cap puts the reader's own consolidated notes first: the mark is read with this note alone)
+        self.file.write_text(json.dumps({"matchups": {"auric~sigrith": [e]}}), encoding="utf-8")
+        her = G.lessons_text("sigrith", "auric", live=True).split("\n")
+        self.assertIn("- [auric side, ", next(ln for ln in her if "Knight blocks" in ln))
+        self.assertIn(G.VS_AGENT + " Their Knight blocks", next(ln for ln in her if "Knight blocks" in ln))
+        self.assertNotIn(G.VS_AGENT, G.lessons_text("sigrith", "auric"))
+        # a second write in the same game replaces it (the pair key)
+        e2 = G.make_entry("Rewritten.", "auric", "sigrith")
+        self.assertIsNone(G.add_lesson(e2, replace=e))
+        self.assertEqual(self.data()["matchups"]["auric~sigrith"], [e2])
+
+    def test_under_the_cap_both_sides_alternate(self):
+        # nothing cut: the order is the date's, the two sides alternating, the reader's own side first
+        rows = POOL["matchups"]["auric_vs_sigrith"][:2] + POOL["matchups"]["sigrith_vs_auric"][:2]
+        self.file.write_text(json.dumps({"matchups": {"auric_vs_sigrith": rows[:2], "sigrith_vs_auric": rows[2:]}}))
+        lines = G.lessons_text("auric", "sigrith").split("\n")
+        self.assertTrue(lines[1].startswith("- [your side, 2026-12-24, "), lines[1])
+        self.assertTrue(lines[2].startswith("- [sigrith side, 2026-12-24, "), lines[2])
+
+    def test_the_cut_keeps_consolidated_notes_before_game_notes(self):
+        game = G.make_entry("Their Knight blocks the husk.", "auric", "sigrith", result="loss")
+        rows = [*POOL["matchups"]["auric_vs_sigrith"], game]
+        text, info = G.render_lessons("auric", "sigrith", rows)
+        self.assertGreater(info["left"], 0, "PRECONDITION: the cap cuts")
+        shown = [ln for ln in text.split("\n") if ln.startswith("- [")]
+        kinds = ["consolidated: " in ln for ln in shown]
+        self.assertEqual(kinds, sorted(kinds, reverse=True), "every consolidated note before any game note")
+        self.assertTrue(kinds[0], "the newest note (a game note) no longer comes first")
+
+    def test_the_relic_mark_on_the_fang_note(self):
+        rows, _ = G.matchup_rows("londriel", "polinore")
+        fang = next(e for e in rows if "Fang of the Damned" in e["text"])
+        line = G._entry_line(fang, None, "londriel")
+        self.assertIn("push it forward with Fang of the Damned (relic: only if claimed) (2 attacks)", line)
+        self.assertEqual(line.count(G.RELIC_MARK), 1, "the first mention only")
+        self.assertNotIn(G.RELIC_MARK, fang["text"], "the stored text is unchanged")
+        ring = next(e for e in rows if "Ring of Time" in e["text"])
+        self.assertIn("Ring of Time (relic: only if claimed) Spell Recall", G._entry_line(ring, None, "londriel"))
+        self.assertEqual(G.relic_marked("Tear of Gold on a Spirit"), "Tear of Gold on a Spirit", "not a relic")
+
+    def test_the_bid_fact_line(self):
+        rows, _ = G.matchup_rows("londriel", "polinore")
+        text = G.render_lessons("londriel", "polinore", rows)[0]
+        self.assertIn("winning the corner bid", text)
+        self.assertIn("\n" + G.BID_FACT, text)
+        self.assertEqual(G.BID_FACT, "FACT: setup-bid winners won 35 of 72 recorded agent games.")
+        quiet = [e for e in rows if not G.BID_NOTE_RX.search(e["text"])]
+        self.assertTrue(quiet)
+        self.assertNotIn("FACT:", G.render_lessons("londriel", "polinore", quiet)[0])
+        sig = next(e for e in POOL["matchups"]["sigrith_vs_auric"] if "setup bid" in e["text"])
+        self.assertIn(G.BID_FACT, G.render_lessons("sigrith", "auric", [sig])[0])
+
+    def test_a_note_with_a_wrong_card_fact_is_hidden_at_display(self):
+        def riposte(text):
+            return (["Armored Revenant has no Riposte"], 1) if "Riposte" in text else ([], 0)
+
+        with mock.patch.object(G, "CARD_CHECK", riposte):
+            rows, _ = G.matchup_rows("auric", "sigrith")
+            text, info = G.render_lessons("auric", "sigrith", rows)
+            self.assertNotIn("Riposte", text)
+            self.assertEqual(info["hidden"], 1)
+            self.assertEqual(text.split("\n")[-1], "(+1 not shown: a card fact in it is wrong)")
+            self.assertLessEqual(len(text), G.LESSONS_SHOWN_CAP)
+            # and refused at a write, with the claim named
+            self.assertEqual(
+                G.check_lesson("Armored Revenant (Counterattack + Riposte) hits back.", None),
+                "Armored Revenant has no Riposte",
+            )
+        self.assertIn("Riposte", json.dumps(self.data()), "nothing stored is changed")
+
+    def test_with_the_real_card_facts(self):
+        if G._card_facts_module() is None:
+            self.skipTest("card_facts.py is not installed here")
+        with mock.patch.object(G, "CARD_CHECK", None):
+            why = G.check_lesson(
+                "Armored Revenant (Counterattack + Riposte) retaliates on every hit or graze: attack it only with "
+                "ranged units.",
+                None,
+            )
+            self.assertIsNotNone(why)
+            self.assertIn("Riposte", why)
+            rows, _ = G.matchup_rows("auric", "sigrith")
+            text, info = G.render_lessons("auric", "sigrith", rows)
+            self.assertGreaterEqual(info["hidden"], 1)
+            self.assertNotIn("Riposte", text)
+            self.assertIn("not shown: a card fact in", text)
+
+    def test_the_checked_count(self):
+        with mock.patch.object(G, "CARD_CHECK", lambda t: ([], 3)):
+            self.assertEqual(G.lesson_checked("x"), 3)
+        self.assertEqual(G.checked_line(3), "checked 3 card facts; the rest is not checkable here")
+        e = G.make_entry("x", "auric", "sigrith", checked=3)
+        self.assertEqual(e["checked"], 3)
+
+        def broken(text):
+            raise ValueError("bad checker")
+
+        with mock.patch.object(G, "CARD_CHECK", broken):
+            self.assertEqual(G.card_check("x"), ([], 0), "a broken checker never blocks a note")
+
+
+class TestPooledConsolidation(Base):
+    def setUp(self):
+        super().setUp()
+        self._cc = mock.patch.object(G, "CARD_CHECK", no_card_check)
+        self._cc.start()
+
+    def tearDown(self):
+        self._cc.stop()
+        super().tearDown()
+
+    def data(self):
+        return json.loads(self.file.read_text(encoding="utf-8"))
+
+    def test_the_ask_numbers_the_notes_with_side_and_result(self):
+        self.file.write_text(json.dumps({"matchups": POOL["matchups"]}), encoding="utf-8")
+        rows, _ = G.matchup_rows("auric", "sigrith")
+        self.assertEqual(G.ask_text("auric", "sigrith", rows)[1], [], "this game's decks not known: none to merge")
+        self.assertEqual(SIGRITH_FP, POOL["matchups"]["sigrith_vs_auric"][0]["my_deck"])
+        text, shown, left = G.ask_text("auric", "sigrith", rows, AURIC_FP, SIGRITH_FP)
+        lines = text.split("\n")
+        self.assertIn("each ending with the numbers of the notes it comes from, as [1,3]", lines[0])
+        self.assertTrue(lines[1].startswith("- [1] [your side, 2026-12-24, loss 5-52, R5] "), lines[1])
+        self.assertTrue(lines[2].startswith("- [2] [sigrith side, 2026-12-24, win 40-15, R5] "), lines[2])
+        self.assertEqual(len(shown), 14)
+        self.assertEqual(left, 0)
+
+    def test_sources_counts_and_refusals(self):
+        self.file.write_text(json.dumps({"matchups": POOL["matchups"]}), encoding="utf-8")
+        rows, _ = G.matchup_rows("auric", "sigrith")
+        _, shown, _ = G.ask_text("auric", "sigrith", rows, AURIC_FP, SIGRITH_FP)
+        # refused: a line without sources, a number the ask did not show
+        self.assertIn(
+            "note 1: it does not end with the numbers of the notes it comes from",
+            G.check_consolidated(["Stay together."], None, "auric", "sigrith", shown),
+        )
+        self.assertIn(
+            "note 2: [15] names a number the ask did not show (1 to 14)",
+            G.check_consolidated(["Stay together. [1,3]", "Kill Sigrith. [15]"], None, "auric", "sigrith", shown),
+        )
+        notes = ["Stay together near the husk. [1,2]", "Old notes say the corner matters. [3,4]"]
+        self.assertIsNone(G.check_consolidated(notes, None, "auric", "sigrith", shown))
+        before = self.data()
+        self.assertIsNone(G.consolidate_lessons("auric", "sigrith", notes, shown, None, opponent="agent"))
+        d = self.data()
+        new = {e["text"]: e for e in d["matchups"]["auric~sigrith"]}
+        a = new["Stay together near the husk."]
+        self.assertEqual(a["games"], 2)
+        self.assertEqual(a["results"], {"win": 1, "loss": 1, "draw": 0, "unknown": 0})
+        self.assertEqual(a["sides"], {"auric": 1, "sigrith": 1})
+        self.assertEqual(a["by_side"]["auric"]["loss"], 1)
+        self.assertEqual(a["by_side"]["sigrith"]["win"], 1)
+        self.assertEqual(
+            a["sources"],
+            [
+                {"date": "2026-12-24", "side": "auric", "result": "loss"},
+                {"date": "2026-12-24", "side": "sigrith", "result": "win"},
+            ],
+        )
+        self.assertEqual((a["side"], a["opponent"], a["source"]), ("auric", "agent", "consolidated"))
+        b = new["Old notes say the corner matters."]
+        self.assertEqual((b["games"], b["unrecorded"]), (0, 2), "two old consolidated sources: no counts known")
+        # every note the ask showed is replaced (the sources say where each new line came from): they left both
+        # legacy keys and went to the archive, each with the key it was under
+        self.assertEqual(d["matchups"]["auric_vs_sigrith"] + d["matchups"]["sigrith_vs_auric"], [])
+        self.assertEqual(
+            sorted(x["matchup"] for x in d["archive"]), ["auric_vs_sigrith"] * 7 + ["sigrith_vs_auric"] * 7
+        )
+        self.assertEqual(
+            [e["text"] for e in d["matchups"]["auric~sigrith"]], [n.rsplit(" [", 1)[0] for n in notes][::-1]
+        )
+        self.assertEqual(len(before["matchups"]["auric_vs_sigrith"]), 7)
+        # shown with its provenance
+        line = G._entry_line(a, None, "sigrith")
+        self.assertIn("[auric side, ", line)
+        self.assertIn("consolidated: 2 games, 0-1, auric side; 1-0, sigrith side]", line)
+
+    def test_counts_summed_through_a_consolidated_source(self):
+        games = [
+            G.make_entry(f"game note {i}", "auric", "sigrith", result=r) for i, r in enumerate(("loss", "loss", "win"))
+        ]
+        for i, e in enumerate(games):
+            e["date"] = f"2026-12-2{i}"
+            G.add_lesson(e)
+        self.assertIsNone(G.consolidate_lessons("auric", "sigrith", ["first merge [1,2,3]"], games, None))
+        first = next(e for e in self.data()["matchups"]["auric~sigrith"] if e["text"] == "first merge")
+        self.assertEqual((first["games"], first["results"]["loss"], first["results"]["win"]), (3, 2, 1))
+        later = G.make_entry("her note", "sigrith", "auric", result="win")
+        G.add_lesson(later)
+        self.assertIsNone(G.consolidate_lessons("auric", "sigrith", ["second merge [1,2]"], [first, later], None))
+        second = next(e for e in self.data()["matchups"]["auric~sigrith"] if e["text"] == "second merge")
+        self.assertEqual(second["games"], 4)
+        self.assertEqual(second["results"], {"win": 2, "loss": 2, "draw": 0, "unknown": 0})
+        self.assertEqual(second["sides"], {"auric": 3, "sigrith": 1})
+        self.assertEqual(second["by_side"]["auric"], {"win": 1, "loss": 2, "draw": 0, "unknown": 0})
+        self.assertIn("consolidated: 4 games, 1-2, auric side; 1-0, sigrith side", G._entry_line(second, None, "auric"))
+        only_auric = {**second, "date": "2026-12-24", "by_side": {"auric": {"win": 0, "loss": 4}}, "games": 4}
+        self.assertIn(
+            "[your side, 2026-12-24, consolidated: 4 games, 0-4, auric side]", G._entry_line(only_auric, None, "auric")
+        )
+
+    def test_a_consolidation_without_sources_is_refused_by_the_store(self):
+        a = G.make_entry("a", "auric", "sigrith")
+        G.add_lesson(a)
+        before = self.file.read_text(encoding="utf-8")
+        self.assertIn("numbers of the notes", G.consolidate_lessons("auric", "sigrith", ["merged"], [a], None))
+        self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
+
+class TestLessonsHelp(Base):
+    def test_lessons_help_is_the_whole_text(self):
+        # fix round (review lifecycle #4): the handbook's lessons section is short; `lessons help` has it all
+        os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+        c = Core(Fake0())
+        self.assertEqual(c.lessons_cmd("help"), G.LESSONS_HELP.strip())
+        self.assertIn("lessons consolidate <text>", c.lessons_cmd("help"))
+        self.assertIn("`lessons help`", c.lessons_cmd("frobnicate"))
+
+
+class TestAskHidesWhatTheViewHides(Base):
+    """Fix round (review content #3): the consolidation ask lists only the notes `lessons` shows: a note whose card
+    fact is wrong (the real card check) is in neither. The note is the planeval file's (Armored Revenant has no
+    Counterattack)."""
+
+    def test_the_hidden_note_is_not_asked_for(self):
+        rows = [*POOL["matchups"]["auric_vs_sigrith"], *POOL["matchups"]["sigrith_vs_auric"]]
+        bad = [e for e in rows if "Counterattack + Riposte" in e["text"]]
+        self.assertEqual(len(bad), 1, "PRECONDITION: the note is in the extract")
+        self.assertTrue(G.card_check(bad[0]["text"])[0], "PRECONDITION: the card check refuses it")
+        _text, info = G.render_lessons("auric", "sigrith", rows, AURIC_FP, SIGRITH_FP)
+        self.assertGreaterEqual(info["hidden"], 1)
+        ask = G.ask_text("auric", "sigrith", rows, AURIC_FP, SIGRITH_FP)[0]
+        self.assertNotIn("Counterattack + Riposte", ask)
+        self.assertNotIn(bad[0], [e for _i, e in G._ask_rows(rows, AURIC_FP, SIGRITH_FP, "auric")])
 
 
 if __name__ == "__main__":

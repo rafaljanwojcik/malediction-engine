@@ -131,6 +131,7 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   attackers in order, cumulative kill chance; not counted: heals, absorbs, Overwatch, free hits, enemy swifts;
   "ONLY AFTER step k": that step's unit must move first). `odds` and `kill-plan` show Protection absorbers and
   Tempest Scepter's line.
+- Your Seeker's sheet is shown once at your first decision; `combos sheet` shows it again.
 - Unit lines: rank tags, traits, `pow h7/g3/c10` (POW on a hit / graze / natural-20 crit, before modifiers and
   reductions), a relic's text, `defeat:` (what its defeat scores). No attack misses: a roll under DEF is a graze;
   a natural 1 deals 1 plus named bonus damage (Smite's +5).
@@ -196,7 +197,7 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
 - Bids (rules, Bidding Mechanic): each bidder places one card face-down, highest cost wins, and EVERY bid card is
   banished, win or lose (a bid always costs its card). Initiative bids: `pass` keeps your card; an unopposed bid
   wins; a tie goes to the challenger (the holder loses initiative and its card). The setup bid has no pass (rules
-  3.7): a tie is a die roll; the winner chooses the deployment zone OR round 1's initiative.
+  3.7): a tie is a die roll; the winner picks the corner or round-1 initiative and the other seat gets the other.
 - Reinforcements (round 2+) deploy within 1" (in line of effect) of your unengaged unit that was on the board in an
   earlier round; otherwise in your zone.
 - Hazardous terrain: entering or crossing costs 3, as starting on it does, once per piece per activation (FAQ p21).

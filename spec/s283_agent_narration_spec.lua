@@ -268,8 +268,12 @@ describe("S283 -- the table narrates what the agent is doing", function()
         local want = {
             decks = "is studying both decks",
             lessons = "is checking its notes from earlier games",
+            -- (2026-12-24, S293) the plan rework's keys
+            setup_write = "is writing its setup plan",
             plan_write = "is writing its game plan",
             plan_read = "is going back to its game plan",
+            plan_check = "is checking its game plan",
+            plan_amend = "is changing its game plan",
             board = "is reading the board",
             attack = "is weighing an attack",
             threats = "is checking what you can do to it",

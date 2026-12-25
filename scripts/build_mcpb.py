@@ -62,6 +62,10 @@ SERVER_FILES = (
     "scripts/agent_bridge/COMBOS.json",
     # the game plan and the lessons (docs/dev/agent_game_plan.md; core loads it when a switch is on)
     "scripts/agent_bridge/game_plan.py",
+    # (2026-12-24, the plan rework) the plan's rules (core loads them) and the card facts the plan and the lessons
+    # check (game_plan loads them)
+    "scripts/agent_bridge/plan_rules.py",
+    "scripts/agent_bridge/card_facts.py",
     # the mirror's host (build_lua.MIRROR_EXTRA) and the harness's bridge chunk
     "scripts/agent_bridge/mirror_host.lua",
     "scripts/agent_bridge/bridge.lua",

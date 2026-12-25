@@ -52,5 +52,62 @@ class TestLateClaimEventBelongsToItsView(unittest.TestCase):
         self.assertTrue(led["reconciles"])
 
 
+class TestLegacyRecordsGiveNoneForTheNewMeasures(unittest.TestCase):
+    """The S292 fixtures (no trail): the plan measures are None, the old measures as before."""
+
+    def test_none(self):
+        for name in ("000_player2", "002_player1", "005_player2", "012_player2"):
+            m = MG.mine(FIX / f"mine_s292_{name}.json.xz")
+            self.assertIsNone(m["play"]["plan_format"], name)
+            for k in MG.PLAN_PLAY_KEYS:
+                self.assertIsNone(m["play"][k], (name, k))
+                if k in m["scalars"]:
+                    self.assertIsNone(m["scalars"][k], (name, k))
+            self.assertIsNone(m["setup"]["bid_over_plan_cap"], name)
+            self.assertTrue(m["ledger"]["reconciles"], name)
+
+
+def _005(drop_final: bool = False) -> list:
+    """005 (Sigrith on player1, Auric on player2; Red won 63-3 by relic dominance in R6), both seats. `drop_final`:
+    player2's record without the game-over decision's events, the shape the recap measured (C §7: the winner's last
+    two claims, +20, booked as `other`)."""
+    r1 = MG.load(FIX / "mine_s292_005_player1.json.xz")
+    r2 = MG.load(FIX / "mine_s292_005_player2.json.xz")
+    r2["name"] = r1["name"]  # the older fixture was packed under its fixture name; the game is one folder
+    if drop_final:
+        r2["entries"] = [
+            e
+            for e in r2["entries"]
+            if not (e[0] == "decision" and isinstance(e[2], dict) and e[2].get("status") == "over")
+        ]
+    return [MG.mine(r1), MG.mine(r2)]
+
+
+class TestOpponentTotalsFromTheOtherSeat(unittest.TestCase):
+    def test_005_the_missing_20_is_restored(self):
+        p1, p2 = _005(drop_final=True)
+        self.assertEqual(p2["ledger"]["check"]["opp"]["other"], 20, "the recap's shape")
+        self.assertEqual(p2["scalars"]["opp_husk_reclaims"], 0)
+        MG.cross_fill([p1, p2])
+        self.assertEqual(p2["scalars"]["opp_husk_reclaims"], 20)
+        self.assertEqual(p2["scalars"]["opp_husk_reclaims"], p1["scalars"]["me_husk_reclaims"])
+        self.assertEqual(p2["opp_own_record"]["opp_husk_reclaims"], 0)
+        self.assertEqual(p2["opp_source"], "other seat")
+
+    def test_each_seat_takes_the_others_own_figures(self):
+        p1, p2 = _005()
+        MG.cross_fill([p1, p2])
+        for me, other in ((p1, p2), (p2, p1)):
+            for k, src in MG.OPP_FROM_OTHER.items():
+                self.assertEqual(me["scalars"][k], other["scalars"][src], k)
+        self.assertEqual(p2["setup"]["r1_claims_opp"], p1["scalars"]["r1_claims_me"])
+
+    def test_one_seat_alone_is_left_as_it_is(self):
+        p1, p2 = _005(drop_final=True)
+        MG.cross_fill([p2])
+        self.assertEqual(p2["scalars"]["opp_husk_reclaims"], 0)
+        self.assertNotIn("opp_source", p2)
+
+
 if __name__ == "__main__":
     unittest.main()
