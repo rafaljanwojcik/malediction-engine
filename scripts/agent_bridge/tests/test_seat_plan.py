@@ -29,12 +29,13 @@ import two_seats as T  # noqa: E402
 from core import Core  # noqa: E402
 from session import Session  # noqa: E402
 from test_core import Fake  # noqa: E402
-from test_game_plan import ENV, clean_env, deck30  # noqa: E402
+from test_game_plan import ENV, clean_env  # noqa: E402
 
 LUA = shutil.which("lua")
 OFF = {"game_plan": False, "lessons": False}
 PLAN = {"game_plan": True, "lessons": False}
 BOTH = {"game_plan": True, "lessons": True}
+NOTES = {"game_plan": False, "lessons": True}  # S298: the notes arm
 HDR = {"Content-Type": "application/json", "Host": "127.0.0.1:8765"}
 TOKENS = {"player1": "tok1", "player2": "tok2"}
 
@@ -72,26 +73,19 @@ class TestSeatSwitches(EnvCase):
     def test_the_defaults(self):
         # --game-plan-seat defaults to both with --game-plan, else none
         self.assertEqual(T.seat_switches(True, True, False, None, "p2"), {"player1": PLAN, "player2": BOTH})
-        with self.assertRaises(ValueError):
-            T.seat_switches(True, False, False, None, "p2")
+        # S298: the lessons without the plan are the notes arm, accepted
+        self.assertEqual(T.seat_switches(True, False, False, None, "p2"), {"player1": OFF, "player2": NOTES})
         # --lessons-seat defaults to the plan's seats with --lessons, else none
         self.assertEqual(T.seat_switches(True, True, True, "p2"), {"player1": OFF, "player2": BOTH})
         self.assertEqual(T.seat_switches(True, True, False, "p2"), {"player1": OFF, "player2": PLAN})
         self.assertEqual(T.seat_switches(True, False, False, "p1", "p1"), {"player1": BOTH, "player2": OFF})
         self.assertEqual(T.seat_switches(True, False, False, "both", "p1"), {"player1": BOTH, "player2": PLAN})
 
-    def test_lessons_on_a_seat_without_the_plan_are_refused(self):
-        with self.assertRaises(ValueError) as e:
-            T.seat_switches(True, False, False, "p1", "p2")
-        self.assertEqual(
-            str(e.exception),
-            "--lessons-seat p2: player2 has no game plan (--game-plan-seat p1); lessons go only to a seat with the "
-            "game plan",
-        )
-        with self.assertRaisesRegex(ValueError, "player1 and player2 have no game plan"):
-            T.seat_switches(True, False, False, "none", "both")
-        with self.assertRaisesRegex(ValueError, "player2 has no game plan"):
-            T.seat_switches(True, False, False, "p1", "both")
+    def test_lessons_on_a_seat_without_the_plan_are_the_notes_arm(self):
+        # S298 (was: refused): a seat may have the lessons (the mined notes, the threat list) without the plan
+        self.assertEqual(T.seat_switches(True, False, False, "p1", "p2"), {"player1": PLAN, "player2": NOTES})
+        self.assertEqual(T.seat_switches(True, False, False, "none", "both"), {"player1": NOTES, "player2": NOTES})
+        self.assertEqual(T.seat_switches(True, False, False, "p1", "both"), {"player1": BOTH, "player2": NOTES})
 
     def test_only_two_seats_and_known_words(self):
         with self.assertRaisesRegex(ValueError, "for a two-agent game: add --two-seats"):
@@ -132,11 +126,6 @@ class TestServeArguments(EnvCase):
                 (
                     ("--game-plan-seat", "p1"),
                     "--game-plan-seat and --lessons-seat are for a two-agent game: add --two-seats",
-                ),
-                (
-                    ("--two-seats", "--game-plan-seat", "p1", "--lessons-seat", "p2"),
-                    "--lessons-seat p2: player2 has no game plan (--game-plan-seat p1); lessons go only to a seat with "
-                    "the game plan",
                 ),
             ):
                 with self.assertRaises(SystemExit) as e:
@@ -438,19 +427,20 @@ class TestTwoHosts(unittest.TestCase):
     def test_player1_has_the_plan_and_the_lessons(self):
         on, off = self.got["p1"], self.got["off"]
         self.assertIn(G.SETUP_START_LINE, on["p1_wait"])
-        self.assertIn(G.START_LESSONS, on["p1_wait"])
+        self.assertNotIn(G.START_LESSONS, on["p1_wait"])  # S298: no pointer to the old file; no notes file here
         self.assertNotIn(G.SETUP_START_LINE, off["p1_wait"])
         self.assertIn("YOUR DECK: Griza", on["p1_material"])
         self.assertEqual(off["p1_material"], "refused: unknown function 'plan'")
         self.assertIn("## Your game plan", on["p1_handbook"])
-        self.assertIn("`lessons`", on["p1_handbook"])
+        self.assertIn("`lessons help`", on["p1_handbook"])
         self.assertNotIn("## Your game plan", off["p1_handbook"])
         self.assertIn('"game_plan"', on["p1_stop"])
         self.assertIn(G.LESSONS_END_LINE, on["p1_stop"])
 
     def test_the_record_says_which_seat_had_what(self):
         on, off = self.got["p1"], self.got["off"]
-        sw = {"player1": BOTH, "player2": OFF}
+        # S298: the record names each seat's measurement arm beside its switches
+        sw = {"player1": {**BOTH, "arm": "plan"}, "player2": {**OFF, "arm": "control"}}
         for seat in ("player1", "player2"):
             first = on["trail1" if seat == "player1" else "trail2"][0]
             self.assertEqual(
@@ -499,18 +489,16 @@ class TestMirrorLessons(unittest.TestCase):
                 self.assertTrue(conceded.startswith("conceded; "), conceded[:80])
                 self.assertIn(G.LESSONS_END_LINE, conceded)
                 out = h.call("player1", "lessons", {"args": "write The mirror turned on who claimed the first husk."})
-                self.assertIn("stored for griza vs griza", out)
-                self.assertIn("griza vs griza", h.call("player1", "lessons", {"args": ""}))
+                # S298: the live write is a game report, kept in the game folder, never in the old shared file
+                self.assertIn("report stored", out)
+                self.assertNotIn("first husk", h.call("player1", "lessons", {"args": ""}))
             finally:
                 h.close()
-            data = json.loads(lessons.read_text(encoding="utf-8"))
-            # (2026-12-24) the pooled key of both sides: the two Seeker keys sorted, joined by "~"
-            self.assertEqual(list(data["matchups"]), ["griza~griza"])
-            e = data["matchups"]["griza~griza"][0]
-            fp = G.deck_fingerprint(deck30("griza"))
-            self.assertEqual((e["my_seeker"], e["enemy_seeker"], e["result"]), ("griza", "griza", "conceded"))
-            self.assertEqual(e["my_deck"], fp, "the seat's own starting list")
-            self.assertEqual(e["enemy_deck"], fp, "the enemy's public list: both sides known")
+            self.assertFalse(lessons.exists(), "the old shared file is neither read nor written")
+            reports = list(Path(tmp).rglob("game_reports.txt"))
+            self.assertEqual(len(reports), 1)
+            self.assertIn("The mirror turned on who claimed the first husk.", reports[0].read_text(encoding="utf-8"))
+            self.assertIn("griza vs griza", reports[0].read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(LUA, "SKIPPED: no `lua` on PATH, the real two-seat games did not run")
@@ -540,7 +528,7 @@ class TestHandbookAfterStop(unittest.TestCase):
                     "lessons",
                     ("--game-plan-seat", "p1", "--lessons-seat", "p1", "--lessons-file", lf),
                     ("--game-plan", "--lessons", "--lessons-file", lf),
-                    "`lessons`",
+                    "`lessons help`",  # S298: the notes section names its lookups
                 ),
             ):
                 b_seat, a_seat = self.stopped_handbooks(*seat_args, tmp=tmp, name=f"{tag}_seat")

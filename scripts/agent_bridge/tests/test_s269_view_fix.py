@@ -66,7 +66,7 @@ class TestQuietCarrierHits(unittest.TestCase):
         o = Orders()
         code, note = o.apply(swift_window(1, self.ROWS))
         self.assertEqual(code, "2")
-        self.assertIn("after your carrier was damaged: M3 (-3: an attack by E2)", note)
+        self.assertIn("after your carrier was damaged: M3 lost 3 hp (an attack by E2)", note)
         self.assertNotIn("the enemy's step", note)
         # the same decision read again (the console rebuilds its view on every poll): the same note
         self.assertEqual(o.apply(swift_window(1, self.ROWS))[1], note)
@@ -74,12 +74,12 @@ class TestQuietCarrierHits(unittest.TestCase):
         self.assertEqual(o.apply(swift_window(2, self.ROWS)), ("2", None))
         # a new hit: only it
         rows2 = self.ROWS + [{"seq": 9, "unit": "M3", "amount": 3}]
-        self.assertIn("M3 (-3)", o.apply(swift_window(3, rows2))[1])
+        self.assertIn("M3 lost 3 hp", o.apply(swift_window(3, rows2))[1])
 
     def test_self_inflicted_damage_is_not_the_enemys_step(self):
         o = Orders()
         note = o.apply(swift_window(1, [{"seq": 1, "unit": "M3", "amount": 3}]))[1]
-        self.assertIn("after your carrier was damaged: M3 (-3)", note)
+        self.assertIn("after your carrier was damaged: M3 lost 3 hp", note)
         self.assertNotIn("enemy", note)
 
     def test_a_restarted_record_is_named_again(self):
@@ -87,12 +87,12 @@ class TestQuietCarrierHits(unittest.TestCase):
         o = Orders()
         o.apply(swift_window(1, [{"seq": 5, "unit": "M3", "amount": 3, "source": "a spell"}]))
         note = o.apply(swift_window(2, [{"seq": 1, "unit": "M4", "amount": 2}]))[1]
-        self.assertIn("M4 (-2)", str(note))
+        self.assertIn("M4 lost 2 hp", str(note))
         # and a number seen before, restarted, on the same unit and amount in the same round
         o2 = Orders()
         o2.apply(swift_window(1, [{"seq": 1, "unit": "M3", "amount": 3}, {"seq": 2, "unit": "M3", "amount": 1}]))
         note2 = o2.apply(swift_window(2, [{"seq": 1, "unit": "M3", "amount": 3}]))[1]
-        self.assertIn("M3 (-3)", str(note2))
+        self.assertIn("M3 lost 3 hp", str(note2))
 
     def test_a_restart_past_the_old_numbers_is_named_whole(self):
         """After a reload, more hits than before came before the first window (no number went backwards): each row is
@@ -100,7 +100,7 @@ class TestQuietCarrierHits(unittest.TestCase):
         o = Orders()
         o.apply(swift_window(1, [{"seq": i, "unit": "M3", "amount": 1} for i in range(1, 6)]))
         note = o.apply(swift_window(2, [{"seq": i, "unit": "M4", "amount": 2} for i in range(1, 7)]))[1]
-        self.assertIn("M4 (-12)", str(note))
+        self.assertIn("M4 lost 12 hp", str(note))
 
     def test_a_new_game_forgets_what_was_named(self):
         core = Core(Fake([]))

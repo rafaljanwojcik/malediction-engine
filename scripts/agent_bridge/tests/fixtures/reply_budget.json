@@ -3,19 +3,19 @@
  "headroom": 1.1,
  "measured": {
   "action_charge_pick_target": {
-   "full": 5464,
+   "full": 5168,
    "update": 238
   },
   "action_choose_action": {
-   "full": 12577,
-   "update": 11710
+   "full": 11615,
+   "update": 10599
   },
   "action_first_activator": {
-   "full": 11280,
+   "full": 11161,
    "update": 1795
   },
   "action_granted_ap_choose": {
-   "full": 8284,
+   "full": 7988,
    "update": 4143
   },
   "action_granted_attack_target": {
@@ -35,23 +35,23 @@
    "update": 1006
   },
   "action_select_skill_necromancy": {
-   "full": 6532,
+   "full": 6275,
    "update": 398
   },
   "action_select_skill_position": {
-   "full": 11865,
+   "full": 11559,
    "update": 1523
   },
   "action_select_skill_target": {
-   "full": 9702,
+   "full": 8723,
    "update": 1376
   },
   "action_select_spell_slot_card_name": {
-   "full": 11263,
+   "full": 10064,
    "update": 387
   },
   "action_select_spell_slot_mode": {
-   "full": 5463,
+   "full": 5167,
    "update": 813
   },
   "action_select_spell_slot_position": {
@@ -59,27 +59,27 @@
    "update": 2340
   },
   "action_select_spell_target": {
-   "full": 13164,
-   "update": 11530
+   "full": 12632,
+   "update": 10363
   },
   "action_select_unit": {
    "full": 11275,
-   "update": 4979
+   "update": 4644
   },
   "andravons_protection": {
-   "full": 12042,
-   "update": 1815
+   "full": 10769,
+   "update": 1805
   },
   "arks_vision": {
-   "full": 11287,
-   "update": 2025
+   "full": 9940,
+   "update": 1637
   },
   "calderas_fist": {
    "full": 12257,
    "update": 1031
   },
   "call_the_fallen": {
-   "full": 9234,
+   "full": 8951,
    "update": 1990
   },
   "concurrent_trigger_order": {
@@ -87,20 +87,20 @@
    "update": 585
   },
   "concurrent_trigger_side": {
-   "full": 6758,
-   "update": 2785
+   "full": 6492,
+   "update": 2812
   },
   "damage_absorb": {
-   "full": 12182,
+   "full": 11648,
    "update": 12181
   },
   "deploy_equip_select": {
    "full": 11047,
-   "update": 3050
+   "update": 2505
   },
   "deploy_order": {
    "full": 11545,
-   "update": 7009
+   "update": 5901
   },
   "deploy_place": {
    "full": 12147,
@@ -119,23 +119,23 @@
    "update": 381
   },
   "deployment_zone_choice": {
-   "full": 4276,
-   "update": 1955
+   "full": 4021,
+   "update": 1735
   },
   "distract": {
-   "full": 6900,
+   "full": 5710,
    "update": 469
   },
   "divine_retribution": {
-   "full": 8840,
-   "update": 356
+   "full": 7768,
+   "update": 274
   },
   "dreadful_command": {
-   "full": 10707,
+   "full": 9654,
    "update": 2919
   },
   "end_phase_claim_order": {
-   "full": 5524,
+   "full": 5267,
    "update": 1454
   },
   "hammerhafts_heritage_draw": {
@@ -148,10 +148,10 @@
   },
   "initiative_bid_holder": {
    "full": 12210,
-   "update": 8314
+   "update": 6911
   },
   "jinx_discard": {
-   "full": 6486,
+   "full": 6190,
    "update": 1081
   },
   "knockback_decision": {
@@ -159,105 +159,105 @@
    "update": 2905
   },
   "last_wail": {
-   "full": 7424,
-   "update": 2169
+   "full": 6311,
+   "update": 1806
   },
   "liastrum_transmuter": {
    "full": 10706,
    "update": 2526
   },
   "mulligan": {
-   "full": 4080,
-   "update": 4080
+   "full": 3747,
+   "update": 3747
   },
   "overwatch": {
    "full": 10563,
    "update": 2786
   },
   "proactive_swift_window": {
-   "full": 9749,
-   "update": 5694
+   "full": 8404,
+   "update": 4268
   },
   "pull_decision": {
-   "full": 10402,
-   "update": 1739
+   "full": 9116,
+   "update": 1148
   },
   "relic_claim": {
-   "full": 9305,
-   "update": 9423
+   "full": 8126,
+   "update": 8244
   },
   "retaliation_offer": {
-   "full": 9568,
-   "update": 1734
+   "full": 8335,
+   "update": 1724
   },
   "setup_bid": {
-   "full": 5080,
-   "update": 2841
+   "full": 4747,
+   "update": 2539
   },
   "setup_bid_choice": {
-   "full": 3856,
-   "update": 2213
+   "full": 3601,
+   "update": 1866
   },
   "soul_tethering": {
    "full": 9005,
    "update": 9109
   },
   "spell_immunity": {
-   "full": 10925,
-   "update": 2712
+   "full": 9434,
+   "update": 2308
   },
   "swift_reaction": {
-   "full": 12348,
-   "update": 9349
+   "full": 11255,
+   "update": 8225
   },
   "turn:confirm_drop": {
    "full": 80,
    "update": 80
   },
   "turn:placement": {
-   "full": 5048,
-   "update": 5048
+   "full": 4754,
+   "update": 4754
   },
   "warding_insight": {
-   "full": 11096,
-   "update": 1839
+   "full": 9750,
+   "update": 1277
   }
  },
  "sequences": {
   "v43-player2": {
-   "chars": 361720,
+   "chars": 343437,
    "measured": {
-    "chars": 328836,
-    "per_step": 2005.1,
+    "chars": 312215,
+    "per_step": 1903.8,
     "steps": 164
    },
-   "per_step": 2205.6
+   "per_step": 2094.2
   },
   "v44-player1": {
-   "chars": 136526,
+   "chars": 124182,
    "measured": {
-    "chars": 124114,
-    "per_step": 1723.8,
+    "chars": 112892,
+    "per_step": 1567.9,
     "steps": 72
    },
-   "per_step": 1896.2
+   "per_step": 1724.7
   }
  },
  "types": {
   "action_charge_pick_target": {
-   "full": 6011,
+   "full": 5685,
    "update": 262
   },
   "action_choose_action": {
-   "full": 13835,
-   "update": 12881
+   "full": 12777,
+   "update": 11659
   },
   "action_first_activator": {
-   "full": 12408,
+   "full": 12278,
    "update": 1975
   },
   "action_granted_ap_choose": {
-   "full": 9113,
+   "full": 8787,
    "update": 4558
   },
   "action_granted_attack_target": {
@@ -277,23 +277,23 @@
    "update": 1107
   },
   "action_select_skill_necromancy": {
-   "full": 7186,
+   "full": 6903,
    "update": 438
   },
   "action_select_skill_position": {
-   "full": 13052,
+   "full": 12715,
    "update": 1676
   },
   "action_select_skill_target": {
-   "full": 10673,
+   "full": 9596,
    "update": 1514
   },
   "action_select_spell_slot_card_name": {
-   "full": 12390,
+   "full": 11071,
    "update": 426
   },
   "action_select_spell_slot_mode": {
-   "full": 6010,
+   "full": 5684,
    "update": 895
   },
   "action_select_spell_slot_position": {
@@ -301,27 +301,27 @@
    "update": 2574
   },
   "action_select_spell_target": {
-   "full": 14481,
-   "update": 12683
+   "full": 13896,
+   "update": 11400
   },
   "action_select_unit": {
    "full": 12403,
-   "update": 5477
+   "update": 5109
   },
   "andravons_protection": {
-   "full": 13247,
-   "update": 1997
+   "full": 11846,
+   "update": 1986
   },
   "arks_vision": {
-   "full": 12416,
-   "update": 2228
+   "full": 10934,
+   "update": 1801
   },
   "calderas_fist": {
    "full": 13483,
    "update": 1135
   },
   "call_the_fallen": {
-   "full": 10158,
+   "full": 9847,
    "update": 2189
   },
   "concurrent_trigger_order": {
@@ -329,20 +329,20 @@
    "update": 644
   },
   "concurrent_trigger_side": {
-   "full": 7434,
-   "update": 3064
+   "full": 7142,
+   "update": 3094
   },
   "damage_absorb": {
-   "full": 13401,
+   "full": 12813,
    "update": 13400
   },
   "deploy_equip_select": {
    "full": 12152,
-   "update": 3355
+   "update": 2756
   },
   "deploy_order": {
    "full": 12700,
-   "update": 7710
+   "update": 6492
   },
   "deploy_place": {
    "full": 13362,
@@ -361,23 +361,23 @@
    "update": 420
   },
   "deployment_zone_choice": {
-   "full": 4704,
-   "update": 2151
+   "full": 4424,
+   "update": 1909
   },
   "distract": {
-   "full": 7590,
+   "full": 6281,
    "update": 516
   },
   "divine_retribution": {
-   "full": 9724,
-   "update": 392
+   "full": 8545,
+   "update": 302
   },
   "dreadful_command": {
-   "full": 11778,
+   "full": 10620,
    "update": 3211
   },
   "end_phase_claim_order": {
-   "full": 6077,
+   "full": 5794,
    "update": 1600
   },
   "hammerhafts_heritage_draw": {
@@ -390,10 +390,10 @@
   },
   "initiative_bid_holder": {
    "full": 13431,
-   "update": 9146
+   "update": 7603
   },
   "jinx_discard": {
-   "full": 7135,
+   "full": 6809,
    "update": 1190
   },
   "knockback_decision": {
@@ -401,68 +401,68 @@
    "update": 3196
   },
   "last_wail": {
-   "full": 8167,
-   "update": 2386
+   "full": 6943,
+   "update": 1987
   },
   "liastrum_transmuter": {
    "full": 11777,
    "update": 2779
   },
   "mulligan": {
-   "full": 4488,
-   "update": 4488
+   "full": 4122,
+   "update": 4122
   },
   "overwatch": {
    "full": 11620,
    "update": 3065
   },
   "proactive_swift_window": {
-   "full": 10724,
-   "update": 6264
+   "full": 9245,
+   "update": 4695
   },
   "pull_decision": {
-   "full": 11443,
-   "update": 1913
+   "full": 10028,
+   "update": 1263
   },
   "relic_claim": {
-   "full": 10236,
-   "update": 10366
+   "full": 8939,
+   "update": 9069
   },
   "retaliation_offer": {
-   "full": 10525,
-   "update": 1908
+   "full": 9169,
+   "update": 1897
   },
   "setup_bid": {
-   "full": 5588,
-   "update": 3126
+   "full": 5222,
+   "update": 2793
   },
   "setup_bid_choice": {
-   "full": 4242,
-   "update": 2435
+   "full": 3962,
+   "update": 2053
   },
   "soul_tethering": {
    "full": 9906,
    "update": 10020
   },
   "spell_immunity": {
-   "full": 12018,
-   "update": 2984
+   "full": 10378,
+   "update": 2539
   },
   "swift_reaction": {
-   "full": 13583,
-   "update": 10284
+   "full": 12381,
+   "update": 9048
   },
   "turn:confirm_drop": {
    "full": 88,
    "update": 88
   },
   "turn:placement": {
-   "full": 5553,
-   "update": 5553
+   "full": 5230,
+   "update": 5230
   },
   "warding_insight": {
-   "full": 12206,
-   "update": 2023
+   "full": 10725,
+   "update": 1405
   }
  }
 }

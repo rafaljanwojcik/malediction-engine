@@ -3565,18 +3565,6 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
             end
         end
     end
-    if State.current_activation and State.current_activation.defeated_allies and not already_listed then
-        table.insert(State.current_activation.defeated_allies, {
-            unit_id = unit_id,
-            card_name = card_name,
-            owner = owner,
-            -- S220: the card went to its owner's hand (Everlasting Heart), so a
-            -- "from the discard pile" effect (Death Undone, Body Harvest) has no
-            -- card of this defeat to take.
-            to_hand = heart_return or nil,
-        })
-    end
-
     -- Reaper's Edge — non-Seeker enemies defeated by the relic bearer are
     -- banished. Reaper's Edge is a relic NAME, not a skill, so the attachment
     -- list (where claim/equip routes write the relic) is the source of truth.
@@ -3610,6 +3598,23 @@ function Combat.process_defeat(unit_id, killer_id, on_complete, opts)
         -- the choice was made, the killer is gone since (a reload settle)
         banish_unit = true
         killer_owner = killer_owner or unit._reaper_by
+    end
+
+    -- S295 (g112): appended AFTER the Reaper's Edge decision above, so the entry can say the card was banished.
+    if State.current_activation and State.current_activation.defeated_allies and not already_listed then
+        table.insert(State.current_activation.defeated_allies, {
+            unit_id = unit_id,
+            card_name = card_name,
+            owner = owner,
+            -- S220: the card went to its owner's hand (Everlasting Heart), so a
+            -- "from the discard pile" effect (Death Undone, Body Harvest) has no
+            -- card of this defeat to take.
+            to_hand = heart_return or nil,
+            -- S295: Reaper's Edge banished it, so likewise no card of this defeat
+            -- is in a discard pile (it still WAS defeated: Ravenous Swarm's
+            -- Quicken, which reads only the owner, still counts it).
+            banished = banish_unit or nil,
+        })
     end
 
     local async_ok = on_complete ~= nil
@@ -4314,6 +4319,74 @@ function Combat.retaliation_range(defender_id)
     return Combat.melee_reach(defender_id)
 end
 
+---S318 (triage7 D15): the roll line's "damage=N" is the damage rolled, POW modifiers and named bonus damage included;
+---this says how it differs from the attacker's PRINTED POW for the result -- " (POW 4 + 2 from modifiers)" -- or ""
+---when it does not (a natural 1's printed figure is Config.CRIT_GRAZE_DAMAGE). The modifiers are not named (they are
+---summed across on_compute_stat handlers). Never throws.
+---@param attacker_id string
+---@param result_type string|nil
+---@param damage number|nil
+---@return string
+function Combat.damage_note(attacker_id, result_type, damage)
+    local ok, note = pcall(function()
+        local u = State.units and State.units[attacker_id]
+        local n = tonumber(damage)
+        if not (u and n) then
+            return ""
+        end
+        local pow = Combat.parse_pow(u.stats and u.stats.pow)
+        -- S321 (triage8 T8-L-E2): the POW the attack USED, not always the attacker's printed one. Graft's lease
+        -- replaces it (Combat.stat_lease, as effective_stat reads it); a Spirit Master attack seeds the master's
+        -- (the loan is open on the Spirit inside the master's activation).
+        local what_pow = "POW "
+        local lh, lg = Combat.stat_lease(attacker_id, "pow_hit"), Combat.stat_lease(attacker_id, "pow_graze")
+        if lh ~= nil or lg ~= nil then
+            pow = { hit = lh or pow.hit, graze = lg or pow.graze }
+            what_pow = "Graft's POW "
+        else
+            local loaned = false
+            for _, who in pairs((EffectRegistry and EffectRegistry._open_loans) or {}) do
+                loaned = loaned or who == attacker_id
+            end
+            local act = State.current_activation
+            local master = loaned and type(act) == "table" and act.unit_id ~= attacker_id and State.units[act.unit_id]
+            if master then
+                pow = Combat.parse_pow(master.stats and master.stats.pow)
+                what_pow = tostring(master.card_name) .. "'s POW (Spirit Master) "
+            end
+        end
+        local substituted = what_pow ~= "POW "
+        local printed
+        if result_type == "crit_hit" then
+            printed = pow.hit + pow.graze
+        elseif result_type == "hit" then
+            printed = pow.hit
+        elseif result_type == "graze" then
+            printed = pow.graze
+        elseif result_type == "crit_graze" then
+            printed = Config.CRIT_GRAZE_DAMAGE
+        else
+            return ""
+        end
+        if not printed then
+            return ""
+        end
+        local what = (result_type == "crit_graze") and "natural 1: " or what_pow
+        if printed == n then
+            if substituted and result_type ~= "crit_graze" then
+                return " (" .. what .. printed .. ")"
+            end
+            return ""
+        end
+        local diff = n - printed
+        if diff > 0 then
+            return " (" .. what .. printed .. " + " .. diff .. " from modifiers)"
+        end
+        return " (" .. what .. printed .. " - " .. -diff .. " from modifiers)"
+    end)
+    return (ok and type(note) == "string") and note or ""
+end
+
 ---S99 F3: the chat line for an attack roll whose pipeline had none (a skill
 ---attack, Fang of the Damned's free attack). Same shape as the plain attack's
 ---line (actions.lua) and the retaliation's (below), which keep their own
@@ -4354,7 +4427,7 @@ function Combat.announce_attack(attacker_id, target_id, result, label, damage)
             tostring(result.def),
             tostring(result.result_type),
             tostring(damage or result.damage)
-        ),
+        ) .. Combat.damage_note(attacker_id, result.result_type, damage or result.damage),
         tint
     )
 end
@@ -4674,7 +4747,8 @@ function Combat.resolve_retaliation(retaliator_id, target_id, callback, kind, op
                                 tostring(result.def),
                                 tostring(result.result_type),
                                 tostring(result.damage)
-                            ),
+                            )
+                                .. Combat.damage_note(retaliator_id, result.result_type, result.damage),
                             { r = 1, g = 0.8, b = 0.6 }
                         )
                     end

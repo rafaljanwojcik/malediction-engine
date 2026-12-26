@@ -9,6 +9,31 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
 - **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
 - **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
 
+## Order of work (owner, 2026-12-25, changed 2026-12-26)
+
+1. **Release what is built, as it is (owner, 2026-12-26).** The game plan, the lookups (combos and threats), the
+   notes (lessons) and the tuned deck guides are kept. With the content we could write ourselves they did not play
+   better than the released Hard opponent (four measured rounds); the functions stay, the content is what has to
+   change. The fault fixes from those rounds go out with them.
+2. **Release video.** A short video that documents every improvement since the last update; update the Workshop item;
+   upload the video.
+3. **Plan, lookups and notes built on the Malediction statistics site's per-Seeker strategy overviews.** The owner
+   asks its authors for permission to use their overviews (and the decks they built for each Seeker). With
+   permission: write the plan input, the combo and threat lookups and the notes from those overviews, then compare
+   by games which plays better, our current content or the content built on theirs, each also against the
+   released Hard opponent. Same method as before: both seats Hard, seats swapped on the same seed, judged by the
+   mastery lead through the game and the per-Seeker mechanism counts, not only by wins.
+4. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
+   statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
+   the Malediction statistics website. The report can follow the format their site already uses, with our mod's
+   look.
+5. **Deck analysis inside the mod** (possibly a fourth main branch of the menu): analyse the player's deck, build a
+   counter to it, play a game against the counter. Detail under "a deck analyser and builder" below.
+6. **Trailer 2.0.** A new, much more dynamic trailer of the engine in the new interface: every visual helper, skill
+   and spell casts, how the bots work, how the Hard opponent (or the "ultra hard" level) plays, and deck analysis.
+   Other tools or models may be used to make it look better and more engaging.
+7. The rest of this list.
+
 ## Connector (the Hard opponent)
 
 - **Per-seeker instructions for the Hard opponent (owner's idea, 2026-12-13).** A dedicated guide per
@@ -56,6 +81,13 @@ decided it, in general terms (by effect, not by seed or game). They are kept per
 offered as a lookup (`lessons`) when it writes its plan for the next game of that matchup, the way a player gets
 better at a matchup. Tested as its own arm after the plan-only arm: learned from the baseline games on seeds 1 to
 10, played on seeds 11 to 20 against a fresh baseline on those seeds, so the test is not fitted to its own games.
+
+**Later, as an extension of the lessons: proper search over them, an "ultra hard" level (owner's idea, 2026-12-25).**
+Once the stored games are many, keep every recorded decision with what it led to in a simple in-memory base and let
+the agent search it while it plays: vector search, keyword search, or both combined the way retrieval systems
+usually do it. The agent looks up past situations like the one in front of it to judge the likely outcome. Offered
+as an extra level for players who want it, and only if local games show it beats the level below. It comes after
+the plan and notes are shown to beat the baseline.
 
 **Later: a deck analyser and builder in the connector (owner's idea, 2026-12-21).** Given the player's deck, it
 builds the best counter deck to it, stress tests the player's deck against that counter, and proposes improvements

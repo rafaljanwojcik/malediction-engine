@@ -273,7 +273,10 @@ describe("S144 Q3 -- units put into play outside the deploy phase (U-11, RB p10)
         State.players.player2.hand = { RAIDER }
         drive()
         local before = ids()
-        local res = Spells.play_spell("player1", "Mind Harvest", { RAIDER, { 8, 1, 8 } })
+        -- S321 (owner ruling 2026-12-26): the normal deploy rules -- a point in player2's zone
+        State.round = 1
+        State.deployment_zone = { player1 = 4, player2 = 1 }
+        local res = Spells.play_spell("player1", "Mind Harvest", { RAIDER, { 12, 1, 12 } })
         assert.is_true(res and res.valid, res and res.reason)
         local u = one_new(before, RAIDER)
         assert.are.equal("player2", u.owner)

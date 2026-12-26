@@ -18,7 +18,9 @@ name: "In'Gor", "Vorendal", "Sigrith"; a unit also in the plural: "Deadeye Arche
   (the card the subject); a skill any deck card, Legacy or other skill can give a unit passes on any unit, and its
   level is then not checked;
 - a spell's damage: `<Spell> deals N`, `<Spell> (N damage)`: N must be a number of the card's text;
-- a relic presented as a unit's or Seeker's own: `<Unit>'s <Relic>`, `<Unit> (<Relic>)`;
+- a relic presented as a unit's or Seeker's own: `<Unit>'s <Relic>`, `<Unit> (<Relic>)`; S298 also `<Relic> <Unit>`
+  ("Helm of Wrath Vorendal"), `<Unit>: <Relic>` ("Kar-Mamok: Tempest Scepter shooter"), `<Unit> has <Relic>`; a
+  deck named by its Legacy's short name ("Liena: Tempest Scepter") is read as an owner too;
 - a deck card credited to a Seeker: `<Seeker>'s <Card>` (a spell, an item or a unit) must be in a deck listed for that
   Seeker (data/card_effect_tags.json "decks").
 
@@ -165,6 +167,14 @@ def _index():
         for s in shorts:
             if len(s) >= 4 and s not in names:
                 names[s] = n
+    # S298: a Legacy's short name, before its comma ("Liena" of "Liena, Who Dreams"): a deck is often named so, and a
+    # relic written as its own is the same error (a Legacy has no stats, skills or cost: nothing else reads it)
+    for n, c in cards.items():
+        if c.get("card_type") != "legacy" or "," not in n:
+            continue
+        s = _norm(n).split(",")[0].strip()
+        if len(s) >= 4 and s not in names:
+            names[s] = n
     alts = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
     name_rx = re.compile(rf"(?<![\w'-])(?:{alts})(?=$|'s\b|[^\w'-])")
     # a unit's name in the plural ("Deadeye Archers"): group 1 is the name
@@ -343,7 +353,7 @@ class _Checker:
             self.fail(f"{name} does not deal {n} (its text: {quoted})")
 
     def relic_own(self, owner_written: str, owner: str, relic: str) -> None:
-        if self.ix["cards"][owner].get("card_type") not in ("unit", "seeker"):
+        if self.ix["cards"][owner].get("card_type") not in ("unit", "seeker", "legacy"):
             return
         self.n += 1
         self.fail(f"{relic} is a relic, not {owner_written}'s: write it as a relic (only if claimed)")
@@ -444,6 +454,13 @@ class _Checker:
         if m:
             self.bracket(name, m.group(1))
             return
+        # S298: `<Unit>: <Relic>` ("Kar-Mamok: Tempest Scepter shooter") and `<Unit> has <Relic>`
+        m = re.match(r":[ \t]+|\s+(?:has|have)\s+", rest)
+        if m:
+            rel = _relic_at(self.ix, rest[m.end() :])
+            if rel is not None:
+                self.relic_own(written, name, rel)
+                return
         m = re.match(
             r"\s+costs\s+(\d+)\b(?!\s*(?:AP|ap|cards?|damage|dmg|hp|HP|health|%|VP|vp|points?|pts|mastery|relic|claims?))",
             rest,
@@ -563,6 +580,15 @@ class _Checker:
             if pre:
                 self.cost(name, int(pre.group(1)))
             self.after(name, written, t, s, e)
+        # S298: `<Relic> <Unit>` ("Helm of Wrath Vorendal needs four attackers"): the relic as the unit's epithet
+        starts = {a: (b, w) for a, b, w in found}
+        for m in ix["relic_rx"].finditer(t) if ix.get("relic_rx") is not None else ():
+            sp = re.match(r"[ \t]+", t[m.end() :])
+            if not sp:
+                continue
+            hit = starts.get(m.end() + sp.end())
+            if hit is not None:
+                self.relic_own(hit[1], ix["names"][hit[1]], ix["relics"][m.group(0)])
         # a relic credited to a unit by part of its name ("Woe-Caster's Guardian's Aegis"): the relic's full name only
         for m in ix["partial_rx"].finditer(t) if ix["partial_rx"] is not None else ():
             rel = _relic_at(ix, t[m.end() :])

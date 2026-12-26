@@ -165,12 +165,14 @@ class TestStalling(unittest.TestCase):
     every unit's; a cast alone never stops it; a unit that can move and then attack stops 'end all'."""
 
     def _core(self, queue, rnd=6, m=20, o=25, units_=None):
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; both short at R8 (was R12),
+        # 2 rounds from the default R6
         ck = {
-            "me": {"deck": 6, "need": 2, "short_round": 12},
-            "opp": {"deck": 6, "need": 2, "short_round": 12},
+            "me": {"deck": 6, "need": 2, "short_round": 8},
+            "opp": {"deck": 6, "need": 2, "short_round": 8},
             "first_short": "both",
             "margin_rounds": 0,
-            "both_short_round": 12,
+            "both_short_round": 8,
         }
         ad = Fake(queue)
         ad.view_data = view(
@@ -198,9 +200,10 @@ class TestStalling(unittest.TestCase):
         am = {"reach": [{"id": "E1", "after_move": {"x": 1, "z": 1, "attack_type": "melee"}}]}
         ad.query = lambda op, **kw: (ad.queries.append((op, kw)) or (am if kw.get("unit") == "M3" else {}))
         c.wait_for_turn(1)
-        out = c.act(["end all!"])
+        # owner's ruling 2026-12-25: only the plain `end all` stops on the deck alarm (`end all!` ends regardless)
+        out = c.act(["end all"])
         self.assertEqual([a[0] for a in ad.answers], [1, 2], out)  # M1 ended, M2 activated, stopped at M2
-        self.assertIn("STOPPED in 'end all!' at M2 (2 AP): !!! DECK", out)
+        self.assertIn("STOPPED in 'end all' at M2 (2 AP): !!! DECK", out)
         self.assertIn("Attacks legal this round: M2: charge E1 (Raider)", out)
         self.assertIn("M3: attack E1 after a move", out)  # the other unit left, by the reach check
         self.assertNotIn("Barter", out.split("STOPPED")[1].split("\n")[0])

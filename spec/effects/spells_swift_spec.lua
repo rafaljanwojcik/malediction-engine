@@ -1226,14 +1226,15 @@ describe("SpellsSwift", function()
 
             Spells.play_spell("player1", "Twin Flames", { enemy })
 
-            -- Twin Flames is in discard now (play_spell puts it there)
+            -- S318 (triage7 M26): Reversion -- "Instead of placing that spell in the discard pile, return it to its
+            -- owner's hand at the end of the activation": it is NOT in the discard meanwhile (held out of every pile)
             local in_discard = false
             for _, c in ipairs(State.players.player1.discard) do
                 if c == "Twin Flames" then
                     in_discard = true
                 end
             end
-            assert.is_true(in_discard)
+            assert.is_false(in_discard)
 
             -- End activation triggers reversion handler
             Actions.end_activation()

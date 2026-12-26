@@ -627,7 +627,7 @@ class TestLowHealth(On):
             self.run1(v)[0],
             [
                 "LOW HEALTH: carrier M1 at 4/9; the enemy can still deal damage without an attack roll (2 still to "
-                "come: Twin Flames x2; 1 reachable in its discard: Liastrum Discharge)"
+                "come (its printed list less the copies seen): Twin Flames x2; 1 reachable in its discard: Liastrum Discharge)"
             ],
         )
 

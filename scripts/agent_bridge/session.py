@@ -673,6 +673,7 @@ class Session:
         self.core = Core(ad, **({"routine": kw["routine"]} if kw.get("routine") else {}))
         self.cfg = dict(me=me, my_seeker=my_seeker, bot_seeker=bot_seeker, seed=seed, workdir=str(ad.dir))
         self.core.trail = lambda kind, a, reply: self._trail(kind, a, reply)
+        self.core.game_dir = Path(self.cfg["workdir"]) if self.cfg.get("workdir") else None  # S298: game reports
         return (
             f"game started: you are {me} ({my_seeker}) against the {bot_level_name(bot_level)} bot ({bot_seeker}), "
             f"seed {seed}. "
@@ -735,6 +736,7 @@ class Session:
         ad.rec = self.markers
         self.cfg = dict(me=seat, my_seeker=None, bot_seeker=None, seed=None, workdir=str(wd), mod_port=ad.server.port)
         self.core.trail = lambda kind, a, reply: self._trail(kind, a, reply)
+        self.core.game_dir = Path(self.cfg["workdir"]) if self.cfg.get("workdir") else None  # S298: game reports
         if os.environ.get("AGENT_BRIDGE_RECORD_VIEWS") == "1":
             # a TTS game keeps no console record: the views, for scripts/agent_bridge/audit_hints.py
             self.core.view_record = str(Path(wd) / ("views.jsonl" if seat == "player2" else f"views_{seat}.jsonl"))
@@ -1139,6 +1141,7 @@ def two_seat_sessions(
         s.core = Core(SeatAdapter(game, seat), two_seat=True)
         s.core.seat = seat
         s.core.trail = lambda kind, a, reply, s=s: s._trail(kind, a, reply)
+        s.core.game_dir = Path(wd)  # S298: the game report is kept in the game folder
         opp = "player2" if seat == "player1" else "player1"
         s.cfg = dict(me=seat, my_seeker=seekers[seat], bot_seeker=seekers[opp], seed=seed, workdir=str(wd))
         sessions[seat] = s

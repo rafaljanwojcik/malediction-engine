@@ -564,7 +564,8 @@ end
 ---charged, AP gone, or no completable target remains — the unit stops being
 ---compelled and may act/end freely. A charge costs Config.AP_COST_CHARGE; the
 ---cost is flat (no free-move discount), so `ap >= AP_COST_CHARGE` matches the
----real charge flow exactly.
+---real charge flow exactly. S309: engagement is re-read too (the card's "if
+---this unit is not engaged"), so a unit engaged mid-activation is free.
 ---@param unit_id string
 ---@return boolean
 function Actions.frenzied_charge_required(unit_id)
@@ -580,6 +581,12 @@ function Actions.frenzied_charge_required(unit_id)
     -- (Phases.action_gate_refusal refuses it), so nothing compels one; without
     -- this the unit could neither charge nor end its activation.
     if act.cannot_attack then
+        return false
+    end
+    -- S309 (triage5 g016p1): the card's "if this unit is not engaged" is re-read before every action, not only at
+    -- activation start: a unit that became engaged during its activation (a channel, a shift, a pull, Trample
+    -- Through) owes no charge and may act or end freely.
+    if Engagement and Engagement.is_engaged and Engagement.is_engaged(unit_id) then
         return false
     end
     local charge_cost = Config.AP_COST_CHARGE or 2
@@ -1216,6 +1223,17 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
             State.current_activation.sm_free_used = true
             State.current_activation.sm_choice = "attack"
         end
+    elseif
+        State.current_activation
+        and State.current_activation.sm_choice == nil
+        and Phases
+        and Phases.single_minded_restricts
+        and Phases.single_minded_restricts(State.current_activation)
+    then
+        -- S295 (g102p1): a PAID attack commits a Single Minded activation to attack-kind too ("either move or
+        -- attack actions"). The free attack above always commits; a unit that gained Single Minded mid-activation
+        -- has no free attack today, so without this its first attack never latched and a move stayed open.
+        State.current_activation.sm_choice = "attack"
     end
 
     -- Track ranged attacks for Reload
@@ -1440,7 +1458,12 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
                                     tostring(result.def),
                                     tostring(result.result_type),
                                     tostring(result.damage)
-                                ),
+                                )
+                                    .. (
+                                        Combat.damage_note
+                                            and Combat.damage_note(attacker_id, result.result_type, result.damage)
+                                        or ""
+                                    ),
                                 tint
                             )
                         end

@@ -744,8 +744,9 @@ def _wiring():
 
 
 class RealPlanRows(unittest.TestCase):
-    """The rows a real Core writes (test_plan_wiring's scripted adapter), mined: the change limit's keep and a later
-    breach's rule_again."""
+    """The rows a real Core writes (test_plan_wiring's scripted adapter), mined. S296: the rules are advisory (an
+    advisory rule_nudge row per reminder, no override or rule_again rows) and no round check waits for a keep; the
+    older rows (stops, overrides, keeps) are still mined as before (the hand-built trail below)."""
 
     def mined(self, trail: list) -> dict:
         rec = MG.load(FIX / "mine_setup_048_player1.json.xz")
@@ -761,47 +762,40 @@ class RealPlanRows(unittest.TestCase):
             t.tearDown()
         return t.trail
 
-    def test_the_change_limit_keep(self):
+    def test_the_change_limit_writes_no_keep(self):
         W = _wiring()
-        trail = self.run_case(W.TestActPlanSteps, "test_the_change_limit_closes_an_open_check_as_a_keep")
-        self.assertEqual([a["how"] for k, a in trail if k == "plan" and a.get("event") == "keep"], ["limit"])
+        trail = self.run_case(W.TestActPlanSteps, "test_the_change_limit_refuses_the_change_and_the_act_goes")
+        self.assertEqual([a for k, a in trail if k == "plan" and a.get("event") == "keep"], [])
         p = self.mined(trail)
-        self.assertEqual((p["keeps_explicit"], p["keeps_implicit"], p["keeps_limit"]), (0, 0, 1))
-        self.assertEqual((p["checks_shown"], p["nudges"], p["overrides"], p["rule_again"]), (1, 0, 0, 0))
+        self.assertEqual((p["keeps_explicit"], p["keeps_implicit"], p["keeps_limit"]), (0, 0, 0))
+        self.assertEqual((p["checks_shown"], p["nudges"], p["overrides"], p["rule_again"]), (0, 0, 0, 0))
 
-    def test_a_later_breach_is_rule_again(self):
+    def test_an_advisory_reminder_is_a_nudge_with_no_override(self):
         W = _wiring()
-        trail = self.run_case(W.TestRuleHooks, "test_a_later_breach_in_the_round_is_sent_with_its_line")
+        trail = self.run_case(W.TestRuleHooks, "test_a_later_breach_in_the_round_says_nothing")
         p = self.mined(trail)
-        self.assertEqual((p["nudges"], p["overrides"], p["rule_again"]), (1, 1, 1))
-        self.assertEqual(p["override_rate"], 1.0)
+        self.assertEqual((p["nudges"], p["overrides"], p["rule_again"]), (1, 0, 0))
+        self.assertEqual(p["override_rate"], 0.0)
 
     def test_an_override_after_a_renumber_pairs_with_its_rule_s_nudge(self):
-        # fix round 2 (verify #7): rule 2 is stopped, `plan rule 1 off` makes it rule 1, its resend is rule 1's
-        # override; another rule 1 (of another text) was stopped at the same decision first
-        W = _wiring()
-        t = W.TestFixRoundRules("test_two_stages_are_judged_once_each")
-        t.setUp()
-        try:
-            c, _ad = t.stages(11, ["keep 5 echo", "keep 3 echo"])
-            c.act(["stage Londriel, Spellwarden"])
-            c.plan_cmd("rule 1 off")
-            c.act(["stage Londriel, Spellwarden"])
-        finally:
-            t.tearDown()
-        nd = [(a["n"], a["text"]) for k, a in t.trail if k == "plan" and a.get("event") == "rule_nudge"]
-        self.assertEqual(nd, [(1, "keep 5 echo"), (2, "keep 3 echo")])
+        # the rows of a trail from before S296 (stops and overrides): rule 2 is stopped, `plan rule 1 off` makes it
+        # rule 1, its resend is rule 1's override; another rule 1 (of another text) was stopped at the same decision
+        def row(event, **kw):
+            return ("plan", {"event": event, "round": 1, "decision": 17, **kw})
+
         trail = [
-            (k, dict(a, form="echo5") if a.get("event") == "rule_nudge" and a["n"] == 1 else a) for k, a in t.trail
-        ]
+            row("game_write", v=1, fields={"win": "x"}, rules=[]),
+            row("rule_nudge", n=1, form="echo5", step="stage Londriel, Spellwarden", text="keep 5 echo"),
+            row("rule_nudge", n=2, form=1, step="stage Londriel, Spellwarden", text="keep 3 echo"),
+            row("rule_off", n=1),
+            row("rule_override", n=1, step="stage Londriel, Spellwarden", nudge_decision=17, same_step=True,
+                text="keep 3 echo"),
+        ]  # fmt: skip
         p = self.mined(trail)
-        ov = [a for k, a in trail if k == "plan" and a.get("event") == "rule_override"]
-        self.assertEqual([(a["n"], a["text"]) for a in ov], [(1, "keep 3 echo")])
         self.assertEqual(p["overrides_by_form"], {"1": 1}, "the nudge of 'keep 3 echo', not rule 1's at that decision")
         # a row with no text (an older trail) pairs by the number
         old = [
-            (k, {x: y for x, y in a.items() if x != "text"} if a.get("event") == "rule_override" else a)
-            for k, a in trail
+            (k, {x: y for x, y in a.items() if x != "text"} if a["event"] == "rule_override" else a) for k, a in trail
         ]
         self.assertEqual(self.mined(old)["overrides_by_form"], {"echo5": 1})
 

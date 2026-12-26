@@ -37,6 +37,9 @@ from test_game_plan import ENV, added, clean_env, own_deck_answer, plan_core  # 
 GRIZA_POL = G.allowed_cards(C.standard_deck("griza"), C.standard_deck("polinore"))
 
 
+RETIRED = "S298: the live shared lessons file is retired (notes mined offline, notes_view.py; test_s298_notes_wiring)"
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self._env = mock.patch.dict(os.environ, {})
@@ -204,6 +207,7 @@ class TestCore(Base):
         c.adapter.queue = [{"status": "over", "winner": "player2", "reason": "mastery", "round": 7, "mastery": {}}]
         return c.wait_for_turn(1.0)
 
+    @unittest.skip(RETIRED)
     def test_the_start_line_and_the_end_line(self):
         c = self.core()
         first = c.wait_for_turn(1.0)
@@ -214,6 +218,7 @@ class TestCore(Base):
         self.assertIn("GAME OVER", end)
         self.assertEqual(added(c.state("full")), [], "the end-of-game line once")
 
+    @unittest.skip(RETIRED)
     def test_write_only_after_the_game(self):
         c = self.core()
         c.wait_for_turn(1.0)
@@ -253,6 +258,7 @@ class TestCore(Base):
         self.assertIn("off", c.lessons_cmd(""))
         self.assertNotIn("lessons", c.summary())
 
+    @unittest.skip(RETIRED)
     def test_the_material_points_to_lessons(self):
         c = self.core(plan=True)
         first = c.wait_for_turn(1.0)
@@ -507,6 +513,7 @@ class TestLessonsFixRound(Base):
         ):
             self.assertIn(what, G.check_lesson(bad, GRIZA_POL), bad)
 
+    @unittest.skip(RETIRED)
     def test_a9_the_end_line_asks_only_what_is_checked(self):
         self.assertNotIn("dice", G.LESSONS_END_LINE)
         self.assertIn("seed numbers or unit codes", G.LESSONS_END_LINE)
@@ -530,6 +537,7 @@ class TestLessonsCoreFixRound(Base):
         c.adapter.queue = [{"status": "over", "winner": "player2", "reason": "mastery", "round": 7, "mastery": {}}]
         return c.wait_for_turn(1.0)
 
+    @unittest.skip(RETIRED)
     def test_a5_a_second_write_in_a_game_replaces_its_entry(self):
         c = self.core()
         c.wait_for_turn(1.0)
@@ -544,6 +552,7 @@ class TestLessonsCoreFixRound(Base):
         rows = json.loads(self.file.read_text(encoding="utf-8"))["matchups"]["griza~polinore"]
         self.assertEqual([e["text"] for e in rows], ["another game", "Third take."])
 
+    @unittest.skip(RETIRED)
     def test_a10_refusals_are_recorded_and_the_host_names_the_seekers(self):
         c = self.core()
         c.lessons_cmd("write Too early.")
@@ -555,6 +564,7 @@ class TestLessonsCoreFixRound(Base):
         G.add_lesson(G.make_entry("from before", "griza", "polinore"))
         self.assertIn("from before", c.lessons_cmd(""), "before the first wait, the host's Seekers")
 
+    @unittest.skip(RETIRED)
     def test_a10_the_session_gives_its_seekers(self):
         from session import Session
 
@@ -564,6 +574,7 @@ class TestLessonsCoreFixRound(Base):
         G.add_lesson(G.make_entry("noted", "griza", "polinore"))
         self.assertIn("noted", s._call("lessons", {"args": ""}))
 
+    @unittest.skip(RETIRED)
     def test_a12_lessons_only_start_line_and_the_own_list(self):
         own = own_deck_answer()
         own["cards"][0] = dict(own["cards"][0], card="Healing Light")  # a deck with a card off the standard list
@@ -577,6 +588,7 @@ class TestLessonsCoreFixRound(Base):
         self.assertIn("stored", c.lessons_cmd("write Healing Light kept my carrier alive."))
 
     @unittest.skipUnless(shutil.which("lua"), "SKIPPED: no `lua` on PATH, the headless game did not run")
+    @unittest.skip(RETIRED)
     def test_a11_a_conceded_game_takes_a_lesson(self):
         from session import Session
 
@@ -721,6 +733,7 @@ class TestPooled(Base):
         self.assertIn("Ring of Time (relic: only if claimed) Spell Recall", G._entry_line(ring, None, "londriel"))
         self.assertEqual(G.relic_marked("Tear of Gold on a Spirit"), "Tear of Gold on a Spirit", "not a relic")
 
+    @unittest.skip(RETIRED)
     def test_the_bid_fact_line(self):
         rows, _ = G.matchup_rows("londriel", "polinore")
         text = G.render_lessons("londriel", "polinore", rows)[0]
@@ -891,6 +904,7 @@ class TestPooledConsolidation(Base):
 
 
 class TestLessonsHelp(Base):
+    @unittest.skip(RETIRED)
     def test_lessons_help_is_the_whole_text(self):
         # fix round (review lifecycle #4): the handbook's lessons section is short; `lessons help` has it all
         os.environ["AGENT_BRIDGE_LESSONS"] = "1"

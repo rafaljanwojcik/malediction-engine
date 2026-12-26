@@ -241,6 +241,9 @@ describe("S82 BOT2-f -- a compelled slot routed to the bot gets a legal option",
     it("Mind Harvest: the bot answers the compelled deploy point at once (no re-prompts)", function()
         State.players.player1.hand = { HARVEST }
         State.players.player2.hand = { BOAR }
+        -- S321 (owner ruling 2026-12-26): the taken unit deploys by the normal deploy rules, in the bot's zone
+        State.round = 1
+        State.deployment_zone = { player1 = 4, player2 = 1 }
         human_casts(HARVEST)
         local take = State.pending_decision
         assert.are.equal("action_select_spell_slot_card_name", take.type)
@@ -250,7 +253,10 @@ describe("S82 BOT2-f -- a compelled slot routed to the bot gets a legal option",
         assert.are.equal("action_select_spell_slot_position", where.type)
         assert.are.equal("player2", where.player_key)
         assert.is_true(where.context.mandatory)
-        assert.are.same({ destination = { 0, 1, 0 } }, Bot.choose(where))
+        -- S321: the centre is no deploy point now; the bot's first answer is a legal one of its own zone
+        local pick = Bot.choose(where)
+        assert.is_table(pick and pick.destination)
+        assert.is_true((Spells.mind_harvest_point_ok("player1", BOAR, pick.destination)), "a legal deploy point")
         assert.are.equal("acted", Bot.tick())
         assert.are_not.equal(where, State.pending_decision, "answered once, not re-raised")
         assert.are.equal(0, #lines_with("still declined"))

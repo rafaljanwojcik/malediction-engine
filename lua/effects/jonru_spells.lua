@@ -198,8 +198,9 @@ end
 local function _tally(act, key, pk, name)
     local n = 0
     for _, da in ipairs((act and type(act[key]) == "table" and act[key]) or {}) do
-        -- S220: a defeat whose card went to hand (Everlasting Heart) left no card in the discard to harvest.
-        if type(da) == "table" and da.card_name == name and da.owner == pk and not da.to_hand then
+        -- S220: a defeat whose card went to hand (Everlasting Heart) left no card in the discard to harvest; S295
+        -- (g112): nor did one Reaper's Edge banished.
+        if type(da) == "table" and da.card_name == name and da.owner == pk and not da.to_hand and not da.banished then
             n = n + 1
         end
     end
@@ -365,6 +366,17 @@ Spells._resolvers["body_harvest"] = function(_def, targets, player_key)
     local seat = _seat_name(player_key)
     if type(pick) ~= "string" or pick == JonruSpells.HARVEST_NONE then
         _say("[Body Harvest] " .. seat .. " banishes " .. fallen .. " from the discard pile (no search)")
+        -- S321 (triage8 T8-L-E3): why, to the caster only (the deck is hidden): none answered, or none was chosen.
+        local any = false
+        for _, c in ipairs((State.players[player_key] and State.players[player_key].deck) or {}) do
+            any = any or (JonruSpells.harvest_match(fallen, c) and true or false)
+        end
+        Spells.tell_seat(
+            player_key,
+            "[Body Harvest] no search: "
+                .. (any and "you chose none" or ("your deck holds no unit that answers " .. fallen))
+                .. "."
+        )
         return
     end
     local removed = JonruSpells.harvest_find(player_key, fallen, pick)

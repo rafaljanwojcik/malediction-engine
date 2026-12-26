@@ -183,7 +183,8 @@ describe("S199 -- the bot and the agent view read Disruptor", function()
             { type = "proactive_swift_window", player_key = "player1", context = { available_swifts = { drown } } }
         local out = AV.full_options({ pk = "player1", kind = "decision", decision = d })
         -- catches: the printed 2 on a row the engine charges 5 for
-        assert.are.equal("cast " .. drown .. " (5)", out and out[1] and out[1].label)
+        -- S294 pass 2 (rules check B16): the row names the price's parts after the "(N)", as the action menu does
+        assert.are.equal("cast " .. drown .. " (5) [2 + 3 Disruptor (E1)]", out and out[1] and out[1].label)
         EffectRegistry.unequip_attachment("brg", CHARM)
         out = AV.full_options({ pk = "player1", kind = "decision", decision = d })
         assert.are.equal("cast " .. drown .. " (2)", out and out[1] and out[1].label, "control")

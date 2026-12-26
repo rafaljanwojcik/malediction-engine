@@ -1585,7 +1585,11 @@ function Legacies._liastrum_build(player_key, activation_ref)
                         player.echo = math.max(real_echo, tonumber(card.echo_cost) or 0, d_cost + 2)
                         local check = Spells.can_play_spell(player_key, card_name)
                         player.echo = real_echo
-                        if check.valid then
+                        -- S318 (triage7 A14): and something to aim it at now (the engine's own probe, as Reclaim
+                        -- Spell's list): a spell with no legal target cannot be played (December 2026 FAQ: a legal
+                        -- target is checked before the payment), so it is not offered
+                        local live = not Spells.spell_target_live or Spells.spell_target_live(player_key, card_name)
+                        if check.valid and live then
                             table.insert(playable, card_name)
                         end
                     end
@@ -1779,7 +1783,17 @@ function Legacies._liastrum_build(player_key, activation_ref)
                     -- the nested cast is PAID -- before it resolves, never
                     -- on its refusal (disarmed below).
                     local disarm = Spells.commit_at_payment(player_key, card_name, commit)
+                    -- S321 (triage8 T8-L-E1): this door paid `charged` above and the cast
+                    -- runs free, so a cancel line must say the echo WAS spent (Runefold's
+                    -- marker, named for this door). Taken at the cast's payment; dropped
+                    -- below when the cast never got that far.
+                    if Spells.mark_runefold_paid and (tonumber(charged) or 0) > 0 then
+                        Spells.mark_runefold_paid(player_key, card_name, charged, "Liastrum Transmuter")
+                    end
                     Spells.play_spell(player_key, card_name, targets or {}, function(result)
+                        if Spells.take_runefold_paid then
+                            Spells.take_runefold_paid(player_key, card_name)
+                        end
                         local unspent = disarm()
                         Spells.close_cast_tail(nested_rec)
                         if State.current_activation == activation_ref then
@@ -8181,6 +8195,12 @@ function Legacies._offer_last_wail(player_key, spirit_id, card_name, done_once)
                 -- and never runs its own "record last_player" bookkeeping
                 -- for the saved unit. finish() has to pick that up itself
                 -- when it detects the saved unit is gone (below).
+                -- S312 (triage6 R9): a Spirit defeated inside a Spirit Master attack (a Retribution reflect) acts
+                -- with its OWN abilities and stats: the master's loan was for that one attack, not this action.
+                if EffectRegistry and EffectRegistry.end_spirit_master_loan then
+                    EffectRegistry.end_spirit_master_loan(spirit_id)
+                end
+
                 local pre_activation = State.current_activation
                 local pre_activation_owner = nil
                 if pre_activation and pre_activation.unit_id then

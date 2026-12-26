@@ -222,11 +222,12 @@ class TestCore(CoreBase):
         self.assertTrue(c.plan_own)
 
     def test_with_the_lessons_on_the_line_names_lessons_first(self):
+        # S298: the notes are shown in the reply itself (notes_view); the line no longer points to `lessons`
         c = self.core(lessons=True)
         text = c.wait_for_turn(1.0)
         self.assertIn(G.setup_step_line(True), text)
-        self.assertIn("`lessons`, then `plan material`", G.setup_step_line(True))
-        self.assertIn(G.START_LESSONS, text)
+        self.assertEqual(G.setup_step_line(True), G.setup_step_line(False))
+        self.assertNotIn(G.START_LESSONS, text)
         self.assertNotIn("`lessons`", G.setup_step_line(False))
 
     def test_an_act_on_the_step_sends_nothing_and_says_so(self):
@@ -247,7 +248,7 @@ class TestCore(CoreBase):
         self.assertIn("place here", out, "the next decision (the placement prompt) is the reply")
         self.assertIn("skip", [a.get("event") for k, a in self.trail if k == "plan"])
         # the game's first real act is not stopped again: skipping was the agent's choice
-        self.assertNotEqual(G.SETUP_FIRST_ACT_STOP, c.act(["1"]))
+        self.assertNotIn("nothing was sent", c.act(["1"]))  # S296: no first-act stop exists any more
         self.assertEqual(2, len(c.adapter.answers))
 
     def test_plan_skip_with_no_step_open(self):
@@ -275,19 +276,29 @@ class TestCore(CoreBase):
         c.plan_cmd(SETUP)
         self.assertEqual(G.SETUP_STEP_DONE_LINE, c.wait_for_turn(1.0))
 
-    def test_a_refused_setup_plan_the_step_still_waits_and_skip_is_sent(self):
+    def test_an_incomplete_setup_plan_is_stored_at_the_step(self):
+        # S303 (M17): the planning step never refuses a setup plan: what parses is stored, the rest named; the table
+        # is held as before (until a setup plan is stored, or skipped)
         for bad in ("setup\nbid: max 2\ncorner: either", "setup\nbid: all of it\ncorner: zone\nr1: husk_1"):
             with self.subTest(bad=bad):
                 c = self.core()
                 c.wait_for_turn(1.0)
-                self.assertIn("REFUSED", c.plan_cmd(bad))
-                self.assertFalse(c.plan.complete())
-                self.assertIn(G.setup_step_line(False), c.state("full"))
-                self.assertEqual(G.SETUP_STEP_ACT_STOP, c.act(["1"]))
-                c.plan_cmd("skip")
-                self.assertEqual([(1, "1", None)], c.adapter.answers)
-                # the game plan is still asked for at R1 deploy: skip skips the setup plan only
+                out = c.plan_cmd(bad)
+                self.assertNotIn("REFUSED", out)
+                self.assertTrue(c.plan.complete())
+                self.assertEqual(G.SETUP_STEP_DONE_LINE, c.act(["1"]))
+                self.assertEqual([], c.adapter.answers)
                 self.assertNotIn("game", c.plan.stops_said)
+
+    def test_skip_still_answers_the_step(self):
+        c = self.core()
+        c.wait_for_turn(1.0)
+        self.assertIn(G.setup_step_line(False), c.state("full"))
+        self.assertEqual(G.SETUP_STEP_ACT_STOP, c.act(["1"]))
+        c.plan_cmd("skip")
+        self.assertEqual([(1, "1", None)], c.adapter.answers)
+        # the game plan is still asked for at R1 deploy: skip skips the setup plan only
+        self.assertNotIn("game", c.plan.stops_said)
 
     def test_a_game_plan_at_the_step_is_refused_with_its_reason(self):
         # fix round (review lua #3): a game plan written while the step is open would leave the table's "preparing
@@ -346,9 +357,10 @@ class TestSessionEndToEnd(AdapterBase):
         self.assertIn(G.setup_step_line(False), text)
         self.assertEqual("board", self.ad.activity[0])
         self.assertFalse(self.ad.plan_done_owed)
-        self.assertIn("REFUSED", self.s.call("plan", {"args": "setup\nbid: max 2"}))
-        self.assertFalse(self.ad.plan_done_owed, "a refused setup plan tells the table nothing")
-        self.s.call("plan", {"args": SETUP})
+        # S303 (M17): at the step even an incomplete setup plan is stored (the rest named) and the table told
+        out = self.s.call("plan", {"args": "setup\nbid: max 2"})
+        self.assertIn("stored", out)
+        self.assertIn("corner, r1 missing", out)
         self.assertTrue(self.ad.plan_done_owed)
         self.assertFalse(self.ad.cur_open, "the step closed for the agent")
         self.assertIs(True, self.poll().get("plan_done"))

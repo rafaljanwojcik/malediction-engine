@@ -94,8 +94,10 @@ class TestItem5OneNeedInTheRaceLine(unittest.TestCase):
         }
         rc = {"me": {"mastery": 42, "need": 0}, "opp": {"mastery": 17, "need": 26}}
         ad = Fake([menu(1)])
+        # AMENDED S319 (triage7 item 1): RACE's deck clause only within 2 rounds of the deck end: R11 (was R4) for the
+        # enemy's R13 short Refresh
         ad.view_data = view(
-            round=4,
+            round=11,
             me=dict(VIEW["me"], mastery=42),
             opp=dict(VIEW["opp"], mastery=17),
             clock=ck,

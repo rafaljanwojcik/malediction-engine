@@ -416,7 +416,8 @@ _swift_resolvers["return_defeated"] = function(_def, targets, player_key)
     local found = false
     for _, da in ipairs(State.current_activation.defeated_allies) do
         -- S220: not a defeat whose card went to hand (Everlasting Heart): no card of it is in the discard.
-        if da.card_name == card_name and da.owner == player_key and not da.to_hand then
+        -- S295: nor one Reaper's Edge banished.
+        if da.card_name == card_name and da.owner == player_key and not da.to_hand and not da.banished then
             found = true
             break
         end
@@ -431,6 +432,18 @@ _swift_resolvers["return_defeated"] = function(_def, targets, player_key)
         if c == card_name then
             table.remove(discard, i)
             table.insert(State.players[player_key].hand, card_name)
+            -- S312 (triage6 L17): the card leaves the face-up discard pile -- public, so said
+            if printToAll then
+                local p = State.players[player_key]
+                printToAll(
+                    "[Death Undone] "
+                        .. tostring((p and p.color) or player_key)
+                        .. " returns "
+                        .. tostring(card_name)
+                        .. " from its discard pile to its hand.",
+                    { r = 0.7, g = 0.85, b = 1 }
+                )
+            end
             return
         end
     end
@@ -440,6 +453,11 @@ end
 -- move "at the end of this activation" (Disembody).
 _swift_resolvers["graze_and_move"] = function(_def, _targets, _player_key, trigger_context)
     if not trigger_context then
+        return
+    end
+    -- S295: "that hit becomes a graze. If it does, ..." -- a blow already converted (an earlier Disembody in
+    -- the same window) does not become a graze again, so no second move is owed.
+    if trigger_context.converted_to_graze == true then
         return
     end
 
@@ -2218,11 +2236,25 @@ Spells._effect_base_sid["reversion"] = function(d)
 end
 ---Move the cancelled spell from its owner's discard back to hand (once; a
 ---card no longer in discard, or an unknown seat, is a no-op).
+---S318 (triage7 M26): `held` -- the cast door already took the card out of the
+---discard (Spells.hold_reverted_card: it was never "placed in the discard
+---pile"); it goes straight to the hand.
 ---@param owner string
 ---@param card_name string
-local function _reversion_return(owner, card_name)
+---@param held boolean|nil
+local function _reversion_return(owner, card_name, held)
     local p = State.players[owner]
     if not p or type(p.discard) ~= "table" then
+        return
+    end
+    if held and type(p.hand) == "table" then
+        table.insert(p.hand, card_name)
+        if printToAll then
+            printToAll(
+                tostring(card_name) .. " returns to " .. tostring(p.color or owner) .. "'s hand (Reversion)",
+                { r = 1, g = 0.8, b = 0.4 }
+            )
+        end
         return
     end
     for i, c in ipairs(p.discard) do
@@ -2245,7 +2277,7 @@ Spells._effect_builders["reversion"] = function(rec)
     local cancelled_card_name = rec.data.card_name
     local cancelled_card_owner = rec.data.owner
     Events.on("on_activation_end", function()
-        _reversion_return(cancelled_card_owner, cancelled_card_name)
+        _reversion_return(cancelled_card_owner, cancelled_card_name, rec.data.held)
         Spells.drop_activation_effect(rec.sid)
     end, {
         source_id = rec.sid,
@@ -2261,7 +2293,7 @@ end
 -- the list, so this does NOT call drop_activation_effect.
 Spells._effect_abandon["reversion"] = function(rec)
     local d = rec.data or {}
-    _reversion_return(d.owner, d.card_name)
+    _reversion_return(d.owner, d.card_name, d.held)
 end
 
 -- Resonant Guard: prevent X damage (X = spell card count in discard), gain X echo
@@ -2295,6 +2327,20 @@ _swift_resolvers["resonant_guard"] = function(_def, targets, player_key)
     -- F2, owner ruling -- the replay is not a cast; Spells.is_replaying).
     if not (Spells.is_replaying and Spells.is_replaying()) then
         State.players[player_key].echo = State.players[player_key].echo + spell_count
+        -- S312 (triage6 L2b): the gain is public; say it ("<seat> gains N echo", the echo-gain line's shape)
+        if printToAll then
+            local p = State.players[player_key]
+            printToAll(
+                "[Resonant Guard] "
+                    .. tostring((p and p.color) or player_key)
+                    .. " gains "
+                    .. tostring(spell_count)
+                    .. " echo (X = "
+                    .. tostring(spell_count)
+                    .. " spell cards in the discard pile).",
+                { r = 0.7, g = 0.85, b = 1 }
+            )
+        end
     end
 end
 
@@ -2986,6 +3032,31 @@ function SpellsSwift.resolve_swift_effect(def, card_name, targets, player_key, t
     end
 end
 
+---S295 (g055p2 / g049p1): the price of a swift played IN RESPONSE in a reaction window. A scoped free cast
+---(Runefold Acquisition, Liastrum Transmuter, Spell Plunder, Rippling Potential, Echo of Sarstan ...) holds
+---`_free_next_spell = <caster>` across its nested Spells.play_spell, and that includes the live counter window the
+---nested cast opens -- so the caster's OWN counter-counter (Runefold Ward against the opponent's Neutralizing Ward)
+---was priced, offered and charged at 0. The flag names the free card's caster, never a reaction it answers with:
+---it is lowered for this read and handed back unconditionally (as Legacies' discounted_cost does).
+---@param responder string
+---@param card_name string
+---@return number
+function SpellsSwift.reaction_cost(responder, card_name)
+    local act = State.current_activation
+    local saved_free = act and act._free_next_spell
+    if act then
+        act._free_next_spell = nil
+    end
+    local ok, cost = pcall(Spells.get_echo_cost, responder, card_name)
+    if act then
+        act._free_next_spell = saved_free
+    end
+    if not ok then
+        error(cost, 0)
+    end
+    return cost
+end
+
 ---Play a reactive swift inline (bypasses Spells.play_spell to avoid re-entrant wrapper).
 ---Hybrid API: if on_done is nil, returns {cancelled=boolean} synchronously
 ---(legacy callers); if on_done is provided, the result is delivered via
@@ -3018,7 +3089,7 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
     -- synchronously unless it raises `soul_sacrifice`, which it does only for a
     -- CPS caller (`on_done`); everything after the payment waits in `proceed`.
     -- A shortfall is delivered exactly as the old deduct_echo failure was.
-    local cost = Spells.get_echo_cost(responder, card_name)
+    local cost = SpellsSwift.reaction_cost(responder, card_name)
 
     local function proceed()
         -- S276 fix round (A-B1): paid -- the held record no longer reads as a cast being paid for.
@@ -3129,6 +3200,10 @@ local function _play_reactive_swift(responder, card_name, targets, trigger_conte
                     -- S236 (owner's ruling): a cancelled (countered) swift's card is discarded (Cursed Resolve pays)
                     cancelled = spell_cancelled and true or nil,
                 })
+                -- S318 (triage7 M26): a Reversion-cancelled card leaves the discard again at once
+                if spell_cancelled then
+                    Spells.hold_reverted_card(card_name)
+                end
 
                 -- S223: Expropriate cancels the triggering spell only "if you do" (the banish happened): its resolver
                 -- marks the window's context (JonruSpells), read here after it ran.
@@ -3427,7 +3502,10 @@ local function _default_reaction_targets(window_type, context, def)
         -- S215 fix round: the card's OWNER, not its caster (Reversion: "return it to its owner's hand"). A spell
         -- played out of another seat's pile (Spell Plunder, Reclaim Spell) is that seat's card.
         local owner = context.player_key
-        if Spells and Spells.cast_card_owner then
+        if type(context.card_owner) == "string" then
+            -- S312: a door that knows the card's pile seat says so (Spell Recall "from any discard pile")
+            owner = context.card_owner
+        elseif Spells and Spells.cast_card_owner then
             owner = Spells.cast_card_owner(context.player_key, context.card_name) or owner
         end
         return { context.card_name, owner }, "counter"
@@ -3717,7 +3795,7 @@ function SpellsSwift._scan_window_hand(window_type, context, responder)
                     passes_filter = ok_filter and verdict and true or false
                 end
                 -- Check echo cost
-                local cost = Spells.get_echo_cost(responder, c)
+                local cost = SpellsSwift.reaction_cost(responder, c)
                 -- S32 Stage C: and then that it could actually DO something.
                 -- Last of the three, because it is the only one that reads the
                 -- board -- there is no point probing a pile for a card the seat
@@ -4916,6 +4994,10 @@ local function _proactive_swift_after_payment(player_key, card_name, targets, ca
                     -- S236 (owner's ruling): a cancelled spell's card is discarded (Cursed Resolve pays)
                     cancelled = swift_counter_cancelled and true or nil,
                 })
+                -- S318 (triage7 M26): a Reversion-cancelled card leaves the discard again at once
+                if swift_counter_cancelled then
+                    Spells.hold_reverted_card(card_name)
+                end
 
                 -- 🔴 REPORT CANCELLATION, exactly as the channel path does.
                 -- S28 Wave 3 made `Spells.play_spell` carry `cancelled` so

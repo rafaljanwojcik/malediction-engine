@@ -12,8 +12,10 @@ the end score nothing.
   low-odds attack; waiting never can. A game that ends by the decks running out with no fighting is a failure for
   both seats (one exception below).
 - A lead is to be pressed, not sat on: never to wait the opponent out. The one exception (owner ruling
-  2026-12-24): when the opponent's deck runs out first and you are not behind on mastery, holding position and
-  denying claims is a winning plan (`!!! DECK` says whose runs out first; take free kills and claims still).
+  2026-12-24): holding position and denying claims wins only while the live deck clock (`!!! DECK`) says the
+  opponent's deck runs out first AND you are not behind on mastery AND the enemy cannot reach 40 and lead at an
+  End Phase before that Refresh (its claims, your units in its reach: `RACE`). It stops being true as soon as one
+  changes, so read them every round (and take free kills and claims still).
 - Hold back only for a real risk to a key unit this turn, to set up a better attack next activation, or in the
   deck-clock case above.
 - `BEST SHOTS` lists your top attacks this round (hit chance, mean damage, kill chance, worth), low odds included;
@@ -67,15 +69,14 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   activating an Overwatch unit ends its Overwatch for the round, a lone one too; Decaying 2 kills a unit at 2 hp or less as it activates).
 - `act` takes a plan, in order, from the unit selection on: `["activate M3", "cast Valorous Command on M2",
   "move toward husk_2", "attack E1", "end"]`. Units by id, cards and skills by name, options by label
-  (`"I go first"`, `"done staging"`, `"decline"`). A bare option number only for the menu you were shown, or
-  right after another bare number at the next non-action prompt of the same play (`["2", "1"]` for Deadly
-  Bargain's two menus).
+  (`"I go first"`, `"done staging"`, `"decline"`). A bare option number answers only the menu you were shown
+  (an unseen menu stops the plan and is shown; at an amount prompt it is the amount).
   `runefold <card>` casts any card the runefold pick offers.
 - Moves: Every move costs 1 AP whatever its length (`max N` caps it). `"move X,Z"`;
   `"move toward <unit | husk_N | X,Z> [max N]"` makes ONE move to the legal point nearest it along a real route
   (`move toward ... all` spends every move left; the reply gives the route and which of your units to move first);
-  `"move to reach E2 [ranged | melee]"` goes where the attack check accepts an attack on E2. A free move (Dash:
-  Rogarth, Boneclaw Raider, Boots of Celerity) is the menu's `move ... [0AP]` option; a move step uses it first.
+  `"move to reach E2 [ranged | melee]"` goes where the attack check accepts an attack on E2. A free move (Dash,
+  Boots of Celerity) is the menu's `move ... [0AP]` option; a move step uses it first.
   `reach M3`: per enemy an attack now, after a move (where, engagements, Overwatch) or why not; per husk whether it
   can claim; moves left, mean damage, kill chance and AP skills.
 - A flagged step STOPS unsent, with the fact; nothing is spent. A move, shift or charge stops when it would end in
@@ -84,8 +85,9 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   half an inch or less, cross Hazardous terrain for lethal damage or end in it, take Hazardous damage on the way
   (once per unit per round, later a line), or land where the summed `EXPOSURE` can defeat the unit and is worse
   than where it stands (once per unit per round, later a line). A plain move walks round Hazardous terrain when it
-  can (a charge or shift keeps its straight line). A refused move names the reason and the nearest legal point.
-  End a step with `!` (`move 3,4!`, `charge E2!`, `3!`) to send it past every flag.
+  can (a charge or shift keeps its straight line).
+  End a step with `!` (`move 3,4!`, `charge E2!`, `3!`) to send it past every flag (a `move toward` ending
+  farther from the goal stops once if no stop was shown).
 - A charge (2 AP): a straight line to an enemy in sight, rim up to 2x SPD + melee reach away; one melee attack.
   Sight to any point of its base is enough; the charger may sidestep a blocker while its base stays on that line.
 - Retaliation (free hits, rules 6.6): a move, charge or ranged attack out of an engagement, and a skill that says
@@ -103,7 +105,7 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   A hidden window (a swift, any prompt only a held card opens) is never shown, its pass included; a cast stops it.
 - `act` stops early, says why and lists the steps not carried out: a refused step, a prompt the next step does not
   answer, the activation ended, the enemy acted against you. A step answering a prompt that did not open is
-  "not needed". A generic step (`decline`, `pass`, a number) never answers an unseen prompt where your carrier,
+  "not needed". A generic step (`decline`, `pass`) never answers an unseen prompt where your carrier,
   your Seeker or a lethal hit is at stake. After a refused step the unit stays active: `end` ends it
   (no way back to the unit choice); a Frenzied unit that can still charge cannot end (the NOT OFFERED line).
 - `"end all"` ends this and every remaining activation of yours this round (`end all!` regardless,
@@ -121,10 +123,13 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   <word>` a glossary term or rule sections (`rules <word>!` in full). A HAND card's text shows its first time.
 - Every decision of your seat is yours. Only dice, drop confirmations, single-answer prompts and prompts whose
   answer changes nothing are answered for you,
-  and quiet points (before the active unit's menu rises, where the other seat may cast a swift; passed for you unless something is at stake there; the `orders` forms say when).
+  and quiet points (before the active unit's menu rises, where the other seat may cast a swift; passed for you unless something is at stake; the `orders` forms say when).
 - Standing orders (`orders`) answer reactions without waking you; the first `orders` reply (a bare `orders` too)
-  gives every form and the GUARD. Quiet-making: `decline soul_tethering always` (or everkeep_reliquary,
-  spell_immunity, calderas_fist). No orders: every choice wakes you but the quiet points.
+  gives every form and the GUARD. Quiet-making (bar the GUARD): `decline soul_tethering always` (or everkeep_reliquary,
+  spell_immunity, calderas_fist). No orders: every choice wakes you but the quiet points, and a Lobotomy-only
+  window at an activation start that cannot matter (the enemy can attack nothing and has no Protection, Overwatch,
+  Spell Immunity, Relentless or Rend; on your own unit's, no enemy it can attack has one, Counterattack, Riposte,
+  Persist or Distract); any `swift lobotomy ...` order replaces that default.
 - Every line is an engine check, as a fact; nothing forecasts. Helpers compute, you decide: `threats [unit]` (odds
   of ONE attack), `odds <attacker> <target> [with <skill>]`, `combos [unit]`, `husks`, `deck` (yours, sorted),
   `deck enemy` (copies still to come, discard and banish piles), `kill-plan <enemy | all>` (MCP `kill_plan`: your

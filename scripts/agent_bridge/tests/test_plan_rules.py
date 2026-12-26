@@ -15,6 +15,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
@@ -82,8 +83,8 @@ class TestParse(unittest.TestCase):
         self.assertEqual(
             pr.parse("never feed the blob"),
             '"never feed the blob" is no rule form; forms: keep <N> echo | <who> hp >= <N> | <who> no lone charge | '
-            '<who> out of reach of <enemy> | <who> risk below <N>% | <who> within <N>" of <ally> | focus <enemy> | '
-            "bid at most <N> | claim with <who>",
+            '<who> out of reach of <enemy> | <who> risk below <N>% | <who> within <N>" of <ally> | '
+            "bid at most <N> | claim with <who>",  # S318: focus <enemy> retired, no longer listed
         )
 
     def test_nearest_form_is_named(self):
@@ -184,6 +185,9 @@ class TestLosses(unittest.TestCase):
         f111 = pr.stage_facts(o111, echo=echo111, step="stage Warden's Lancer", step_no=3, round_no=1)
         self.assertEqual(f111["cost"], 5)
         self.assertIsNone(pr.check(rule, f110, view_of([])))
+        # S303: a stage before R3 is not reminded of by a rule that names no round (staging is where echo goes then)
+        self.assertIsNone(pr.check(rule, f111, view_of([])))
+        f111 = pr.stage_facts(o111, echo=echo111, step="stage Warden's Lancer", step_no=3, round_no=3)
         v = pr.check(rule, f111, view_of([]))
         self.assertIsNotNone(v)
         self.assertEqual(v.text, "this step leaves you 0 echo (stage Warden's Lancer, 5; echo 5 now)")
@@ -212,12 +216,14 @@ class TestLosses(unittest.TestCase):
         # R1's landing: nothing can attack it; R2's: E1 and E4 can charge her there
         self.assertIsNone(pr.check(reach, f1, view_of(r1["units"])))
         f2 = pr.move_facts(r2["toward"], unit="M3", step=r2["plan"][2], step_no=3, round_no=2)
-        v = pr.check(reach, f2, view_of(r2["units"]))
+        # S296: the landing's kill figure was 2%: a trivial threat, no reminder; with a real figure it is said
+        self.assertIsNone(pr.check(reach, f2, view_of(r2["units"])))
+        v = pr.check(reach, dict(f2, kill_now=45), view_of(r2["units"]))
         self.assertIsNotNone(v)
         self.assertEqual(
             v.text,
-            "M3 (Griza, Lingering Wound) would land where E1 (Bloodfrenzy Berserker), E4 (Tarok Beast) can attack it "
-            "this round (exposed: E1, E4; only with a card: E2)",
+            "M3 (Griza, Lingering Wound) would land at (-2,13.5) where E1 (Bloodfrenzy Berserker), E4 (Tarok Beast) "
+            "can attack it: kill 45% this round (exposed: E1, E4; only with a card: E2)",
         )
         # form 5 on the same landing: 2% this round and next (the 'each of' form)
         self.assertIsNone(pr.check(ok_rule("Seeker risk below 3%"), f2, view_of(r2["units"])))
@@ -239,6 +245,13 @@ class TestLosses(unittest.TestCase):
         facts = pr.activation_facts(
             m5["plan"], unit="M5", offers=pr.offers_from(shots=m5["best_shots"]), step_no=1, round_no=5
         )
+        # S318: the form is retired: a stored rule of it reminds of nothing; its check is kept and read below with
+        # the form turned back on
+        self.assertIsNone(pr.check(rule, facts, view_of(m5["units"])))
+        with mock.patch.object(pr, "RETIRED_FORMS", frozenset()):
+            self._focus_062(g, rule, m5, facts)
+
+    def _focus_062(self, g, rule, m5, facts):
         v = pr.check(rule, facts, view_of(m5["units"]))
         self.assertIsNotNone(v)
         self.assertEqual(
@@ -272,12 +285,14 @@ class TestLosses(unittest.TestCase):
         self.assertEqual(g["plan"][1], "move toward -12.5,7")
         facts = pr.move_facts(g["toward"], unit="M2", step=g["plan"][1], step_no=2, round_no=3)
         rule = ok_rule("carriers out of reach of Alekia")
-        v = pr.check(rule, facts, view_of(g["units"]))
+        # S296: the kill figure there was 0%: no reminder; a real figure is said
+        self.assertIsNone(pr.check(rule, facts, view_of(g["units"])))
+        v = pr.check(rule, dict(facts, kill_now=40, kill_next=40), view_of(g["units"]))
         self.assertIsNotNone(v)
-        self.assertEqual(
+        self.assertRegex(
             v.text,
-            "M2 (Woe-Caster Shaman, carrier) would land where E2 (Experiment 2, Alekia) can attack it this round "
-            "(exposed: E2; only with a card: E4, E6, E3)",
+            r"^M2 \(Woe-Caster Shaman, carrier\) would land at \(\S+\) where E2 \(Experiment 2, Alekia\) can attack "
+            r"it: kill 40% this round \(exposed: E2; only with a card: E4, E6, E3\)$",
         )
         # form 5 would not have fired: the kill figure there was 0%
         self.assertIsNone(pr.check(ok_rule("carriers risk below 30%"), facts, view_of(g["units"])))
@@ -306,7 +321,10 @@ class TestOtherForms(unittest.TestCase):
         o_m2 = next(o for o in d["options"] if o["label"].startswith("claim Guardian's Aegis for M2"))
         o_m3 = next(o for o in d["options"] if o["label"].startswith("claim Guardian's Aegis for M3"))
         f = pr.claim_facts(o_m2, d["options"], step="3", round_no=1)
-        v = pr.check(rule, f, view_of(units))
+        # S296: M2 claims at husk_1, M3 keeps its own claim at husk_2: nothing taken from the named unit
+        self.assertIsNone(pr.check(rule, f, view_of(units)))
+        same = [dict(o, husk="husk_1") for o in d["options"]]
+        v = pr.check(rule, pr.claim_facts(dict(o_m2, husk="husk_1"), same, step="3", round_no=1), view_of(units))
         self.assertEqual(v.text, "M2 claims; your plan: Cabra Mauler carries (M2 is not it; option 4 claims with M3)")
         self.assertIsNone(pr.check(rule, pr.claim_facts(o_m3, d["options"], step="4", round_no=1), view_of(units)))
 
@@ -318,9 +336,10 @@ class TestOtherForms(unittest.TestCase):
         self.assertIsNotNone(pr.check(ok_rule("keep 2 echo until R4"), f, view_of(units)))
         self.assertIsNotNone(pr.check(ok_rule("keep 2 echo while Alekia stands"), f, view_of(units)))
         self.assertIsNone(pr.check(ok_rule("keep 2 echo while Alekia stands"), f, view_of([])))
-        # a swift out of turn: only form 1 is checked
+        # S296: a cast out of turn spends the reserve it was kept for: no reminder (a stage still has one)
         sw = dict(f, out_of_turn=True)
-        self.assertIsNotNone(pr.check(ok_rule("keep 2 echo"), sw, view_of(units)))
+        self.assertIsNone(pr.check(ok_rule("keep 2 echo"), sw, view_of(units)))
+        self.assertIsNotNone(pr.check(ok_rule("keep 2 echo"), dict(sw, kind="stage"), view_of(units)))
 
     def test_boundaries_pass(self):
         # exactly N left, exactly N hp, an ally exactly N" away, a kill exactly below N: no breach
@@ -371,35 +390,26 @@ class TestOtherForms(unittest.TestCase):
     def test_place_uses_the_card(self):
         # a unit being placed has no code yet: a card-name subject matches the staged card
         rule = ok_rule("Griza out of reach of any")
-        f = {"kind": "place", "card": "Griza, Lingering Wound", "x": 1, "z": 2, "exposed": ["E3"], "seeker": True}
+        f = {"kind": "place", "card": "Griza, Lingering Wound", "x": 1, "z": 2, "exposed": ["E3"], "seeker": True,
+             "kill_now": 50}  # fmt: skip
         v = pr.check(rule, f, view_of([{"id": "E3", "card": "Tarok Beast", "mine": False}]))
         self.assertIsNotNone(v)
         self.assertIn("E3 (Tarok Beast)", v.text)
         self.assertIsNotNone(pr.check(ok_rule("Seeker out of reach of any"), f, view_of([])))
         self.assertIsNone(pr.check(ok_rule("carriers out of reach of any"), f, view_of([])))
 
-    def test_check_all_and_stop_text(self):
+    def test_check_all_and_the_reminder(self):
         units = [{"id": "M2", "card": "Twinblades Skirmisher", "mine": True, "carrier": True}]
         rules = [(1, ok_rule("carriers no lone charge")), (2, ok_rule("carriers out of reach of any"))]
-        f = {"kind": "charge", "unit": "M2", "x": 6.7, "z": -8.8, "allies": {}, "exposed": ["E5"], "step": "charge E1"}
+        f = {"kind": "charge", "unit": "M2", "x": 6.7, "z": -8.8, "allies": {}, "exposed": ["E5"], "step": "charge E1",
+             "kill_now": 50}  # fmt: skip
         hits = pr.check_all(rules, f, view_of(units + [{"id": "E5", "card": "Warfront Commander", "mine": False}]))
         self.assertEqual([n for n, _r, _v in hits], [1, 2])
-        t = pr.stop_text(hits, step_no=2)
-        self.assertTrue(t.startswith('PLAN RULE 1 ("carriers no lone charge"): M2 (Twinblades Skirmisher, carrier)'))
-        self.assertIn('; PLAN RULE 2 ("carriers out of reach of any"): ', t)
-        self.assertTrue(t.endswith(". This step was not sent (step 1 was); send it again to play it anyway."))
-        self.assertTrue(
-            pr.stop_text(hits[:1], step_no=1).endswith(". This step was not sent; send it again to play it anyway.")
-        )
-        self.assertIn("(steps 1-2 were)", pr.stop_text(hits[:1], step_no=3))
-        self.assertEqual(
-            pr.again_text(1, "charge E3"),
-            "(plan rule 1 broken again at 'charge E3': stopped once this round already, so sent)",
-        )
-        self.assertEqual(
-            pr.stop_line(2, "charge E1", hits[:1]),
-            "STOPPED at step 2 ('charge E1'): " + pr.stop_text(hits[:1], step_no=2),
-        )
+        # S296: no stop text; each breach is one reminder line, the step sent
+        t = pr.reminder_text(*hits[0])
+        self.assertTrue(t.startswith('(plan rule 1 "carriers no lone charge": M2 (Twinblades Skirmisher, carrier)'))
+        self.assertTrue(t.endswith("; sent)"))
+        self.assertFalse(hasattr(pr, "stop_text"))
 
 
 class TestNudges(unittest.TestCase):

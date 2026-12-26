@@ -44,31 +44,74 @@ def seat_switches(
     lessons: bool = False,
     plan_seat: str | None = None,
     lessons_seat: str | None = None,
+    lookups_seat: str | None = None,
+    guide_seat: str | None = None,
 ) -> dict | None:
     """Per-seat game plan / lessons switches of a two-agent host: None when neither --game-plan-seat nor
     --lessons-seat is given (the host-wide switches, as before); else {seat: {"game_plan": bool, "lessons": bool}}.
     --game-plan-seat defaults to both with --game-plan, else none; --lessons-seat defaults to the plan's seats with
-    --lessons, else none. Lessons go only to a seat with the game plan. Raises ValueError with a plain message."""
-    if plan_seat is None and lessons_seat is None:
+    --lessons, else none. S298: a seat may have the lessons (the mined notes and the threat list) without the game
+    plan: the measurement's notes arm. S322: --lookups-seat (merge8.md section 6) adds a "lookups" key to each seat's
+    switches (the seat named gets the combo sheet, the lookups and `threats` / `combos`; the others none of them);
+    without it there is no "lookups" key and every seat is as before. S323: --guide-seat adds a "guide" key the same
+    way (the seat named reads its Seeker's tuned deck guide, DECKS_TUNED.md; the others the released one; without
+    it every seat reads what the host's switch says, core.tuned_guides_on: the tuned guide unless switched off). Raises
+    ValueError with a plain message."""
+    if plan_seat is None and lessons_seat is None and lookups_seat is None and guide_seat is None:
         return None
     if not two:
+        if guide_seat is not None:
+            raise ValueError("--guide-seat is for a two-agent game: add --two-seats")
+        if lookups_seat is not None:
+            raise ValueError(
+                "--game-plan-seat, --lessons-seat and --lookups-seat are for a two-agent game: add --two-seats"
+            )
         raise ValueError("--game-plan-seat and --lessons-seat are for a two-agent game: add --two-seats")
-    for opt, v in (("--game-plan-seat", plan_seat), ("--lessons-seat", lessons_seat)):
+    for opt, v in (
+        ("--game-plan-seat", plan_seat),
+        ("--lessons-seat", lessons_seat),
+        ("--lookups-seat", lookups_seat),
+        ("--guide-seat", guide_seat),
+    ):
         if v is not None and v not in SEAT_CHOICES:
             raise ValueError(f"{opt} takes one of {', '.join(SEAT_CHOICES)}, not {v!r}")
     plan = set(_SEATS_OF[plan_seat if plan_seat is not None else ("both" if game_plan else "none")])
-    if lessons_seat is None:
-        less = set(plan) if lessons else set()
-    else:
-        less = set(_SEATS_OF[lessons_seat])
-        bare = sorted(less - plan)
-        if bare:
-            raise ValueError(
-                f"--lessons-seat {lessons_seat}: {' and '.join(bare)} {'has' if len(bare) == 1 else 'have'} no game "
-                f"plan (--game-plan-seat {plan_seat if plan_seat is not None else ('both' if game_plan else 'none')}); "
-                "lessons go only to a seat with the game plan"
-            )
-    return {s: {"game_plan": s in plan, "lessons": s in less} for s in SEATS}
+    less = (set(plan) if lessons else set()) if lessons_seat is None else set(_SEATS_OF[lessons_seat])
+    out = {s: {"game_plan": s in plan, "lessons": s in less} for s in SEATS}
+    if lookups_seat is not None:
+        for s in SEATS:
+            out[s]["lookups"] = s in _SEATS_OF[lookups_seat]
+    if guide_seat is not None:
+        for s in SEATS:
+            out[s]["guide"] = s in _SEATS_OF[guide_seat]
+    return out
+
+
+def arm_of(sw: dict | None) -> str | None:
+    """S298: a seat's measurement arm from its switches: "plan" (the game plan and the lessons), "notes" (the lessons,
+    no plan: the notes and the threat list), "plan_only" (the plan, no lessons), "control" (neither); None unknown."""
+    if not isinstance(sw, dict):
+        return None
+    if sw.get("arm"):
+        return str(sw["arm"])
+    gp, le = sw.get("game_plan"), sw.get("lessons")
+    if gp is None and le is None:
+        return None
+    lk = sw.get("lookups")
+    gd = sw.get("guide")
+    if gd is not None and not gp and not lk:
+        # S323: "tuned" (the tuned deck guide and the notes; no plan, no sheet, no lookups), "released" (none of them)
+        if gd and le:
+            return "tuned"
+        if not gd and not le:
+            return "released"
+    if lk is not None and not gp:
+        # S322: with the per-seat lookups switch: "full" (notes, sheet, lookups; no plan), "sheets" (sheet and lookups
+        # only), "bare" (none of them), "notes" (notes without the lookups)
+        return {(True, True): "full", (False, True): "sheets", (True, False): "notes"}.get((bool(le), bool(lk)), "bare")
+    return {(True, True): "plan", (False, True): "notes", (True, False): "plan_only"}.get(
+        (bool(gp), bool(le)), "control"
+    )
 
 
 def switches_line(switches: dict) -> str:
@@ -76,7 +119,16 @@ def switches_line(switches: dict) -> str:
     player2 none'."""
 
     def one(s: str) -> str:
-        on = [n for n, k in (("game plan", "game_plan"), ("lessons", "lessons")) if switches[s].get(k)]
+        on = [
+            n
+            for n, k in (
+                ("game plan", "game_plan"),
+                ("lessons", "lessons"),
+                ("lookups", "lookups"),
+                ("tuned guide", "guide"),
+            )
+            if switches[s].get(k)
+        ]
         return f"{s} {' + '.join(on) if on else 'none'}"
 
     return "seat switches: " + ", ".join(one(s) for s in SEATS)
@@ -87,13 +139,29 @@ def apply_seat_switches(game: TwoSeatGame, sessions: dict, switches: dict) -> No
     trail (kind `seat_switches`) and each seat's summary file (TwoSeatGame.leave). Nothing a seat reads changes."""
     import core as C
 
-    game.seat_switches = {s: dict(switches[s]) for s in SEATS}
+    # S298: the record says each seat's measurement arm (arm_of) beside its switches
+    game.seat_switches = {s: {**switches[s], "arm": arm_of(switches[s])} for s in SEATS}
     for s in SEATS:
         sess = sessions[s]
-        sess.core.set_seat_switches(switches[s]["game_plan"], switches[s]["lessons"])
+        # S322: the seat's lookups (None without --lookups-seat: the Core's own, as before)
+        sess.core.set_seat_switches(
+            switches[s]["game_plan"],
+            switches[s]["lessons"],
+            lookups=switches[s].get("lookups"),
+            guide=switches[s].get("guide"),  # S323 (None without --guide-seat: the host's switch, tuned_guides_on)
+        )
         # the handbook's switches once the seat has stopped or conceded (its Core is gone: session.py `handbook`)
         sess.seat_kw = C.seat_handbook_kw(sess.core)
         sess._trail("seat_switches", {"seat_switches": game.seat_switches}, "")
+
+
+def record_notes_store(game: TwoSeatGame, sessions: dict, facts: dict) -> None:
+    """S302 (B3): the notes store this host read (cli.notes_store_facts: its path, sha256, short hash, note and
+    live-note counts) in the game record: a row of each seat's trail (kind `notes_store`) and each seat's summary
+    file (TwoSeatGame.leave). Nothing a seat reads changes."""
+    game.notes_store = {k: facts.get(k) for k in ("path", "sha256", "sha", "notes", "live")}
+    for s in SEATS:
+        sessions[s]._trail("notes_store", {"notes_store": game.notes_store}, "")
 
 
 def result_line(over: dict | None) -> str:
@@ -155,6 +223,8 @@ class TwoSeatGame:
         # per-seat game plan / lessons switches (apply_seat_switches), written into each seat's summary file; None:
         # the host-wide switches, and the file as before
         self.seat_switches: dict | None = None
+        # S302: the notes store the host read (record_notes_store), written into each seat's summary file; None: none
+        self.notes_store: dict | None = None
 
     # ------------------------------------------------------------------ the console
     def start(self) -> None:
@@ -269,6 +339,8 @@ class TwoSeatGame:
             if self.seat_switches is not None:
                 # the record only (the seat's reply was sent before): which seat had the game plan and the lessons
                 summary = {**summary, "seat_switches": self.seat_switches}
+            if self.notes_store is not None:
+                summary = {**summary, "notes_store": self.notes_store}
             try:
                 with open(Path(self.dir) / f"summary_{seat}.json", "w", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(summary, ensure_ascii=False, indent=1) + "\n")

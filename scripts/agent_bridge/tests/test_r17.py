@@ -619,7 +619,8 @@ class TestViewLines(unittest.TestCase):
             "me": {"mastery": 0, "after_claims": {"mastery": 20}},
             "opp": {"mastery": 0, "after_claims": {"mastery": 20}},
         }
-        v = view(round=1, clock=ck, race=rc, me=dict(VIEW["me"], mastery=0), opp=dict(VIEW["opp"], mastery=0))
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R10 (was R1) for the R12 Refresh
+        v = view(round=10, clock=ck, race=rc, me=dict(VIEW["me"], mastery=0), opp=dict(VIEW["opp"], mastery=0))
         L, _ = self.lines(v)
         self.assertIn("+40 needed before it", L["clock"])
         self.assertIn("(+20 after the end-phase claims: you 20, the enemy 20)", L["clock"])

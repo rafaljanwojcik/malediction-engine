@@ -701,6 +701,28 @@ function World.install(opts)
         end
         Bridge._bot_match_deck_wrapped = true
     end
+    -- S295 (g094p2): headless deck-to-hand tutors. Call Spellbound's "reveal it and add it to your hand" (and Call the
+    -- Fallen, the same Bridge call) mirrors the take onto the physical deck AFTER the logical move, and on a failed
+    -- mirror the engine repairs the desync by taking the card back out of the hand onto the deck bottom. This world
+    -- has no deck object, so the take always failed ("no deck object") and every such card silently went to the
+    -- bottom of the deck. Nothing physical to mirror: the take counts as done. Only while a world is current and only
+    -- when the deck object is missing; a found deck keeps the engine's own path. Wrapped once per Bridge table.
+    if Bridge and Bridge.take_deck_card_to_hand and Bridge._resolve_deck and not Bridge._bot_match_take_wrapped then
+        local real_take = Bridge.take_deck_card_to_hand
+        Bridge.take_deck_card_to_hand = function(player_key, card_name, callback)
+            if World._current then
+                local okd, deck_obj = pcall(Bridge._resolve_deck, player_key)
+                if okd and deck_obj == nil then
+                    if callback then
+                        callback(true)
+                    end
+                    return
+                end
+            end
+            return real_take(player_key, card_name, callback)
+        end
+        Bridge._bot_match_take_wrapped = true
+    end
     -- Playtest fix (H): headless discard piles. Necrophage moves a unit card from the discard pile to the banish
     -- pile physically after the logical move; this world has no card objects on the table, so the scan found
     -- nothing, the retries ran out and the engine said "the physical card ... was not found in the discard -- move

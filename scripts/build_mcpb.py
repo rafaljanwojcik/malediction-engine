@@ -66,12 +66,18 @@ SERVER_FILES = (
     # check (game_plan loads them)
     "scripts/agent_bridge/plan_rules.py",
     "scripts/agent_bridge/card_facts.py",
+    # (S298) the mined notes at plan time (core loads notes_view; notes_view imports mine_lessons, which reads the
+    # card database, the skill taxonomy and the effect tags below)
+    "scripts/agent_bridge/notes_view.py",
+    "scripts/agent_bridge/mine_lessons.py",
     # the mirror's host (build_lua.MIRROR_EXTRA) and the harness's bridge chunk
     "scripts/agent_bridge/mirror_host.lua",
     "scripts/agent_bridge/bridge.lua",
     # what the AI reads (handbook, resources) and the connector's own README
     "scripts/agent_bridge/HANDBOOK.md",
     "scripts/agent_bridge/DECKS.md",
+    # the tuned deck guides (core._deck_section; read by default since 2026-12-26)
+    "scripts/agent_bridge/DECKS_TUNED.md",
     "scripts/agent_bridge/STRATEGY.json",  # the strategy layer (core.strategy_of; decks.py writes it)
     "scripts/agent_bridge/README.md",
     # the mirror reads the build order, DEV_MODULES, MIRROR_PROTOCOL and the stamp from it

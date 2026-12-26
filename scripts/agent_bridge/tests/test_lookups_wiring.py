@@ -288,7 +288,10 @@ class TestOff(unittest.TestCase):
         self.assertNotIn(C.LOOKUPS_HELP_HEAD, hb)
         os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
         on = C.handbook_text("griza")
-        self.assertEqual(on, hb + C.lookups_help())
+        # 2026-12-26: a seat with the lookups on reads the released deck guide (the tuned one is the default without
+        # them), so the lookups add their help to the released handbook
+        self.assertEqual(on, C.handbook_text("griza", lookups=False, tuned=False) + C.lookups_help())
+        self.assertNotEqual(hb, C.handbook_text("griza", lookups=False, tuned=False), "the default is the tuned guide")
 
     def test_no_pointer_and_no_start_line_while_off(self):
         v, deck = lethal_view(hp_m4=2)

@@ -729,8 +729,11 @@ describe("S189 agent facts (Lua)", function()
             local pair = c .. " 4 carrier (enemy -10) + " .. r .. " 6 -> you 41, enemy 28"
             assert.truthy(w.text:find(pair, 1, true), w.text)
             -- S189 fix (review A F10): to the nearest 10%
+            -- S311 (triage6 E7): both by one unit: each target's figure with M1's attacks split, never above the
+            -- figure of all its attacks on that target alone
             local kc = AV.kill_band(kill_of(AV, c))
-            assert.truthy(w.text:find(c .. " kill ~" .. kc .. "% by " .. m1, 1, true), w.text)
+            local got = tonumber(w.text:match(c .. " kill ~(%d+)%% by " .. m1))
+            assert.truthy(got and got <= kc, w.text)
             -- S189 fix (review A F7): one attacker for both halves only when it can attack both now, said so
             assert.truthy(
                 w.text:find("both by " .. m1 .. ": both in reach now, 2 AP, so not every attack on each", 1, true),

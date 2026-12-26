@@ -41,6 +41,7 @@ ENV = (
     "AGENT_BRIDGE_LOOKUPS",
     "AGENT_BRIDGE_STRATEGY",
     "AGENT_BRIDGE_HINTS_OFF",
+    "AGENT_BRIDGE_TUNED_GUIDES",
 )
 
 
@@ -255,10 +256,10 @@ class TestOff(unittest.TestCase):
             extra = [ln for t in on for ln in added(t)]
             # fix round (review drift #8): the exact lines, in the replies they come in (both games are recorded from
             # the seat's first decision: the setup plan's start line in its first reply, the game plan's at its first
-            # R1 deploy decision, reply 12)
+            # R1 deploy decision, reply 12; S313: the setup bid's line at the setup bid, reply 9 or 10)
             want = {
-                "seq:v43-player2": [(0, G.SETUP_START_LINE), (12, G.GAME_START_LINE)],
-                "seq:v44-player1": [(0, G.SETUP_START_LINE), (12, G.GAME_START_LINE)],
+                "seq:v43-player2": [(0, G.SETUP_START_LINE), (9, G.BID_STEP_LINE), (12, G.GAME_START_LINE)],
+                "seq:v44-player1": [(0, G.SETUP_START_LINE), (10, G.BID_STEP_LINE), (12, G.GAME_START_LINE)],
             }
             self.assertEqual([(i, ln) for i, t in enumerate(on) for ln in added(t)], want[key], key)
             self.assertEqual([("\n".join(ln for ln in t.split("\n") if ln not in extra)) for t in on], gold[key], key)
@@ -365,15 +366,13 @@ class TestWiring(unittest.TestCase):
         again = c.state("full")
         self.assertEqual(added(again), [])
 
-    def test_the_first_act_is_stopped_once(self):
+    def test_the_first_act_goes_with_no_plan(self):
+        # S296 (the owner, 2026-12-25): the plan never stops a game action; the first act's stop is gone
         c = self.core()
         c.wait_for_turn(1.0)
-        self.assertEqual(c.act(["1"]), G.SETUP_FIRST_ACT_STOP)
-        self.assertEqual(c.adapter.answers, [], "nothing was sent")
-        self.assertEqual(c.stats["acts"], 0)
         c.act(["1"])
-        self.assertEqual(len(c.adapter.answers), 1, "the second send goes through")
-        self.assertTrue(c.summary()["game_plan"]["first_act_stopped"])
+        self.assertEqual(len(c.adapter.answers), 1, "sent at once")
+        self.assertFalse(c.summary()["game_plan"]["first_act_stopped"])
 
     def test_a_bang_goes_through_and_a_written_plan_is_never_stopped(self):
         c = self.core()
@@ -391,7 +390,8 @@ class TestWiring(unittest.TestCase):
         c = self.core()
         c.wait_for_turn(1.0)
         self.assertIn("plan setup: stored as v1", c.plan_cmd(SETUP_TEXT))
-        self.assertIn("REFUSED", c.plan_cmd("setup\nbid: max 2"))
+        # S303 (M2): a write with something usable is stored; one with nothing usable is still refused
+        self.assertIn("REFUSED", c.plan_cmd("setup\ncorner: a lot"))
         self.assertEqual("plan amended: v2 (bid)", c.plan_cmd("amend bid: max 3 for a better corner"))
         self.assertTrue(c.plan_cmd("").startswith("YOUR PLAN (v2):"))
         self.assertIn("PLAN HELP", c.plan_cmd("help"))
@@ -440,7 +440,8 @@ class TestWiring(unittest.TestCase):
         v2["round"], v2["phase"] = 2, "action"
         c.adapter.view_data = v2
         c.adapter.queue = [dict(d, id=7, round=2)]
-        self.assertEqual(added(c.wait_for_turn(1.0)), [])
+        # S298: the enemy threat list (once, at the first decision past setup) is not a plan check
+        self.assertEqual([x for x in added(c.wait_for_turn(1.0)) if not x.startswith("ENEMY THREATS")], [])
 
     def test_a_new_game_starts_a_new_plan(self):
         c = self.core()
@@ -572,7 +573,7 @@ class TestFixRound(unittest.TestCase):
                 self.assertIn(
                     "YOUR DECK: Polinore, Prime Archivist with Runefold Gauntlet; 30 cards (your starting", mine
                 )
-                self.assertIn("REFUSED", blue.plan_cmd("game\nwin: R6 on husk_1\ntargets: Healing Light"))
+                self.assertIn("REFUSED", blue.plan_cmd("game\ntargets: Healing Light"))
                 self.assertEqual(blue.plan.summary()["material_reads"], 1, "the early call was not counted")
             finally:
                 game.stop()
@@ -591,7 +592,9 @@ class TestFixRound(unittest.TestCase):
         v["round"], v["phase"] = 4, "action"
         q = [dict(d, id=40, round=4, type="action_select_unit"), dict(d, id=41, round=4, type="action_select_unit")]
         c = self.core(view=v, queue=q)
-        self.assertEqual(added(c.wait_for_turn(1.0)), [G.GAME_LATE_LINE])
+        # S298: the enemy threat list comes once with the late line (the game plan's moment for a Core made later)
+        first = added(c.wait_for_turn(1.0))
+        self.assertEqual([x for x in first if not x.startswith("ENEMY THREATS")], [G.GAME_LATE_LINE])
         self.assertNotIn("!", G.GAME_LATE_LINE)
         c.act(["1"])
         self.assertEqual(len(c.adapter.answers), 1, "no first-act stop in round 4")
@@ -599,15 +602,20 @@ class TestFixRound(unittest.TestCase):
         c2 = self.core(view=v, queue=[dict(d, id=40, round=4, type="action_select_unit")])
         c2.plan.game = G.GamePlan()
         c2.plan.check["round"] = 4  # written in this round: its first check is the next round's
-        self.assertEqual(added(c2.wait_for_turn(1.0)), [], "no line once a game plan is written")
+        self.assertEqual(
+            [x for x in added(c2.wait_for_turn(1.0)) if not x.startswith("ENEMY THREATS")],
+            [],
+            "no line once a game plan is written",
+        )
 
-    def test_c4_the_stop_suggests_no_bang_and_a_forced_dict_step_goes_through(self):
-        self.assertNotIn("!", G.SETUP_FIRST_ACT_STOP)
-        self.assertIn("send the act again to play without one", G.SETUP_FIRST_ACT_STOP)
+    def test_c4_a_forced_dict_step_and_a_bang_go_through(self):
+        # S296: no first-act stop exists any more; every form of the first act goes
+        self.assertFalse(hasattr(G, "SETUP_FIRST_ACT_STOP"))
         c = self.core()
         c.wait_for_turn(1.0)
-        c.act([{"answer": "1", "force": True}])
-        self.assertFalse(c.plan_first_stop, "a dict step with force: true is a forced step")
+        out = c.act([{"answer": "1", "force": True}])
+        self.assertNotIn("GAME PLAN", out)
+        self.assertFalse(c.plan_first_stop)
         c2 = self.core()
         c2.wait_for_turn(1.0)
         c2.act(["1!"])
@@ -638,12 +646,14 @@ class TestFixRound(unittest.TestCase):
         out = c.plan_cmd("game\nwin: claims on husk_1 and 40 by R6\nnote: Twin Flames on their archers")
         self.assertIn("stored", out)
         self.assertNotIn(G.CHECK_HEAD, show(3, 3), "not in the round it was first written")
-        self.assertIn(G.CHECK_HEAD + "R4", show(4, 4))
+        # S296: no round check each round; S318: with nothing big changed it is not shown again (no timer)
+        self.assertNotIn(G.CHECK_HEAD, show(4, 4))
+        self.assertNotIn(G.CHECK_HEAD, show(5, 5))
 
     # ------------------------------------------------------------------ D: the text shown
     def test_d1_new_text_says_game_plan(self):
         """The command is `plan`; the feature is "game plan" in every new text (an act's steps are "a plan")."""
-        for t in (G.GAME_FIRST_ACT_STOP, G.GAME_LATE_LINE, G.help_text(True, False)):
+        for t in (G.GAME_START_LINE, G.GAME_LATE_LINE, G.help_text(True, False)):
             body = t[len(G.START_PREFIX) :] if t.startswith(G.START_PREFIX) else t
             self.assertIn("game plan", body.lower(), t)
         self.assertIn("game plan", self._mcp_plan_description())
@@ -696,26 +706,27 @@ class TestFixRound(unittest.TestCase):
         os.environ["AGENT_BRIDGE_LESSONS"] = "1"
         both = C.handbook_text("griza")
         self.assertIn("\n\n## Your game plan\n", both)
-        self.assertIn("\n\n## Lessons from earlier games\n", both)
+        self.assertIn("\n\n## Notes from earlier games\n", both)  # S298: the notes are mined, not written live
         os.environ.pop("AGENT_BRIDGE_GAME_PLAN")
         only = C.handbook_text("griza")
         self.assertNotIn("## Your game plan", only)
-        self.assertIn("\n\n## Lessons from earlier games\n", only)
+        self.assertIn("\n\n## Notes from earlier games\n", only)
         self.assertNotIn("\n\n\n", only[-600:])
 
     def test_d7_and_m30_event_rows_have_their_own_field(self):
         c = self.core()
         c.wait_for_turn(1.0)
-        self.assertEqual(c.act(["1"]), G.SETUP_FIRST_ACT_STOP)
+        c.act(["1"])  # S296: sent, no first-act stop row
+        self.assertEqual(len(c.adapter.answers), 1)
         c.plan_cmd(SETUP_TEXT)
         c.plan_cmd("amend bid: max 1")
         c.plan_cmd("")
         c.plan_cmd("material mine")
         events = [a.get("event") for k, a in self.trail if k == "plan" and a.get("event")]
-        self.assertEqual(events, ["start", "first_act_stop", "setup_write", "amend", "read", "material"])
+        self.assertEqual(events, ["start", "setup_write", "amend", "read", "material"])
         self.assertTrue(all("op" not in a for k, a in self.trail if k == "plan"))
-        stop = next(a for k, a in self.trail if a.get("event") == "first_act_stop")
-        self.assertEqual((stop["round"], stop["decision"]), (1, 1))
+        sw = next(a for k, a in self.trail if a.get("event") == "setup_write")
+        self.assertEqual(sw["round"], 1)
 
     # ------------------------------------------------------------------ E: the HTTP host while off
     def test_m6_lessons_refused_at_the_http_host_while_off(self):
@@ -826,7 +837,9 @@ class TestMeasured(unittest.TestCase):
                 out.append(core.wait_for_turn(1.0))
         rounds = {st["view"].get("round") for st in seq["steps"]} - {None}
         blocks = [t for t in out if G.CHECK_HEAD in t]
-        self.assertEqual(len(blocks), len([r for r in rounds if r >= 2]))
+        # S296: shown again only on a big change or after two full rounds, never more than once a round
+        self.assertGreater(len(blocks), 0)
+        self.assertLessEqual(len(blocks), len([r for r in rounds if r >= 2]))
         for t, g in zip(out, gold, strict=True):
             self.assertLess(len(t) - len(g), 1200)
 
@@ -939,15 +952,14 @@ HAND_WRITTEN = (
 
 
 class TestSetupPlan(unittest.TestCase):
-    def test_the_spec_form_stored_with_its_bid_rule(self):
+    def test_the_spec_form_stored_without_a_bid_rule(self):
+        # S313 (why6): the bid is free text; no rule is made from it
         sp = G.SetupPlan()
         ok, reply = sp.write(SPEC_SETUP, {"parse_rule": fake_parse, "v": 1})
         self.assertTrue(ok, reply)
-        self.assertEqual(
-            reply, "plan setup: stored as v1 (246 of 600 characters; rule 0: bid at most 2, checked at the setup bid)"
-        )
-        self.assertEqual(sp.bid_max, 2)
-        self.assertEqual(sp.rule, {"form": 8, "text": "bid at most 2"})
+        self.assertEqual(reply, "plan setup: stored as v1 (246 of 600 characters)")
+        self.assertIsNone(sp.bid_max)
+        self.assertIsNone(sp.rule)
         self.assertEqual(set(sp.fields), {"terrain", "husks", "bid", "corner", "r1"})
         self.assertEqual(sp.notes, [])
 
@@ -967,15 +979,22 @@ class TestSetupPlan(unittest.TestCase):
             f = {**base, **kw}
             return "\n".join(f"{k}: {v}" for k, v in f.items() if v is not None)
 
+        # S303 (M2): what passes is stored and the rest named in one line; refused only when nothing passes
         for t, why in (
-            (text(bid=None), "bid missing"),
+            (text(r1=None), "r1 missing"),
             (text(r1=None, corner=None), "corner, r1 missing"),
-            (text(bid="a cheap card"), "bid: write it as max <N>"),
-            (text(corner="whatever comes"), "corner: say what you take if you win the bid"),
-            (text(r1="x" * 161), "r1: 161 characters, over 160"),
+            (text(corner="whatever comes"), "dropped (1): corner: say what you take if you win the bid"),
+            (text(r1="x" * 161), "dropped (1): r1: 161 characters, over 160"),
             (text(terrain="t" * 150, husks="h" * 150, r1="r" * 150, corner="zone " + "c" * 150), "over 600"),
-            ("plan: win the bid", "unknown field 'plan'"),
+        ):
+            ok, reply = G.SetupPlan().write(t, {"parse_rule": fake_parse})
+            self.assertTrue(ok, t)
+            self.assertTrue(reply.startswith("plan setup: stored"), reply)
+            self.assertIn(why, reply, t)
+        for t, why in (
+            ("plan: win the bid", "no field found"),
             ("", "no field found"),
+            ("corner: a lot", "corner: say"),
         ):
             ok, reply = G.SetupPlan().write(t, {"parse_rule": fake_parse})
             self.assertFalse(ok, t)
@@ -987,7 +1006,8 @@ class TestSetupPlan(unittest.TestCase):
         ok, reply = G.SetupPlan().write(
             f"terrain: {line[2:120]}\nbid: max 2\ncorner: zone\nr1: husk_1", {"handbook_text": HANDBOOK}
         )
-        self.assertFalse(ok)
+        self.assertTrue(ok, reply)  # S303 (M2): the copied terrain dropped, the rest stored
+        self.assertIn("dropped (1): terrain: ", reply)
         self.assertIn("copied from the handbook", reply)
 
 
@@ -1017,10 +1037,6 @@ class TestGamePlanFields(unittest.TestCase):
                 'win: "Press every round and keep carriers safe." names nothing of this game (a husk, a card, a '
                 "unit, a round)",
             ),
-            ("win: take husk_2 and husk_4 early", "win: names no round from R2 to R13"),
-            ("win: by R6", "win: names no husk, card or number besides the round"),
-            ("win: husk_2 by R14", "win: names no round from R2 to R13"),
-            ("win: husk_2 by R1", "win: names no round from R2 to R13"),
             (
                 "win: husk_2 by R6\ntargets: their fragile units",
                 "targets: names no enemy unit or card (an E-code, or a card of the enemy list: plan material enemy)",
@@ -1037,7 +1053,7 @@ class TestGamePlanFields(unittest.TestCase):
             ("win: husk_2 by R6\nhusks: take husk_5", "husks: husk_5 is no husk on this table"),
             ("win: husk_2 by R6\ntargets: E9", "targets: E9 names no unit on the table now"),
             ("targets: E1", "win missing"),
-            ("win: husk_2 by R6\n" + "\n".join(f"rule: keep {i} echo" for i in range(6)), "6 rules: at most 5"),
+            ("win: husk_2 by R6\n" + "\n".join(f"rule: keep {i} echo" for i in range(6)), "rules 6 to 6: at most 5"),
             (
                 "win: husk_2 by R6\nrule: never feed the blob",
                 'rule 1: "never feed the blob" is no rule form; forms: keep <N> echo',
@@ -1047,9 +1063,19 @@ class TestGamePlanFields(unittest.TestCase):
         )
         for t, why in cases:
             ok, reply = G.GamePlan().write(t, view_ctx())
-            self.assertFalse(ok, t)
-            self.assertTrue(reply.startswith(no), reply)
             self.assertIn(why, reply, t)
+            if t.startswith("win: Press"):
+                # nothing usable: refused, nothing stored
+                self.assertFalse(ok, t)
+                self.assertTrue(reply.startswith(no), reply)
+            else:
+                # S303 (M2): the fields that pass are stored; the one that does not is named in one line
+                self.assertTrue(ok, t)
+                self.assertNotIn("REFUSED", reply)
+        # S296: the win field needs no round (and any anchor of this game will do): these were refused before
+        for t in ("win: take husk_2 and husk_4 early", "win: by R6", "win: husk_2 by R14", "win: husk_2 by R1"):
+            ok, reply = G.GamePlan().write(t, view_ctx())
+            self.assertTrue(ok, reply)
 
     def test_with_the_real_plan_rules(self):
         if G.default_rule_parser() is None:
@@ -1060,9 +1086,9 @@ class TestGamePlanFields(unittest.TestCase):
         self.assertEqual([r["form"] for r in g.rules], [3, 1, 4])
         sp = G.SetupPlan()
         self.assertTrue(sp.write(SPEC_SETUP, {})[0])
-        self.assertEqual(G._rule_form(sp.rule), 8)
+        self.assertIsNone(sp.rule, "S313: the setup bid makes no rule")
         ok, reply = G.GamePlan().write("win: husk_2 by R6\nrule: never feed the blob", view_ctx(parse_rule=None))
-        self.assertFalse(ok)
+        self.assertTrue(ok, reply)  # S303 (M2): the rule dropped, the win stored
         self.assertIn('rule 1: "never feed the blob" is no rule form; forms: keep <N> echo', reply)
 
     def test_carrier_none_and_the_rules_module_missing(self):
@@ -1070,7 +1096,7 @@ class TestGamePlanFields(unittest.TestCase):
         self.assertTrue(ok, reply)
         with mock.patch.object(G, "default_rule_parser", lambda: None):
             ok, reply = G.GamePlan().write("win: husk_2 by R6\nrule: keep 3 echo", view_ctx(parse_rule=None))
-        self.assertFalse(ok)
+        self.assertTrue(ok, reply)  # S303 (M2): the rule dropped, the win stored
         self.assertIn("rule 1: the plan rules are not installed here", reply)
 
     def test_one_generic_sentence_passes_two_are_refused(self):
@@ -1100,8 +1126,9 @@ class TestGamePlanFields(unittest.TestCase):
     def test_a_pasted_handbook_paragraph_is_refused(self):
         line = next(ln for ln in HANDBOOK.split("\n") if ln.startswith("- Hazardous terrain"))
         ok, reply = G.GamePlan().write(f"win: husk_2 by R6\nnote: {line[2:]}", view_ctx())
-        self.assertFalse(ok)
-        self.assertIn("note: ", reply)
+        # S303 (M2): the copied note is dropped (named), the win stored
+        self.assertTrue(ok, reply)
+        self.assertIn("dropped (1): note: ", reply)
         self.assertIn("copied from the handbook, your deck guide or your sheet", reply)
         # half copied: over the 35% line, refused; a third copied: under it, stored
         words = line[2:].split()
@@ -1110,13 +1137,13 @@ class TestGamePlanFields(unittest.TestCase):
         share = G.copied_share(half, G.PlanCtx({"handbook_text": HANDBOOK}))
         self.assertTrue(0.35 <= share < 0.7, share)
         ok, reply = G.GamePlan().write(f"win: husk_2 by R6\nnote: {half}", view_ctx())
-        self.assertFalse(ok)
         self.assertIn("% of it is copied from the handbook", reply)
         third = " ".join(words[:7] + own)
         share = G.copied_share(third, G.PlanCtx({"handbook_text": HANDBOOK}))
         self.assertLess(share, 0.35)
         ok, reply = G.GamePlan().write(f"win: husk_2 by R6\nnote: {third}", view_ctx())
         self.assertTrue(ok, reply)
+        self.assertNotIn("dropped", reply)
         # the recorded parts are far below the threshold (median 1.1%, max 4.4% over the 72)
         for r in PLAN_FIX["recorded_plans"]:
             ctx = G.PlanCtx({"handbook_text": HANDBOOK, "guide_text": guide_of(r["mine"])})
@@ -1169,7 +1196,6 @@ class TestPlanBook(unittest.TestCase):
         self.assertEqual(
             [(r["n"], r["text"], r["kind"]) for r in b.rules()],
             [
-                (0, "bid at most 2", "setup"),
                 (1, "carriers no lone charge", "game"),
                 (2, "keep 3 echo", "game"),
                 (3, "Seeker out of reach of Armored Revenant", "game"),
@@ -1227,40 +1253,32 @@ class TestPlanBook(unittest.TestCase):
         b = G.PlanBook(parse_rule=fake_parse)
         b.write_setup(SPEC_SETUP, {}, 1, 1)
         self.assertEqual(b.apply("plan amend bid: max 4", {}, 1, 2), (True, "plan amended: v2 (bid)"))
-        self.assertEqual(b.rules()[0]["text"], "bid at most 4")
-        ok, reply = b.apply("plan amend bid: low", {}, 1, 2)
+        self.assertEqual(b.rules(), [], "S313: the setup bid makes no rule")
+        ok, reply = b.apply("plan amend corner: low", {}, 1, 2)
         self.assertFalse(ok)
-        self.assertIn("bid: write it as max <N>", reply)
+        self.assertIn("corner: say what you take", reply)
 
-    def test_the_round_check_keep_and_the_act_gate(self):
+    def test_the_reshow_and_plan_keep(self):
+        # S296: no round check waits for an answer: the plan is shown again on a big change; `plan keep` is a no-op
         b = self.book()
-        self.assertFalse(b.check_due(1))
-        self.assertTrue(b.check_due(2))
-        block = b.open_check(G.snapshot(PLAN_FIX["views"]["209"]), 2, 30)
-        self.assertTrue(block.startswith(G.CHECK_HEAD + "R2, plan v2;"), block)
-        self.assertFalse(b.check_due(2))
-        self.assertTrue(b.check_open())
-        # an act with no answer: stopped once, then sent and counted as an implicit keep
-        self.assertEqual(b.act_gate(2, 30), G.CHECK_STOP)
-        self.assertIsNone(b.act_gate(2, 30))
-        self.assertEqual(b.check["answered"], "implicit")
-        self.assertEqual(b.keeps, {"explicit": 0, "implicit": 1})
-        self.assertIsNone(b.act_gate(2, 31), "answered: no more stops this round")
-        b.open_check(G.snapshot(PLAN_FIX["views"]["350"]), 3, 50)
-        self.assertIsNone(b.act_gate(3, 50, has_answer=True), "an act that starts with a plan step is never stopped")
-        self.assertEqual(b.apply("plan keep", {}, 3, 50), (True, "plan kept (v2)"))
-        self.assertEqual(b.check["answered"], "keep")
-        self.assertEqual(b.keeps, {"explicit": 1, "implicit": 1})
+        self.assertFalse(hasattr(b, "act_gate"))
+        self.assertIsNone(b.reshow(G.snapshot(PLAN_FIX["views"]["209"]), 1, 20), "never in R1")
+        b.snap = G.snapshot(PLAN_FIX["views"]["209"])
+        b.versions[-1]["round"] = 2
+        block = b.reshow(G.snapshot(PLAN_FIX["views"]["350"]), 3, 50)
+        self.assertTrue(block.startswith(G.CHECK_HEAD + "R3, plan v2): "), block)
+        self.assertIn("mastery lead +10 -> -14", block)
+        self.assertIn("carrier M2 (Twinblades Skirmisher) gone (defeated or removed)", block)  # S313 (L31)
+        self.assertFalse(b.check_open())
+        self.assertIsNone(b.reshow(G.snapshot(PLAN_FIX["views"]["350"]), 3, 51), "once: measured from the show")
+        self.assertEqual(b.apply("plan keep", {}, 3, 50), (True, G.NO_CHECK_KEEP))
+        self.assertEqual(b.keeps, {"explicit": 0, "implicit": 0})
         self.assertEqual(
             G.split_plan_steps(["plan keep", "plan amend echo: keep 1 for counter", "pass the bid"]),
             (["plan keep", "plan amend echo: keep 1 for counter"], ["pass the bid"]),
         )
-        self.assertEqual(G.split_plan_steps(["1", "plan keep"]), ([], ["1", "plan keep"]))
-        self.assertEqual(
-            G.CHECK_STOP,
-            'GAME PLAN CHECK: nothing was sent: put "plan keep" first in your act, or amend (plan amend <field>: '
-            "<text>); send the act again to play on with the plan as it is.",
-        )
+        # S303 (B1): a plan step after a game step is taken out too
+        self.assertEqual(G.split_plan_steps(["1", "plan keep"]), (["plan keep"], ["1"]))
 
     def test_the_check_block_on_the_recorded_r2_r3_pair(self):
         b = self.book()
@@ -1314,6 +1332,7 @@ class TestPlanBook(unittest.TestCase):
                 },
                 "own": {"M1": "Astaris Battlemaster", "M3": "Cabra Mauler", "M2": "Twinblades Skirmisher"},
                 "carriers": ["M3", "M2"],
+                "seeker": [],
                 "lead": 10,
                 "echo_me": 8,
                 "echo_opp": 8,
@@ -1325,7 +1344,7 @@ class TestPlanBook(unittest.TestCase):
         b = self.book()
         again = G.PlanBook.from_dict(json.loads(json.dumps(b.to_dict())), parse_rule=fake_parse)
         self.assertEqual(again.to_dict(), b.to_dict())
-        self.assertEqual(again.rules()[1]["rule"], {"form": 3, "text": "carriers no lone charge"})
+        self.assertEqual(again.rules()[0]["rule"], {"form": 3, "text": "carriers no lone charge"})  # S313: no rule 0
         self.assertIs(G.PlanBook.adopt(b), b)
         # an older connector's three-part plan in a re-paired game's PLAN_STATE (its shape: parts, written_at)
         old = types.SimpleNamespace(
@@ -1348,20 +1367,12 @@ class TestPlanBook(unittest.TestCase):
 
 
 class TestPlanBookStopsAndOldNames(unittest.TestCase):
-    def test_one_first_act_stop_per_plan_kind(self):
+    def test_no_first_act_stop_and_no_check_stop(self):
+        # S296 (the owner, 2026-12-25): nothing of the plan stops a game action
         b = G.PlanBook(parse_rule=fake_parse)
-        self.assertEqual(b.first_act_stop("setup"), G.SETUP_FIRST_ACT_STOP)
-        self.assertIsNone(b.first_act_stop("setup"))
-        self.assertEqual(b.first_act_stop("game"), G.GAME_FIRST_ACT_STOP)
-        self.assertIsNone(b.first_act_stop("game"))
-        b2 = G.PlanBook(parse_rule=fake_parse)
-        b2.write_game("win: husk_2 by R6", {"parse_rule": fake_parse})
-        self.assertIsNone(b2.first_act_stop("game"), "a written plan is never stopped")
-        self.assertEqual(
-            G.GAME_FIRST_ACT_STOP,
-            "GAME PLAN: nothing was sent: write your game plan now (plan game ...; plan help shows the fields); send "
-            "the act again to play without one.",
-        )
+        self.assertFalse(hasattr(b, "first_act_stop"))
+        for name in ("SETUP_FIRST_ACT_STOP", "GAME_FIRST_ACT_STOP", "CHECK_STOP", "CHECK_IMPLICIT"):
+            self.assertFalse(hasattr(G, name), name)
 
     def test_the_names_core_uses_today_are_kept(self):
         # core.py, session.py and cli.py call these until package C rewires core (docs/dev/agent_game_plan.md)
@@ -1439,7 +1450,6 @@ class TestLooseAnchors(unittest.TestCase):
             ("husks", "take the two husks near my corner"),
             ("echo", "keep 2 for later"),
             ("note", "Be patient. Trade well. Win."),
-            ("win", "Press every round and keep carriers safe; win by R6."),
         ):
             with self.subTest(field=field, text=text):
                 self.assertIsNotNone(G.GamePlan.check_field(field, text, self.ctx))
@@ -1458,8 +1468,10 @@ class TestRulesNoListUnchecked(unittest.TestCase):
     def test_the_note(self):
         b = G.PlanBook()
         ok, reply = b.write_game(
-            "game\nwin: claims on husk_1 for 40 by R6\nrule: M1 out of reach of E2 and E4\nrule: focus Polinore first\n"
-            "rule: Seeker within 6 inches of a Tragedy of Greed\nrule: focus Polinore",
+            # S318: the focus form is retired (a new write refuses it): form 4 names the enemy instead
+            "game\nwin: claims on husk_1 for 40 by R6\nrule: M1 out of reach of E2 and E4\n"
+            "rule: Seeker out of reach of Polinore first\n"
+            "rule: Seeker within 6 inches of a Tragedy of Greed\nrule: carriers out of reach of Polinore",
             {"lists": {}},
         )
         self.assertTrue(ok, reply)
@@ -1476,7 +1488,9 @@ class TestRulesNoListUnchecked(unittest.TestCase):
         ok, reply = G.PlanBook().write_game(
             "game\nwin: claims on husk_1 for 40 by R6\nrule: focus Polinore first", {"lists": {"own": en, "enemy": own}}
         )
-        self.assertFalse(ok, reply)
+        # S303 (M2): the rule is dropped (named in one line), the win stored
+        self.assertTrue(ok, reply)
+        self.assertIn("dropped (1): rule 1: ", reply)
 
 
 class TestPlanHelp(unittest.TestCase):
@@ -1487,25 +1501,36 @@ class TestPlanHelp(unittest.TestCase):
         self.assertIn("plan game", short)
         self.assertIn("plan help", short)
         full = G.plan_help_full()
-        for x in ("bid: max <N>", "corner:", "r1:", "win:", "targets:", "carrier:", "echo: keep <N>", "rule:", "note:"):
+        for x in (
+            "bid: <optional",
+            "corner:",
+            "r1:",
+            "win:",
+            "targets:",
+            "carrier:",
+            "echo: keep <N>",
+            "rule:",
+            "note:",
+        ):
             self.assertIn(x, full)
         for f in G.RULE_FORMS:
             self.assertIn(f, full)
         self.assertIn(
-            "THE SETUP BID: the winner picks the corner or round-1 initiative and the other seat gets the other; every "
-            "bid card is banished. The setup-bid winner won 35 of 72 recorded agent games.",
+            "THE SETUP BID: each seat bids a card from its hand; the winner picks the corner or round-1 initiative and "
+            "the other seat gets the other; every bid card is banished (no echo is spent).",
             full,
         )
 
-    def test_35_of_72_in_exactly_two_places(self):
+    def test_no_hardcoded_bid_record(self):
+        # S298: the stale "35 of 72" line is gone; the bid's measured fact is a note of the mined store, at the bid
         src = (HERE / "game_plan.py").read_text(encoding="utf-8")
-        self.assertEqual(src.count("35 of 72"), 2)
-        self.assertIn("35 of 72", G.plan_help_full())
-        self.assertIn("35 of 72", G.BID_FACT)
+        self.assertEqual(src.count("35 of 72"), 0)
+        self.assertNotIn("35 of 72", G.plan_help_full())
+        self.assertFalse(hasattr(G, "BID_FACT"))
         self.assertNotIn("35", G.help_text(True, True))
 
     def test_the_agent_is_the_agent(self):
-        for t in (G.help_text(True, True), G.plan_help_full(), G.SETUP_START_LINE, G.GAME_START_LINE, G.CHECK_STOP):
+        for t in (G.help_text(True, True), G.plan_help_full(), G.SETUP_START_LINE, G.GAME_START_LINE, G.NO_CHECK_KEEP):
             for w in ("Claude", "the bot"):
                 self.assertNotIn(w, t)
 

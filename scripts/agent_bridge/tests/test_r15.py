@@ -260,7 +260,7 @@ class TestEngineRefusalLine(unittest.TestCase):
 class TestA7DeckStopKills(unittest.TestCase):
     """review12a A7: the 'end all' alarm stop only when something can kill; else one line a round."""
 
-    def run_it(self, kills):
+    def run_it(self, kills, step="end all!"):
         ck = {
             "me": {"deck": 12, "need": 2, "short_round": 13},
             "opp": {"deck": 14, "need": 2, "short_round": 14},
@@ -269,10 +269,12 @@ class TestA7DeckStopKills(unittest.TestCase):
         }
         rc = {"me": {"kills": kills, "spell_kills": []}, "opp": {}}
         ad = Fake([menu(1), menu(2, unit="M2")])
-        ad.view_data = view(round=6, me=dict(VIEW["me"], mastery=20), clock=ck, race=rc)
+        # AMENDED S319 (triage7 item 1): a deck end more than 2 rounds away is one neutral clock line, so the round is
+        # R11 (was R6) for the R13 short Refresh
+        ad.view_data = view(round=11, me=dict(VIEW["me"], mastery=20), clock=ck, race=rc)
         c = Core(ad)
         c.wait_for_turn(1)
-        return c.act(["end all!"]), ad
+        return c.act([step]), ad
 
     def test_no_kill_no_stop(self):
         out, ad = self.run_it([{"target": "E6", "kill": 0, "text": "E6 6: no kill this round"}])
@@ -281,8 +283,12 @@ class TestA7DeckStopKills(unittest.TestCase):
         self.assertIn("no kill plan or spell defeats a unit this round, so the alarm's stop is not made", out)
 
     def test_a_kill_stops_and_is_named(self):
+        # owner's ruling 2026-12-25: only the plain `end all` stops; `end all!` ends regardless, the kill in a note
+        out, ad = self.run_it([{"target": "E6", "kill": 70, "text": "E6 6: 70% this round"}], step="end all")
+        self.assertIn("STOPPED in 'end all' at M1", out)
+        self.assertIn("Kills this round: E6 6: 70% this round", out)
         out, ad = self.run_it([{"target": "E6", "kill": 70, "text": "E6 6: 70% this round"}])
-        self.assertIn("STOPPED in 'end all!' at M1", out)
+        self.assertNotIn("STOPPED in 'end all", out)
         self.assertIn("Kills this round: E6 6: 70% this round", out)
 
 

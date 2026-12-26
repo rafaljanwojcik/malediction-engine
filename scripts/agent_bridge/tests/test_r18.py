@@ -478,7 +478,8 @@ class TestRendering(unittest.TestCase):
             "opp": {"deck": 21, "short_round": 13},
         }
         rc = {"me": {"mastery": 10}, "opp": {"mastery": 20, "after_claims": {"mastery": 30}}}
-        v = view(clock=ck, race=rc, me=dict(VIEW["me"], mastery=10), opp=dict(VIEW["opp"], mastery=20))
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 for the R13 Refresh
+        v = view(round=11, clock=ck, race=rc, me=dict(VIEW["me"], mastery=10), opp=dict(VIEW["opp"], mastery=20))
         L = Core(Fake([]))._view_lines(v)
         self.assertIn("+11 net needed", L["clock"])
         self.assertIn("(+21 after the end-phase claims: you 10, the enemy 30)", L["clock"])

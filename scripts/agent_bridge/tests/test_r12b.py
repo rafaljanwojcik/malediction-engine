@@ -85,7 +85,9 @@ class TestDeckAlarmEndAll(unittest.TestCase):
 
     def _run(self, opts=None, first="me", m=20, o=25, plan=("end all!",)):
         ad = Fake([dict(menu(1, opts=opts), round=6), dict(prompt(2, "deploy_select", []), round=7)])
-        ad.view_data = clock_view(6, m, o, first=first)
+        # AMENDED S319 (triage7 item 1): a deck end more than 2 rounds away is one neutral clock line (no alarm), so the
+        # short Refresh is R8 (was R12) for R6
+        ad.view_data = clock_view(6, m, o, first=first, short=8, opp_short=10)
         core = stale_core(ad, 6, m)
         core.wait_for_turn(1)
         return core, ad, core.act(list(plan))
@@ -96,11 +98,11 @@ class TestDeckAlarmEndAll(unittest.TestCase):
         _, _, out2 = self._run(first="both", m=20, o=25)
         self.assertIn("+6 net needed to be ahead there (your gain minus the enemy's)", out2)
 
-    def test_end_all_bang_stops_once_with_the_facts(self):
-        core, ad, out = self._run()
+    def test_end_all_stops_once_with_the_facts(self):
+        core, ad, out = self._run(plan=("end all",))
         self.assertEqual(ad.answers, [])
-        self.assertIn("STOPPED in 'end all!' at M1 (2 AP): !!! DECK", out)
-        self.assertIn("you come up short at the R12 Refresh before the enemy", out)
+        self.assertIn("STOPPED in 'end all' at M1 (2 AP): !!! DECK", out)
+        self.assertIn("you come up short at the R8 Refresh before the enemy", out)
         self.assertIn("mastery you 20, enemy 25", out)
         self.assertIn("+20 needed", out)
         # round 13 (review10b U8, review10a T8): only attacks count (the cast is no longer named), every unit listed
@@ -108,6 +110,17 @@ class TestDeckAlarmEndAll(unittest.TestCase):
         out2 = core.act(["end all!"])
         self.assertNotIn("STOPPED", out2)
         self.assertEqual([a[0] for a in ad.answers], [1])
+
+    def test_end_all_bang_ends_regardless_and_notes_the_alarm(self):
+        # owner's ruling 2026-12-25: `end all!` ends every unit regardless, as the help text says; the deck alarm is
+        # one note line in the reply, never a stop
+        _core, ad, out = self._run()
+        self.assertNotIn("STOPPED", out)
+        self.assertEqual([a[0] for a in ad.answers], [1])
+        note = next((ln.strip() for ln in out.split("\n") if ln.strip().startswith("(end all!: !!! DECK")), None)
+        self.assertIsNotNone(note, out)
+        self.assertIn("mastery you 20, enemy 25", note)
+        self.assertIn("Attacks legal this round: M1: attack E1 (Knight)", note)
 
     def test_plain_end_all_stops_on_it_too(self):
         _, ad, out = self._run(plan=("end all",))
@@ -288,6 +301,8 @@ class TestPointsAndNumbers(unittest.TestCase):
         self.assertEqual(ad.answers[0][:2], (1, "9"))
 
     def test_two_bare_numbers_across_consecutive_prompts(self):
+        # AMENDED S320 (triage8 (e) / M1: a number written ahead picked by position in a list the seat never saw,
+        # 013p2 l135, 000p2 l213): the second, unseen menu stops the plan and is shown
         a = prompt(1, "deadly_bargain_return", [{"code": "1", "label": "Knight"}, {"code": "2", "label": "Raider"}])
         a["prompt"] = "return a unit from your discard to your hand"
         b = prompt(2, "deadly_bargain_spirit", [{"code": "1", "label": "Shade"}, {"code": "2", "label": "none"}])
@@ -296,9 +311,10 @@ class TestPointsAndNumbers(unittest.TestCase):
         core = Core(ad)
         core.wait_for_turn(1)
         out = core.act(["2", "1"])
-        self.assertEqual([x[:2] for x in ad.answers], [(1, "2"), (2, "1")])
+        self.assertEqual([x[:2] for x in ad.answers], [(1, "2")])
         self.assertIn("(at deadly_bargain_return: return a unit from your discard to your hand)", out)
-        self.assertIn("(at deadly_bargain_spirit: play a Spirit in place of the banished ally)", out)
+        self.assertIn("a menu you have not seen", out)
+        self.assertIn("1=Shade", out)
 
     def test_a_bare_number_at_an_action_menu_is_still_refused(self):
         a = prompt(1, "deadly_bargain_return", [{"code": "1", "label": "Knight"}])
@@ -467,7 +483,9 @@ class TestMinor(unittest.TestCase):
     def test_since_needs_the_same_total_through_the_round(self):
         # review9 B16(11): "since the start of R2" while mastery had been 10 in R3
         ad = Fake([menu(1)])
-        ad.view_data = clock_view(5, 20, 25)
+        # AMENDED S319 (triage7 item 1): a deck end more than 2 rounds away is one neutral clock line (no alarm), so the
+        # short Refresh is R7 (was R12) for R5
+        ad.view_data = clock_view(5, 20, 25, short=7, opp_short=9)
         core = Core(ad)
         core.mastery_by_round = {2: 20, 3: 20, 4: 20}
         core.mastery_seen = {2: {20}, 3: {20, 10}, 4: {20}}

@@ -251,6 +251,14 @@ class TestConditionalResistance(unittest.TestCase):
         c.units_now = {"E1": {"id": "E1", "card": "Akhenzan Shieldmage", "hp": 12, "max_hp": 12,
                               "att": ["Helm of Wrath"], "skills": "Protection 1, Resistance 2"}}  # fmt: skip
         line = "Blue (enemy) Raider vs Akhenzan Shieldmage — d20=15 + acc=2 = 17 vs def=12 → hit, damage=4"
+        # amended S310 (triage5, g006p2): the card prints Resistance 1; above half health the engine applies that
+        # (EffectRegistry.primary_source: the highest level whose condition holds), not the Helm's 2
+        self.assertTrue(
+            c._rolled_damage([line])[0].endswith(
+                "rolled damage 4; Resistance 1 applies (its card's); Resistance 2 (Helm of Wrath) off: above half health"
+            )
+        )
+        c.units_now["E1"]["hp"] = 6
         self.assertTrue(c._rolled_damage([line])[0].endswith("rolled damage 4; Resistance 2 applies"))
 
 

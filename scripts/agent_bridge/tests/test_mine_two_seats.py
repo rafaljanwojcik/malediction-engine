@@ -111,7 +111,9 @@ class TestLoad(unittest.TestCase):
             [e[2]["view"]["me"]["seat"] for e in r2["entries"]], ["player2"] * 3, "the other seat's requests left out"
         )
         self.assertTrue(all(t["seat"] == "player2" for t in r2["trail"]))
-        self.assertEqual(r2["two_seat"], {"seat": "player2", "game_plan": False, "lessons": False, "seed": 3})
+        self.assertEqual(
+            r2["two_seat"], {"seat": "player2", "game_plan": False, "lessons": False, "arm": "control", "seed": 3}
+        )  # S298: the arm, derived for a record that names none
         r1 = MG.load(d, "player1")
         self.assertEqual(r1["seats"], ["griza", "polinore", "player1"])
         self.assertEqual(len(r1["entries"]), 2)
@@ -161,7 +163,14 @@ class TestLoad(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.assertEqual(MG.main([str(self.root / "nothing"), "--seat", "player1"]), 2)
-        self.assertIn("error: nothing is not a two-agent game", err.getvalue())
+        # AMENDED S320 (triage8 L-P18): a path that names no game says so (it was read as an empty game folder)
+        self.assertIn("no game folder or record matches", err.getvalue())
+        plain = self.root / "plain"
+        plain.mkdir()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(MG.main([str(plain), "--seat", "player1"]), 2)
+        self.assertIn("error: plain is not a two-agent game", err.getvalue())
 
 
 if __name__ == "__main__":

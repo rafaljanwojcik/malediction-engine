@@ -126,9 +126,14 @@ class TestPlay(unittest.TestCase):
         _, _, out = self.render(view(standing={"result": "a draw", "deck_end": 6}))
         self.assertIn(f"{PLAY_LINE}. {PLAY_BEHIND}", out)
         _, _, out = self.render(view(standing={"result": "you win", "deck_end": 6}))
-        self.assertIn(f"{PLAY_LINE}. {PLAY_AHEAD}", out)
-        # catches: the sentence read from the mastery now when the deck end says otherwise (VIEW: 3 vs 5)
+        # S313 (P2): "you win" at the deck end while behind on mastery (VIEW: 3 vs 5) is the enemy's deck running out
+        # first: not "press your lead"
+        self.assertIn(f"{PLAY_LINE}. You are behind on mastery; the deck end wins for you only because", out)
+        self.assertNotIn(PLAY_AHEAD, out)
+        # catches: the sentence read from the mastery now when the deck end says otherwise
         self.assertNotIn(PLAY_BEHIND, out)
+        _, _, out = self.render(view(standing={"result": "you win", "deck_end": 6}, mastery=9))
+        self.assertIn(f"{PLAY_LINE}. {PLAY_AHEAD}", out)
         # no standing sent: the mastery totals now (3 vs 5: behind)
         _, _, out = self.render(view())
         self.assertIn(PLAY_BEHIND, out)

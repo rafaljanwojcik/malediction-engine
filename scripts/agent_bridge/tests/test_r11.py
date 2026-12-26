@@ -290,21 +290,23 @@ class TestBothShortAlarmGate(unittest.TestCase):
 
     def test_no_alarm_at_the_first_view(self):
         ad = Fake([menu(1)])
-        ad.view_data = self._view(1, 0, 0)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R3 short (was R16) for R1
+        ad.view_data = self._view(1, 0, 0, short=3)
         out = Core(ad).wait_for_turn(1)
         self.assertNotIn("!!! DECK:", out)
-        self.assertIn("BOTH short at the R16 Refresh", out, "the clock line keeps the fact")
+        self.assertIn("BOTH short at the R3 Refresh", out, "the clock line keeps the fact")
 
     def test_no_alarm_while_mastery_rises(self):
         core = Core(Fake([menu(1)]))
         core.mastery_by_round = {3: 10, 4: 20}
         # round 14 (review11d Q2): BEHIND at a shared short Refresh the alarm is up whatever was scored lately; the
         # gate (no rise for two rounds) is kept for a LEVEL seat
-        core.adapter.view_data = self._view(5, 25, 30)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R7 short (was R16) for R5
+        core.adapter.view_data = self._view(5, 25, 30, short=7)
         self.assertIn("!!! DECK:", core.wait_for_turn(1))
         core2 = Core(Fake([menu(1)]))
         core2.mastery_by_round = {3: 10, 4: 20}
-        core2.adapter.view_data = self._view(5, 25, 25)
+        core2.adapter.view_data = self._view(5, 25, 25, short=7)
         # AMENDED round 16 (review13d H1, the ten-round 20-20 standoff): LEVEL at a shared short Refresh gets the alarm
         self.assertIn("!!! DECK:", core2.wait_for_turn(1))
 
@@ -313,24 +315,26 @@ class TestBothShortAlarmGate(unittest.TestCase):
         # score (a draw as things stand: the clock line says it); BEHIND and stale, the alarm names the stale run
         core = Core(Fake([menu(1)]))
         core.mastery_by_round = {2: 20, 3: 20, 4: 20}
-        core.adapter.view_data = self._view(5, 20, 20)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R7 short (was R16) for R5
+        core.adapter.view_data = self._view(5, 20, 20, short=7)
         # AMENDED round 16 (review13d H1, the ten-round 20-20 standoff): LEVEL at a shared short Refresh gets the alarm
         self.assertIn("(+0 to draw)", core.wait_for_turn(1))
         core2 = Core(Fake([menu(1)]))
         core2.mastery_by_round = {2: 20, 3: 20, 4: 20}
-        core2.adapter.view_data = self._view(5, 20, 22)
+        core2.adapter.view_data = self._view(5, 20, 22, short=7)
         out = core2.wait_for_turn(1)
-        self.assertIn("!!! DECK: you and the enemy come up short at the R16 Refresh", out)
+        self.assertIn("!!! DECK: you and the enemy come up short at the R7 Refresh", out)
         self.assertIn("(you are behind; yours has been 20 since the start of R2)", out)
 
     def test_the_alarm_in_the_last_three_rounds_before_the_short_refresh(self):
         ad = Fake([menu(1)])
-        ad.view_data = self._view(13, 30, 31)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R14 (was R13, 3 rounds from R16)
+        ad.view_data = self._view(14, 30, 31)
         self.assertIn("!!! DECK: you and the enemy come up short at the R16 Refresh", Core(ad).wait_for_turn(1))
         # AMENDED S163 (live drive 1, L3): no three-round gate for a LEVEL seat any more: level is a draw, no alarm
         # however close the Refresh (behind: always up)
         ad2 = Fake([menu(1)])
-        ad2.view_data = self._view(12, 31, 31)
+        ad2.view_data = self._view(14, 31, 31)
         # AMENDED round 16 (review13d H1, the ten-round 20-20 standoff): LEVEL at a shared short Refresh gets the alarm
         self.assertIn("!!! DECK:", Core(ad2).wait_for_turn(1))
         ad3 = Fake([menu(1)])

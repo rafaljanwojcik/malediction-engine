@@ -565,7 +565,8 @@ def confirmed(reach: dict, target: str, via: str) -> bool:
         if x.get("id") == target:
             return bool(
                 (via == "in reach now" and x.get("now"))
-                or (via == "charge" and x.get("charge"))
+                # (round 8, H3) a free move and then a charge is a charge threat: reach names it in charge_dash
+                or (via == "charge" and (x.get("charge") or x.get("charge_dash")))
                 or (via == "after a move" and x.get("after_move"))
             )
     return False

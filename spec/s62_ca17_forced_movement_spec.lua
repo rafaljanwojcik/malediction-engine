@@ -1166,7 +1166,11 @@ describe("S62 B-17 D: Dimension Breach / Mind Harvest / Back for More read the b
         local ok, why = slot.position_filter({ 0, 1, MIN + 0.5 }, { "Raider" }, {}, "player2")
         assert.is_false(ok)
         assert.truthy(why:find("battlefield", 1, true), why)
-        assert.is_true((slot.position_filter({ 0, 1, 0 }, { "Raider" }, {}, "player2")))
+        -- S321 (owner ruling 2026-12-26): the accepted point must also be a normal deploy point of the deploying
+        -- seat (player1 here): one inside its zone.
+        State.round = 1
+        State.deployment_zone = { player1 = 4, player2 = 1 }
+        assert.is_true((slot.position_filter({ -12, 1, -12 }, { "Raider" }, {}, "player2")))
     end)
 
     it(
@@ -1328,7 +1332,11 @@ describe("S62 CA-17 F: source fences", function()
             assert.truthy(def_body("Telekinesis"):find("Movement.place_point_ok", 1, true))
             assert.truthy(def_body("Amblis Transposition"):find("Spells._amblis_fit_ok", 1, true))
             assert.truthy(def_body("Dimension Breach"):find("Movement.base_in_bounds", 1, true))
-            assert.truthy(def_body("Mind Harvest"):find("Movement.base_in_bounds", 1, true))
+            -- S321: Mind Harvest's slot and resolver read Spells.mind_harvest_point_ok, which reads base_in_bounds
+            assert.truthy(def_body("Mind Harvest"):find("Spells.mind_harvest_point_ok", 1, true))
+            local mh = src:find("function Spells.mind_harvest_point_ok", 1, true)
+            assert.is_not_nil(mh)
+            assert.truthy(src:sub(mh, mh + 1500):find("Movement.base_in_bounds", 1, true))
             local function resolver_body(name)
                 local s = src:find('_resolvers%["' .. name .. '"%]')
                 assert.is_not_nil(s, name)
@@ -1336,7 +1344,7 @@ describe("S62 CA-17 F: source fences", function()
             end
             assert.truthy(resolver_body("amblis_transposition"):find("Movement.swap_points", 1, true))
             assert.truthy(resolver_body("dimension_breach"):find("Movement.base_in_bounds", 1, true))
-            assert.truthy(resolver_body("mind_harvest"):find("Movement.base_in_bounds", 1, true))
+            assert.truthy(resolver_body("mind_harvest"):find("Spells.mind_harvest_point_ok", 1, true))
         end
     )
 end)

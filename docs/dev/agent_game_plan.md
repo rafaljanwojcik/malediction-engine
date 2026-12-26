@@ -38,12 +38,14 @@ corner: win -> initiative; lose -> no preference
 r1: two cheap fast units to the two nearest husks
 ```
 
-- `bid:` (`max <N>`, an echo cost, a reason may follow), `corner:` (names `zone`, `corner`, `initiative` or `either`)
-  and `r1:` are required; `terrain:` and `husks:` are optional. 600 characters in all, 160 a field.
-- `bid: max N` becomes rule 0, `bid at most N` (plan_rules form 8), checked at the setup bid.
+- `corner:` (names `zone`, `corner`, `initiative` or `either`) and `r1:` are required; `terrain:`, `husks:` and `bid:`
+  are optional. 600 characters in all, 160 a field.
+- S313 (planeval4: 24 of 24 plan seats bid under a cap written before their hand existed): `bid:` is free text (what
+  the corner or initiative is worth); no rule is made from it. The card is picked at the bid, from the hand then; it
+  is banished and no echo is spent. At the setup bid one line says so, once a game (`BID_STEP_LINE`).
 - A `terrain:` or `husks:` field naming "my corner" / "our side" is stored with one more reply line: `the corner is
   decided by the setup bid after husk placement: plan husks for either corner` (53 of 72 recorded plans did this).
-- Reply: `plan setup: stored as v1 (246 of 600 characters; rule 0: bid at most 2, checked at the setup bid)`.
+- Reply: `plan setup: stored as v1 (246 of 600 characters)`.
 
 **The game plan**, at the seat's first `deploy_order` / `deploy_select` decision of R1 (`GAME_DECISIONS`): terrain,
 husks, corner and hand are known; own units have no M-codes yet.
@@ -130,7 +132,7 @@ and a rule whose name matches no card is stored with a note in the reply:
   steps from the rest.
 - `first_act_stop(kind)`: the first act's one stop per plan kind and game (`SETUP_FIRST_ACT_STOP`,
   `GAME_FIRST_ACT_STOP`), never once that plan is written.
-- `rules()`: every rule in force, `{n, text, form, rule, kind}` (n 0 is the setup bid's).
+- `rules()`: every rule in force, `{n, text, form, rule, kind}` (the game plan's; the setup plan makes none).
 - `events` (drained by `drain_events()`): the trail rows `setup_write`, `game_write`, `refused`, `check_shown`,
   `keep`, `amend`, `rule_set`, `rule_off`, `rule_nudge`, `rule_override`, `rule_again`, each with `round` and
   `decision`. Core adds its own rows: `start`, `first_act_stop`, `check_stop`, `skip`.
@@ -177,10 +179,9 @@ commands, the check and its answers and `plan help`; the lessons' (`LESSONS_HELP
 `lessons`, `lessons write`, `lessons consolidate`, that relics come from the shared relic deck, and `lessons help`.
 `lessons help` answers with the whole lessons text (`LESSONS_HELP`, 759 characters); an unknown `lessons` form's
 usage points to it.
-`plan_help_full()` has every form, the caps, the rule forms, and the setup bid's facts: "the winner picks the corner
-or round-1 initiative and the other seat gets the other; every bid card is banished. The setup-bid winner won 35 of
-72 recorded agent games." That figure is in exactly two places, both in `game_plan.py`: this help and the lessons'
-FACT line.
+`plan_help_full()` has every form, the caps, the rule forms, and the setup bid's facts: "each seat bids a card from
+its hand; the winner picks the corner or round-1 initiative and the other seat gets the other; every bid card is
+banished (no echo is spent)."
 
 `plan material` no longer holds the Seeker's sheet (it is in the seat's first decision reply; `combos sheet` shows it
 again, for any seat); `plan material sheet` says so. Bare `combos` answers as before the rework: with the lookups
@@ -249,6 +250,26 @@ A seat that has stopped or conceded keeps its own handbook section (the switches
 its Core is gone). `mine_games.py` reads a two-agent folder per seat and reports its switches (see
 `seeker_guides_framework.md`, "How to run a plan-against-no-plan pairing").
 
+### The tuned deck guides (S323; on by default since 2026-12-26)
+
+`scripts/agent_bridge/DECKS_TUNED.md` holds the DECKS.md sections of
+Griza, Jonru, Kar-Mamok (Liena), Londriel, Nar'Tak, Sigrith, Thundersteps and Vorendal, each followed by a
+"Signature combos (suggestions: how to carry them out; ...)" block. A seat with the lookups on reads the released
+section by default (the handbook's size limit); `--guide-seat` still decides for its seat. Since 2026-12-26 (docs/decisions.md) a seat
+reads its Seeker's tuned section instead of the DECKS.md one wherever a deck guide is served: the `handbook` reply
+(its own Seeker or the enemy's), the plan's copy check, and the MCP `malediction://decks` resource (DECKS.md with
+those sections replaced). Every other Seeker reads DECKS.md.
+
+| switch | env | CLI host | MCP server |
+|---|---|---|---|
+| tuned guides OFF (released DECKS.md) | `AGENT_BRIDGE_TUNED_GUIDES=0` | `serve --released-guides` | `mcp_server.py --released-guides` |
+
+With it off the handbook is the released text byte for byte. In a two-agent game `serve --two-seats --guide-seat
+{p1,p2,both,none}` sets it per seat: `p1` / `p2` that seat tuned and the other released, `both` both tuned, `none`
+both released; without it both seats follow the host's switch. `eval_pairs.py` keeps its baselines on the released
+guide: the `tuned` arm passes `--guide-seat <treated seat>` (the other seat released) and every other arm passes
+`--released-guides`, so the older arms read what their earlier runs read.
+
 **Lessons in a two-agent game.** The seat with the lessons writes its note under the matchup's pair key (below,
 "Both sides of a matchup"), with `side` its own Seeker and `opponent` `agent`. A mirror is stored as `griza~griza`,
 with both decks' fingerprints recorded (each side's list is known). Give parallel games their own `--lessons-file`.
@@ -258,7 +279,7 @@ with both decks' fingerprints recorded (each side's list is known). Give paralle
 ```
 cli.py plan                                  the stored plans (setup, game, the rules in force)
 cli.py plan help                             every form, the fields' anchors and caps, the rule forms
-cli.py plan setup "<fields, one a line>"     the setup plan (bid: max <N>, corner:, r1:; terrain:, husks:)
+cli.py plan setup "<fields, one a line>"     the setup plan (corner:, r1:; terrain:, husks:, bid: optional)
 cli.py plan game "<fields, one a line>"      the game plan (win:, targets:, carrier:, echo:, husks:, rule:, note:)
 cli.py plan keep                             answer the round check: the plan stays
 cli.py plan amend <field>: <text>            replace one field (at most 3 changes a round)
@@ -308,7 +329,7 @@ whether the plan is good.
   does not skip it). The same step sent again goes (`rule_override`); a later breach that round is sent with a
   one-line note (`rule_again`): `(plan rule n broken again at '...': stopped once this round already, so sent)`. The
   nudges are keyed on the rule's own text, so a rule renumbered by `plan rule <n> off`, or a new rule written in its
-  place, is a rule of its own. The setup plan's `bid: max N` (rule 0) is checked at the setup bid only. With no rule
+  place, is a rule of its own. A game plan's `bid at most N` applies to the setup and initiative bids. With no rule
   written nothing changes.
   - A focus rule (form 7, `focus <enemy> [with <who>]`) is judged when the activation ends: at an `end` / `end all`,
     at the step that spends the unit's last AP, or at a step that attacks another enemy while the focus target is

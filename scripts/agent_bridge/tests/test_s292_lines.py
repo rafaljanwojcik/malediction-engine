@@ -297,7 +297,9 @@ class TestE3bNoEarlierRefreshLeft(unittest.TestCase):
         self.assertIn("a draw beyond its 0 cards loses at once", out)
 
     def test_control_an_earlier_round_keeps_it(self):
-        self.assertIn("(R10 after 1)", self.line(8))
+        # AMENDED S319 (triage7 item 1): a deck end more than 2 rounds away is one neutral clock line, so the round is
+        # R9 (was R8: 3 rounds from the R11 short Refresh)
+        self.assertIn("(R10 after 1)", self.line(9))
 
 
 class TestSingleMindedMoveToReach(unittest.TestCase):

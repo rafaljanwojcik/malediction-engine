@@ -543,8 +543,27 @@ function EffectRegistry.lend_spirit_master_abilities(master_id, proxy_id, on_clo
             on_close()
         end
     end
-    EffectRegistry._open_loans[restore] = true
+    -- S312: the value names the Spirit (EffectRegistry.end_spirit_master_loan); any truthy value reads "open".
+    EffectRegistry._open_loans[restore] = proxy_id
     return restore
+end
+
+---S312 (triage6 R9): close every open Spirit Master loan on `proxy_id` now (its restore runs the resolver's stat
+---forwarders off too). Last Wail calls it before the defeated Spirit's own action: SKILL_DB Spirit Master lends the
+---master's "ACC, POW, and abilities" for one melee attack; Last Wail ("perform an action that costs up to 2 AP") is a
+---separate action, so the Spirit takes it with its own. Each restore is idempotent, so the lent attack's own closing
+---calls later do nothing.
+---@param proxy_id string
+function EffectRegistry.end_spirit_master_loan(proxy_id)
+    local open = {}
+    for restore, who in pairs(EffectRegistry._open_loans) do
+        if who == proxy_id then
+            open[#open + 1] = restore
+        end
+    end
+    for _, restore in ipairs(open) do
+        restore()
+    end
 end
 
 ---S143 fix round (MINOR 5): the activation-end safety net. A Spirit Master
@@ -3442,7 +3461,19 @@ function EffectRegistry._knockback_offer(data, n, attacker_pos, by, done)
             max_inches = n,
             -- S93 (M6): the hit this push precedes, for the bot's kill read
             -- S260 (fault 1): the emitter's landing figure when it sends one (a skill attack's extra)
-            pending_damage = tonumber(data.damage) or data.result.damage,
+            -- S312 (triage6 R2): + the riders (Devastate / Rend) the damage site adds after this push, peeked (nothing
+            -- latched); 0 once they are in the figure already
+            pending_damage = (tonumber(data.damage) or data.result.damage or 0)
+                + (
+                    (Templates and Templates.peek_attack_riders)
+                        and Templates.peek_attack_riders(
+                            data.attacker_id,
+                            data.target_id,
+                            data.attack_type,
+                            data.result
+                        )
+                    or 0
+                ),
             pending_result = rt,
             on_resolve = function(distance)
                 -- S268: the push's on_move_resolved carries a queue
