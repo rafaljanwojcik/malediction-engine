@@ -58,7 +58,13 @@ from session import (  # noqa: E402
     Session,
     two_seat_sessions,
 )
-from two_seats import SEAT_CHOICES, apply_seat_switches, seat_switches, switches_line  # noqa: E402
+from two_seats import (  # noqa: E402
+    SEAT_CHOICES,
+    apply_seat_switches,
+    record_notes_store,
+    seat_switches,
+    switches_line,
+)
 
 # S292 (H12): the helpers' --help lines (the handbook has the full forms)
 HELPER_HELP = {
@@ -69,12 +75,12 @@ HELPER_HELP = {
     "combos sheet: your Seeker's sheet again",
     "husks": "husks: who claims at the end phase as things stand, who can get there this round and next",
     "kill-plan": "kill-plan <enemy> | all: your units that can still attack it this round and the chance to defeat it",
-    # (2026-12-24, the plan rework) the two plans and the round check's answers
+    # (2026-12-24, the plan rework) the two plans and their changes; S296: the plan never stops a game step
     "plan": "plan ...: your setup plan and game plan, when your seat has them. 'plan help' has the fields. Forms: "
     "plan setup (then one field per line: bid: max <N>, corner:, r1:, terrain:, husks:); plan game (then one field per "
-    "line: win:, targets:, carrier:, echo:, husks:, rule:, note:); plan keep; plan amend <field>: <text>; plan rule "
-    "<n>: <rule>; plan rule <n> off; plan material; plan skip. Quote the whole body as one argument, or give one "
-    "quoted argument per field line.",
+    "line: win:, targets:, carrier:, echo:, husks:, rule:, note:); plan amend <field>: <text>; plan rule <n>: <rule>; "
+    "plan rule <n> off; plan material; plan skip. Quote the whole body as one argument, or give one quoted argument "
+    "per field line.",
     "lessons": "lessons ...: notes from earlier games, when your seat has them ('lessons help' has the forms)",
 }
 
@@ -106,6 +112,9 @@ FUNCTIONS = {
 SWITCHED = {"plan": "AGENT_BRIDGE_GAME_PLAN", "lessons": "AGENT_BRIDGE_LESSONS"}
 # a two-agent host's per-seat switches (two_seats.seat_switches): the key each switched function reads
 SEAT_SWITCH_KEY = {"plan": "game_plan", "lessons": "lessons"}
+# S322: the lookups' commands, refused for a seat whose per-seat lookups switch is off (`serve --two-seats
+# --lookups-seat`); not in SWITCHED: with no per-seat switch they stay open for every seat, as before
+LOOKUP_FNS = ("threats", "combos")
 MAX_BODY = 64 * 1024
 
 
@@ -168,6 +177,9 @@ def check_request(
     fn, args = body.get("fn"), body.get("args") or {}
     if fn not in FUNCTIONS or (fn in SWITCHED and not switched_on(fn, seat, switches)):
         return 400, f"unknown function {str(fn)[:40]!r}", None, None
+    if fn in LOOKUP_FNS and switches is not None and seat in switches and switches[seat].get("lookups", True) is False:
+        # S322: a seat without the lookups (a two-agent host's --lookups-seat names the other seat or none)
+        return 400, f"the lookup {fn!r} is off for this seat in this game", None, None
     if not isinstance(args, dict):
         return 400, "args must be an object", None, None
     if "seat" in body or "seat" in args:
@@ -196,6 +208,71 @@ def make_httpd(port: int, handler):
     return ExclusiveHTTPServer(("127.0.0.1", int(port)), handler)
 
 
+NOTE_STATUS = ("live", "retired")
+NOTE_KINDS = ("play", "connector")
+
+
+def notes_store_facts(path) -> dict:
+    """S302 (B3): a notes store checked before any game sees it: {"path", "sha256", "sha" (its first 16 characters,
+    the hash notes_view.snapshot records), "notes" (all), "live" (live play notes with evidence: the ones a pick can
+    show)}. ValueError with a plain message when the file cannot be read, is not JSON, has the wrong shape (a dict
+    with a list `notes`; each note a dict with a text `id` (unique), a text `text`, a dict `keys`, `status` live or
+    retired, `kind` play or connector) or holds no live play note."""
+    import hashlib
+
+    p = Path(path)
+    try:
+        raw = p.read_bytes()
+    except OSError as e:
+        raise ValueError(f"the notes file {p} cannot be read ({type(e).__name__}: {e.strerror or e})") from None
+    try:
+        st = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as e:
+        raise ValueError(f"the notes file {p} is not JSON ({e})") from None
+    if not isinstance(st, dict) or not isinstance(st.get("notes"), list):
+        raise ValueError(f"the notes file {p} is not a notes store: a JSON object with a list `notes`")
+    bad, seen = [], set()
+    for i, n in enumerate(st["notes"]):
+        if not isinstance(n, dict):
+            bad.append(f"note {i}: not an object")
+            continue
+        nid = n.get("id")
+        who = f"note {i} ({nid!r})" if nid is not None else f"note {i}"
+        if not isinstance(nid, str) or not nid.strip():
+            bad.append(f"{who}: no text id")
+        elif nid in seen:
+            bad.append(f"{who}: id given twice")
+        seen.add(nid)
+        if not isinstance(n.get("text"), str) or not n["text"].strip():
+            bad.append(f"{who}: no text")
+        if not isinstance(n.get("keys"), dict):
+            bad.append(f"{who}: `keys` is not an object")
+        if n.get("status") not in NOTE_STATUS:
+            bad.append(f"{who}: status {n.get('status')!r} (live or retired)")
+        if n.get("kind", "play") not in NOTE_KINDS:
+            bad.append(f"{who}: kind {n.get('kind')!r} (play or connector)")
+        if "evidence" in n and n["evidence"] is not None and not isinstance(n["evidence"], dict):
+            bad.append(f"{who}: `evidence` is not an object")
+    if bad:
+        more = f" (and {len(bad) - 5} more)" if len(bad) > 5 else ""
+        raise ValueError(f"the notes file {p} has malformed notes: {'; '.join(bad[:5])}{more}")
+    # S322: a written note (source "written", merge8.md) is live with no evidence: it states a rule, not a count
+    live = [
+        n
+        for n in st["notes"]
+        if n.get("status") == "live"
+        and n.get("kind", "play") == "play"
+        and (isinstance(n.get("evidence"), dict) or n.get("source") == "written")
+    ]
+    if not live:
+        raise ValueError(
+            f"the notes file {p} holds no live play note ({len(st['notes'])} notes, none live, of kind play and with "
+            "evidence): a treated seat would be shown nothing"
+        )
+    sha = hashlib.sha256(raw).hexdigest()
+    return {"path": str(p), "sha256": sha, "sha": sha[:16], "notes": len(st["notes"]), "live": len(live)}
+
+
 def serve(args) -> int:
     if getattr(args, "strategy", False):
         # the per-Seeker layer ON for this host (core.strategy_on reads it; off by default since 2026-12-19): set
@@ -206,6 +283,10 @@ def serve(args) -> int:
     if getattr(args, "lookups", False):
         # the lookups ON for this host (core.lookups_on; docs/dev/agent_lookups.md; off by default)
         os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
+    if getattr(args, "released_guides", False):
+        # the tuned deck guides OFF for this host (core.tuned_guides_on; on by default since 2026-12-26): every seat
+        # without its own --guide-seat switch reads the released DECKS.md
+        os.environ["AGENT_BRIDGE_TUNED_GUIDES"] = "0"
     two = args.two_seats or args.me == "both"
     try:
         # a two-agent host's per-seat switches (docs/dev/agent_game_plan.md, "Per-seat switches"); None: host-wide
@@ -215,6 +296,8 @@ def serve(args) -> int:
             bool(getattr(args, "lessons", False)),
             getattr(args, "game_plan_seat", None),
             getattr(args, "lessons_seat", None),
+            getattr(args, "lookups_seat", None),
+            guide_seat=getattr(args, "guide_seat", None),
         )
     except ValueError as e:
         raise SystemExit(str(e)) from None
@@ -232,6 +315,32 @@ def serve(args) -> int:
             os.environ["AGENT_BRIDGE_LESSONS"] = "1"
     if getattr(args, "lessons_file", None):
         os.environ["AGENT_BRIDGE_LESSONS_FILE"] = str(Path(args.lessons_file).resolve())
+    notes_store = None
+    if getattr(args, "notes_file", None):
+        # S302 (B3): a notes store that cannot be read, has the wrong shape or holds no live note stops the host here,
+        # before any game: a treated seat never plays silently without its notes
+        try:
+            notes_store = notes_store_facts(args.notes_file)
+        except ValueError as e:
+            raise SystemExit(f"serve: {e}") from None
+        # S298: the mined notes store (notes_view.py), read ONCE here: every game of this host sees the same snapshot
+        os.environ["AGENT_BRIDGE_NOTES_FILE"] = str(Path(args.notes_file).resolve())
+        try:
+            import notes_view
+
+            snap = notes_view.snapshot()
+        except ImportError:
+            snap = None
+        if snap is not None and snap.get("sha") != notes_store["sha"]:
+            raise SystemExit(
+                f"serve: the notes file {args.notes_file} changed while the host started (hash {notes_store['sha']}, "
+                f"then {snap.get('sha')}{', ' + snap['error'] if snap.get('error') else ''}): start again"
+            )
+        print(
+            f"notes store: {notes_store['path']}, sha256 {notes_store['sha256']}, {notes_store['live']} live play "
+            f"notes of {notes_store['notes']}",
+            flush=True,
+        )
     if two:
         if args.no_game:
             raise SystemExit("--two-seats starts its game: --no-game does not apply")
@@ -250,6 +359,9 @@ def serve(args) -> int:
                 sess.call_bound_s = float(args.call_s)
         if switches is not None:
             apply_seat_switches(game, sessions, switches)
+        if notes_store is not None:
+            # S302 (B3): the store's hash and live-note count in the game record (each seat's trail and summary file)
+            record_notes_store(game, sessions, notes_store)
         print(
             f"two-agent game started: player1 ({args.p1_seeker or args.my_seeker}) against player2 "
             f"({args.p2_seeker or args.bot_seeker}), seed {args.seed}, seat timeout "
@@ -487,12 +599,24 @@ def main(argv=None) -> int:
     s.add_argument("--game-plan", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--lessons", action="store_true", help=argparse.SUPPRESS)
     s.add_argument("--lessons-file", default=None, help=argparse.SUPPRESS)
+    # S298: the notes store mined offline (mine_lessons.py), shown to a seat with the lessons; default none
+    s.add_argument("--notes-file", default=None, help=argparse.SUPPRESS)
     # two seats: which seat has the game plan / the lessons (docs/dev/agent_game_plan.md, "Per-seat switches"):
     # p1, p2, both or none. Default: as --game-plan / --lessons say for both seats (today's host-wide switches); with
     # --game-plan-seat, --lessons-seat defaults to the plan's seats when --lessons is given. Lessons go only to a seat
     # with the game plan. The seat without them reads what a host without the switches gives. Not in the help text.
     s.add_argument("--game-plan-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
     s.add_argument("--lessons-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    # S322: which seat has the Seeker's combo sheet, the lookups and `threats` / `combos` (p1, p2, both or none); the
+    # others get none of them, everything else unchanged. Default: as today for both seats. Not in the help text.
+    s.add_argument("--lookups-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    # S323: which seat reads its Seeker's tuned deck guide (DECKS_TUNED.md; p1, p2, both or none); the others the
+    # released DECKS.md, everything else unchanged. Default: the host's switch for both seats (since 2026-12-26 the
+    # tuned guide; --released-guides turns it off). Not in the help text.
+    s.add_argument("--guide-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    # (2026-12-26) the tuned deck guides' off switch: every Seeker reads its released DECKS.md section (the same as
+    # AGENT_BRIDGE_TUNED_GUIDES=0; on by default). Not in the help text.
+    s.add_argument("--released-guides", action="store_true", help=argparse.SUPPRESS)
     # S292 (H12: `orders --help` printed only the usage line): each helper's --help says what it takes
     o = sub.add_parser(
         "orders",

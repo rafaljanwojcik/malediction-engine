@@ -11621,6 +11621,17 @@ function Bridge.validate_placement(player_key, position, standee_obj, card_name,
     if ambush_ok then
         return true, nil
     end
+    -- S321 (triage8 T8-L-E4): an AMBUSH unit's refusal says what Ambush needed too -- its words, beside the zone's or
+    -- the reinforcement's, when no Concealing terrain touches the base at all (the "partly inside" case already
+    -- carries its own). A unit without Ambush keeps the plain message.
+    if not ambush_reason and EffectRegistry and EffectRegistry.card_has_skill then
+        local ok_n, name = pcall(function()
+            return card_name or Bridge._staged_card_name_for_standee(player_key, standee_obj)
+        end)
+        if ok_n and name and EffectRegistry.card_has_skill(name, "Ambush") then
+            ambush_reason = "Ambush: no Concealing terrain holds its whole base here"
+        end
+    end
     -- The ambush detail is appended, never substituted: it is set only when the
     -- base actually touches a Concealing piece, so a player who simply missed
     -- their zone still gets the plain message and nothing about terrain. Both

@@ -443,6 +443,9 @@ describe("S35 free-position card defs (Stage D2)", function()
 
         it("steal path end to end: revealed pick, opponent-routed deploy at their chosen point, echo gained", function()
             seed_caster()
+            -- S321 (owner ruling 2026-12-26): the normal deploy rules -- the point is in player2's zone
+            State.round = 1
+            State.deployment_zone = { player1 = 4, player2 = 1 }
             State.players.player2.hand = { "D2 Steal Unit", "Twin Flames" }
             local units_before = unit_count()
 
@@ -461,7 +464,7 @@ describe("S35 free-position card defs (Stage D2)", function()
             assert.is_true(State.pending_decision.context.mandatory == true, "no Cancel: the deploy is compelled")
             assert.is_true(State.pending_decision.context.free == true)
 
-            answer({ destination = { 4, 1, 4 } })
+            answer({ destination = { 12, 1, 12 } })
 
             assert_pending("action_choose_action", "the walk is over -- control returns to the activation menu")
             assert.are.same(
@@ -473,7 +476,7 @@ describe("S35 free-position card defs (Stage D2)", function()
             assert.is_not_nil(u, "the stolen unit must be deployed")
             assert.are.equal("player2", u.owner, "under the OPPONENT's control")
             assert.is_true(u.exhausted == true, "deployed exhausted, as printed")
-            assert.are.same({ 4, 1, 4 }, u.position, "at the point the opponent chose")
+            assert.are.same({ 12, 1, 12 }, u.position, "at the point the opponent chose")
             assert.are.equal(units_before + 1, unit_count())
             assert.are.same({ "Twin Flames" }, State.players.player2.hand, "the card left the opponent's hand")
             assert.are.equal(33, State.players.player1.echo, "30 - 2 (spell) + 5 (the unit's cost)")

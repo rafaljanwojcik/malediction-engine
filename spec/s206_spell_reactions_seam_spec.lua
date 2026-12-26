@@ -573,7 +573,7 @@ describe("S206 seam: the doors that are not doors", function()
 
     it(
         "SN1. Spell Recall IS a door (builder's ruling, S206 F3): asked once, after the AP and the card leave, "
-            .. "before the spell resolves; no counter window either way",
+            .. "before the spell resolves; then the counter window (S312)",
         function()
             recall_board()
             local r = recall("player2", nil)
@@ -592,7 +592,8 @@ describe("S206 seam: the doors that are not doors", function()
             assert.are.equal(9, State.units.b.health)
             assert.are.equal(1, count(State.players.player2.banish, HEAL))
             assert.are.equal(0, count(State.players.player2.discard, HEAL))
-            assert.are.equal(0, r.counter_windows, "Spell Recall still opens no counter window")
+            -- S312 (triage6 R12, by card text): a recalled spell is played, so the counter window opens
+            assert.are.equal(1, r.counter_windows, "Spell Recall opens the counter window")
             assert.are.equal(1, #r.got)
             assert.is_true(r.got[1].valid)
             assert.is_falsy(r.got[1].cancelled)

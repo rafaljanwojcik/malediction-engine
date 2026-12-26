@@ -157,12 +157,11 @@ describe("S157 agent bridge round 12b (Lua)", function()
             { "Writhing Pain" }
         )
         assert.are.equal("[OPP] action_choose_action -> cast Writhing Pain", s)
-        -- its target prompt: the target by the reading seat's code, and the spell it is for
+        -- its target prompt: S314 (triage6 L1, amended on purpose): a CHANNEL's target is chosen before its counter
+        -- window, which shows no targets (S289 ruling); the other seat is told it at the resolve
+        -- (AB.spell_resolved_line), never by this answer line
         s = line("action_select_spell_target", { card_name = "Writhing Pain" }, "me", { target_id = "T" })
-        assert.are.equal(
-            "[OPP] action_select_spell_target -> " .. AV.code("T") .. " (" .. RAIDER .. ") (for Writhing Pain)",
-            s
-        )
+        assert.is_nil(s)
         -- a point: its coordinates (S164, amended for review12d D1: a spell's prompts make a line only after the
         -- seat's menu step named the cast in the open; each spell below is cast from the menu first)
         line("action_choose_action", {}, "me", { action = "spell", card_name = "Telekinesis" })
@@ -234,7 +233,19 @@ describe("S157 agent bridge round 12b (Lua)", function()
             end
         end
         assert.truthy(got, table.concat(AV.C.log, " | "))
-        assert.truthy(got:find("casts Writhing Pain (channel) on " .. AV.code("T"), 1, true), got)
+        -- S314 (triage6 L1, amended on purpose): a channel's cast line names no target (its counter window shows
+        -- none); the resolve names it
+        assert.truthy(got:find("casts Writhing Pain (channel)", 1, true), got)
+        assert.is_nil(got:find(" on ", 1, true), got)
+        Events.fire("on_spell_resolved", {
+            player_key = "player1",
+            card_name = "Writhing Pain",
+            card_type = "channel",
+            targets = { "T" },
+            cancelled = false,
+        })
+        local res = AV.seat_line(#AV.C.log)
+        assert.truthy(res:find("Writhing Pain targets " .. AV.code("T"), 1, true), res)
     end)
 
     it("E1. Mind Harvest: the caster alone is told the whole enemy hand, once; the other seat never", function()
@@ -322,14 +333,10 @@ describe("S157 agent bridge round 12b (Lua)", function()
         assert.are.equal(13, AV.clock("player1").me.short_round)
         -- R3, action: 23 cards are short at R15; taking 2 (Rippling Potential) makes it R14
         State.round, State.current_phase = 3, "action"
+        -- S320 (fix brief): the deck end 12 rounds away: only the cards taken, no Refresh rounds
         local f = AV.deck_take_fact("player1", 2, true)
-        assert.are.equal(
-            "DECK: this takes up to 2 cards off your deck (23 -> 21): your first Refresh short moves from R15 to R14 "
-                .. "(the enemy's: R15)",
-            f
-        )
-        -- one card off an odd deck does not move it
-        assert.truthy(AV.deck_take_fact("player1", 1):find("(23 -> 22): your first Refresh short stays R15", 1, true))
+        assert.are.equal("DECK: this takes up to 2 cards off your deck (23 -> 21)", f)
+        -- (the near case, with the Refresh rounds: spec/s320_triage8_view_spec.lua "deck_take_fact")
         -- Chaotic Impulse's discard of a revealed non-spell is a public line with the deck it left
         AV.install("player2")
         table.remove(p1.deck, 1)

@@ -247,7 +247,10 @@ describe("S193 S2C B: a summoned unit's standee is labelled once bound", functio
         State.players.player1.hand = { "Mind Harvest" }
         State.players.player2.hand = { RAIDER }
         drive()
-        local res = Spells.play_spell("player1", "Mind Harvest", { RAIDER, { 8, 1, 8 } })
+        -- S321 (owner ruling 2026-12-26): the normal deploy rules -- a point in player2's zone
+        State.round = 1
+        State.deployment_zone = { player1 = 4, player2 = 1 }
+        local res = Spells.play_spell("player1", "Mind Harvest", { RAIDER, { 12, 1, 12 } })
         assert.is_true(res and res.valid, res and res.reason)
         only_label(RAIDER, "player2")
     end)

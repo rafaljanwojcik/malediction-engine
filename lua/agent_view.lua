@@ -528,6 +528,19 @@ do
         return x and string.format("%g", x) or "?"
     end
 
+    ---S314 (triage6 H9): a point coordinate to the hundredth (a point rounded to a tenth can fall outside a move cap).
+    function AB.num2(v)
+        local x = tonumber(v)
+        if not x or x ~= x or x == math.huge or x == -math.huge then
+            return "?"
+        end
+        return string.format("%g", math.floor(x * 100 + 0.5) / 100)
+    end
+
+    -- S314 (triage6 L1): the channel casts whose targets the cast line held until the resolve (AB.spell_cast_line,
+    -- AB.spell_resolved_line); module-local, never shipped (the mirror sees no events)
+    local held_cast_targets = {}
+
     local function xz(pos)
         if type(pos) ~= "table" then
             return nil, nil
@@ -537,7 +550,9 @@ do
 
     ---The short id of a unit (assigned on first sight, stable for the game).
     function AB.code(uid)
-        local u = State.units[uid]
+        -- S320 (triage8 L-V1): a unit deployed and gone between two of the seat's views (AB.note_deployed) still
+        -- gets a code, never its raw engine id
+        local u = State.units[uid] or (AB.codes.seen and AB.codes.seen[uid])
         local c = AB.codes.unit[uid]
         if c then
             return c
@@ -1078,6 +1093,14 @@ do
     end
 
     ---Every public effect of seat `pk` that could extend its units' reach: { name, from, kind = "move"|"speed", n }.
+    ---S317 (triage7 M8, g009p2 l33: every Thundersteps deploy row read "no legal move from here" and the Seeker was
+    ---held back): the self-closed placement words say the board they were judged on.
+    AB.SELF_CLOSED_WORDS = "the placed unit itself would have no legal move from here as the board stands now"
+        .. " (units placed after it, and units that move before it, can change that)"
+    ---S317 (triage7 L D5-wording): the Rewrite Destiny arrangement is chosen already; it is applied after the reveal.
+    AB.REWRITE_REVEAL_WORDS = " (as they lay when you looked; the arrangement you chose for Rewrite Destiny is applied"
+        .. " after this reveal)"
+
     function AB.public_extenders(pk)
         if AB._ext_memo and AB._ext_memo[pk] then
             return AB._ext_memo[pk]
@@ -1091,7 +1114,21 @@ do
             -- Dash is a unit's own free move, already counted in its moves (AB.moves_left)
             if kind and name ~= "Dash" and not seen[name .. "|" .. from] then
                 seen[name .. "|" .. from] = true
-                out[#out + 1] = { name = name, from = from, kind = kind, n = n, src = src, skill = skill, cap = cap }
+                -- S314 (triage6 E4): `attack` when the text grants an attack too (Dreadful Command: "an attack or a
+                -- move")
+                local low = tostring(text or ""):lower()
+                out[#out + 1] = {
+                    name = name,
+                    from = from,
+                    kind = kind,
+                    n = n,
+                    src = src,
+                    skill = skill,
+                    cap = cap,
+                    attack = (low:find("perform an attack", 1, true) or low:find("performs an attack", 1, true))
+                            and true
+                        or nil,
+                }
             end
         end
         local function card(c, from, src)
@@ -1279,6 +1316,9 @@ do
     AB.EXT_WHEN = {
         ["Hit and Run"] = "after a kill",
         ["Last Wail"] = "a dying Spirit may act once before removal",
+        -- S311 (triage6 H14, g013p1: "COULD with Dreadful Command" with no castable damage spell): its trigger
+        -- S317 (triage7 L D22: "you play" read on the ENEMY's line too): seat-neutral words
+        ["Dreadful Command"] = "after a damage-dealing spell its owner's side plays in an ally's activation",
     }
 
     ---Round 12c (review9b N10): can public extender `e` reach unit `uid` by its grant's own conditions? A unit's
@@ -1405,6 +1445,13 @@ do
         end
         for uid in pairs(AB.codes.unit) do
             if not seen[uid] then
+                ids[#ids + 1], seen[uid] = uid, true
+            end
+        end
+        -- S320 (triage8 L-V1, g012p1 l104: "deployed_tragedy_of_the_wronged_13: move to ..."): a unit deployed and
+        -- removed between two views (AB.note_deployed)
+        for uid in pairs(AB.codes.seen or {}) do
+            if not seen[uid] then
                 ids[#ids + 1] = uid
             end
         end
@@ -1426,7 +1473,7 @@ do
                 if nxt:match("[%w_]") then
                     from = b + 1
                 else
-                    local u = State.units[uid]
+                    local u = State.units[uid] or (AB.codes.seen and AB.codes.seen[uid])
                     local name = u and (" (" .. tostring(u.card_name) .. ")") or ""
                     local rep = AB.code(uid) .. name
                     msg = msg:sub(1, a - 1) .. rep .. msg:sub(b + 1)
@@ -1437,6 +1484,20 @@ do
         return msg
     end
     AB.coded = coded
+
+    ---S320 (triage8 L-V1): a deployed unit's owner and card name (on_unit_deployed, public: it is on the table), kept
+    ---so a line naming it after it is gone (sacrificed, defeated before the seat's next view) is coded.
+    function AB.note_deployed(data)
+        if type(data) ~= "table" or type(data.unit_id) ~= "string" then
+            return
+        end
+        local u = State.units[data.unit_id]
+        AB.codes.seen = AB.codes.seen or {}
+        AB.codes.seen[data.unit_id] = {
+            owner = data.owner or (u and u.owner),
+            card_name = data.card_name or (u and u.card_name),
+        }
+    end
 
     ---Round 14 (review11a Y2): the path the engine walks `uid` to (x, z) along: Movement.validate_move's witness
     ---path, or the chord { start, dest } when the move is refused (a refused move walks nowhere; the chord is the
@@ -2392,7 +2453,96 @@ do
     ---the seat's own units lengthen or close the way, `own_blockers` names them and which to move first. A flyer (it
     ---passes over models and terrain), or a goal no route reaches, falls back to AB.toward_straight. `opts`: {
     ---move_opts (validate_move's third argument: a grant's cap), step (the straight fallback's grid spacing) }.
+    ---Perf (S306): kept for the build (AB._bm, as AB.vm's answers are) under its arguments, the mover's speed (the
+    ---activation effects a probe sets aside change it), the asking seat (the text names units by its codes) and the
+    ---state a probe can change (AB._bsig); a kept answer is handed out as a copy.
     function AB.toward(uid, tx, tz, max, stop, opts)
+        local bm = AB._bm
+        if bm == nil then
+            return AB._toward_raw(uid, tx, tz, max, stop, opts)
+        end
+        local parts = { "toward" }
+        local args = { uid, tx, tz, max, stop, opts }
+        for i = 1, 6 do
+            local s = bm_arg(args[i], 0)
+            if s == nil then
+                return AB._toward_raw(uid, tx, tz, max, stop, opts)
+            end
+            parts[i + 1] = s
+        end
+        local list = State.activation_spell_effects
+        parts[#parts + 1] = tostring(spd_of(uid))
+        parts[#parts + 1] = tostring(type(list) == "table" and #list or 0)
+        parts[#parts + 1] = tostring(me())
+        parts[#parts + 1] = AB._bsig()
+        local key = table.concat(parts, "|")
+        local hit = bm[key]
+        if hit ~= nil then
+            return bm_copy(hit)
+        end
+        local res = AB._toward_raw(uid, tx, tz, max, stop, opts)
+        bm[key] = bm_copy(res)
+        return res
+    end
+
+    ---S311 (triage6 H8): when AB.route finds no path from where `uid` stands, a legal dry point of one move (the
+    ---engine's move check, AB.vm; 12 directions at its reach and at 0.6 of it, the 8 nearest the goal tried) from which
+    ---a route runs on to the goal: the move result for the one leaving the least way (by path), else nil. The unit is
+    ---put on each point for the search only and put back.
+    function AB.route_from_ring(uid, tx, tz, stop, reach, y, move_opts)
+        local u = State.units[uid]
+        if not (u and u.position and reach and reach > 0) then
+            return nil
+        end
+        local ox, oz = xz(u.position)
+        local sf = tonumber(Config and Config.SCALE_FACTOR) or 1
+        local pts = {}
+        for i = 0, 11 do
+            local a = i * math.pi / 6
+            for _, f in ipairs({ 1, 0.6 }) do
+                local r = reach * f - 0.05
+                local px, pz = ox + math.cos(a) * r * sf, oz + math.sin(a) * r * sf
+                pts[#pts + 1] = { x = px, z = pz, d = Movement.to_inches(math.sqrt((tx - px) ^ 2 + (tz - pz) ^ 2)) }
+            end
+        end
+        table.sort(pts, function(p, q)
+            return p.d < q.d
+        end)
+        local best, tried = nil, 0
+        local old = u.position
+        for _, p in ipairs(pts) do
+            if tried >= 8 then
+                break
+            end
+            local dest = { p.x, y, p.z }
+            local okv, v = pcall(AB.vm, uid, dest, move_opts)
+            if okv and type(v) == "table" and v.valid and hazard_of(uid, dest, v.path) <= 0 then
+                tried = tried + 1
+                probe_put(u, dest)
+                local okr, r2 = pcall(AB.route, uid, tx, tz, stop)
+                u.position = old
+                if okr and type(r2) == "table" and tonumber(r2.len) and (not best or r2.len < best.left) then
+                    best = { x = p.x, z = p.z, left = r2.len, moved = tonumber(v.path_inches) or reach }
+                end
+            end
+        end
+        u.position = old
+        if not best then
+            return nil
+        end
+        return {
+            x = best.x,
+            z = best.z,
+            moved = r1(best.moved),
+            left = r1(best.left),
+            route = "none from where it stands (the path search missed a gap); from this point of its move a route of "
+                .. AB.num(r1(best.left))
+                .. '" runs on',
+        }
+    end
+
+    ---AB.toward's search (above), never kept.
+    function AB._toward_raw(uid, tx, tz, max, stop, opts)
         opts = opts or {}
         local u = State.units[uid]
         if not (u and u.position) then
@@ -2433,6 +2583,13 @@ do
                 end
             end
             if not keep then
+                -- S311 (triage6 H8, g016p1 / g004p1: "no route reaches it" while a menu move to a nearby point found a
+                -- route on from there): the lattice laid from where it stands missed a gap; a route is tried on from
+                -- the move's own legal dry points round it (the engine's move check), the one leaving least taken
+                local okr, alt = pcall(AB.route_from_ring, uid, tx, tz, stop, reach, y, opts.move_opts)
+                if okr and type(alt) == "table" then
+                    return alt
+                end
                 return {
                     no_closer = true,
                     -- S292 (B2, 023_p1: a causeless "no route"): the search's own finding is said
@@ -2593,6 +2750,188 @@ do
             res.hazard_alt = { x = r1(wet.x), z = r1(wet.z), left = r1(wet.left), hazard = wet.hazard }
         end
         return res
+    end
+
+    -- Perf (S306): the end point of a free move the exposure and kill-plan figures ask AB.toward for (AB.moved_plan,
+    -- AB.surge_plan read only its x, z and moved), kept per board. The kill plans and the race ask the same move many
+    -- times in one view (the enemy's "now" and "next" parts, each kill step's exposure) and again in the next view of
+    -- an unchanged board; a route search is ~75 ms in the console. The key holds everything the move check and the
+    -- route read (Movement.validate_move, AB.route): every model's position and base (units and husks), the terrain,
+    -- the mover's speed, flight and Hazardous ledger, and the call's own arguments. A local, never a shipped field.
+    local TP = { sig = nil, v = {}, n = 0, MAX = 4000 }
+
+    function TP.f4(n)
+        -- exact (a point a hair away is another point)
+        return string.format("%.17g", tonumber(n) or 0)
+    end
+
+    function TP.board_sig()
+        local f4 = TP.f4
+        local parts = {}
+        local ids = {}
+        for uid, u in pairs(State.units or {}) do
+            if u.position then
+                ids[#ids + 1] = uid
+            end
+        end
+        table.sort(ids)
+        for _, uid in ipairs(ids) do
+            local u = State.units[uid]
+            local x, z = xz(u.position)
+            parts[#parts + 1] = tostring(uid)
+                .. ":"
+                .. tostring(u.guid)
+                .. ":"
+                .. tostring(u.card_name)
+                .. "@"
+                .. f4(x)
+                .. ","
+                .. f4(z)
+                .. "r"
+                .. f4(Movement.base_radius_of(u))
+        end
+        local hids = {}
+        for hid, h in pairs(State.husks or {}) do
+            if h.position then
+                hids[#hids + 1] = hid
+            end
+        end
+        table.sort(hids)
+        for _, hid in ipairs(hids) do
+            local h = State.husks[hid]
+            local x, z = xz(h.position)
+            parts[#parts + 1] = "H" .. tostring(hid) .. ":" .. tostring(h.guid) .. "@" .. f4(x) .. "," .. f4(z)
+        end
+        for _, e in ipairs(State.terrain_pieces or {}) do
+            local p = type(e) == "table" and e.position or nil
+            local x, z = 0, 0
+            if type(p) == "table" then
+                x, z = xz(p)
+            end
+            local rot = type(e) == "table" and (e.rotation or e.yaw) or nil
+            if type(rot) == "table" then
+                rot = rot[2] or rot.y
+            end
+            parts[#parts + 1] = "T"
+                .. tostring(type(e) == "table" and e.guid or nil)
+                .. ":"
+                .. tostring(type(e) == "table" and e.card_name or nil)
+                .. "@"
+                .. f4(x)
+                .. ","
+                .. f4(z)
+                .. "/"
+                .. tostring(rot)
+        end
+        return table.concat(parts, "|")
+    end
+
+    -- Perf (S306): answers kept for one decision (AB.state_key: the decision, its resolve count, the active unit and
+    -- its AP) on one exact board: every unit's position, base, health and exhausted flag, the husks, the terrain, the
+    -- active unit's AP fields, the activation effects armed (AB.activation_effects_off empties them) and the plan
+    -- functions themselves. Nothing else an attack plan reads changes inside a decision; the probes move units only.
+    TP.memo = { sk = nil, v = {}, n = 0 }
+
+    function TP.memo_key(kind, ...)
+        local parts = { kind }
+        for i = 1, select("#", ...) do
+            parts[#parts + 1] = tostring((select(i, ...)))
+        end
+        local ids = {}
+        for uid, u in pairs(State.units or {}) do
+            if u.position then
+                ids[#ids + 1] = uid
+            end
+        end
+        table.sort(ids)
+        for _, uid in ipairs(ids) do
+            local u = State.units[uid]
+            -- (the unit's own table too: a unit rebuilt by a load or a spec is another unit)
+            parts[#parts + 1] = tostring(uid) .. tostring(u) .. "h" .. tostring(u.health) .. (u.exhausted and "x" or "")
+        end
+        local act = State.current_activation
+        if type(act) == "table" then
+            parts[#parts + 1] = "A"
+                .. tostring(act.unit_id)
+                .. ":"
+                .. tostring(act.ap)
+                .. ":"
+                .. tostring(act.ap_remaining)
+                .. ":"
+                .. tostring(act.spell_played)
+        else
+            parts[#parts + 1] = "A-"
+        end
+        local list = State.activation_spell_effects
+        parts[#parts + 1] = "E" .. tostring(type(list) == "table" and #list or 0)
+        parts[#parts + 1] = tostring(AB.attack_plan) .. tostring(AB.toward)
+        return table.concat(parts, "|") .. "#" .. TP.board_sig()
+    end
+
+    function TP.memo_get(key)
+        local sk = tostring(State.units) .. tostring(State.players) .. (AB.state_key and AB.state_key() or "")
+        if TP.memo.sk ~= sk or TP.memo.n > TP.MAX then
+            TP.memo = { sk = sk, v = {}, n = 0 }
+        end
+        return TP.memo.v[key]
+    end
+
+    function TP.memo_put(key, val)
+        TP.memo.v[key] = val
+        TP.memo.n = TP.memo.n + 1
+    end
+
+    ---AB.toward(uid, tx, tz, max, stop, opts) for a caller that reads only the end point: { x, z, moved } or nil (an
+    ---error, no point). `opts` only { wet_ok = true } or nil (part of the key).
+    function TP.toward_point(uid, tx, tz, max, stop, opts)
+        local u = State.units[uid]
+        if not (u and u.position) then
+            return nil
+        end
+        local f4 = TP.f4
+        -- (the functions themselves too: a spec or a mirror load that swaps one never meets an older answer)
+        local fns = tostring(AB.toward) .. tostring(AB.route) .. tostring(Movement.validate_move)
+        if TP.sig ~= fns or TP.n > TP.MAX then
+            TP.sig, TP.v, TP.n = fns, {}, 0
+        end
+        local act = State.current_activation
+        local ledger = {}
+        local hl = type(act) == "table" and type(act.hazardous_applied) == "table" and act.hazardous_applied or nil
+        for k, on in pairs(hl or {}) do
+            if on then
+                ledger[#ledger + 1] = tostring(k)
+            end
+        end
+        table.sort(ledger)
+        local ux, uz = xz(u.position)
+        local key = table.concat({
+            tostring(uid),
+            f4(ux),
+            f4(uz),
+            f4(tx),
+            f4(tz),
+            max and f4(max) or "-",
+            stop and f4(stop) or "-",
+            f4(spd_of(uid)),
+            tostring(Movement.is_flying and Movement.is_flying(uid) or false),
+            (opts and opts.wet_ok) and "w" or "-",
+            table.concat(ledger, ","),
+            -- the board (a probe's trial point included): one key per board, so the probes of a build do not
+            -- push each other's answers out
+            TP.board_sig(),
+        }, "|")
+        local hit = TP.v[key]
+        if hit ~= nil then
+            return hit or nil
+        end
+        local okt, w = pcall(AB.toward, uid, tx, tz, max, stop, opts)
+        local res = false
+        if okt and type(w) == "table" and w.x then
+            res = { x = w.x, z = w.z, moved = w.moved }
+        end
+        TP.v[key] = res
+        TP.n = TP.n + 1
+        return res or nil
     end
 
     ---The straight-line search (the pre-round-8 AB.toward, kept for a flyer and for a goal no route reaches): every
@@ -2784,6 +3123,42 @@ do
         return string.format('lands %s" from %s (claim range 1", rim to rim)', AB.num(r1(math.max(0, bd))), best)
     end
 
+    ---S308 (triage5 class 3b, g005p1: "lands 0.9\" from husk_5", the engine landed it 1.1" away): the point a charge
+    ---sent to (x, z) really ends at: Phases._charge_landing's own clamps on the destination, in its order (the edge
+    ---pull, Movement.clamp_base_to_bounds; then the base-overlap nudge, Bridge.clamp_to_no_overlap with the charger's
+    ---standee). Returns x, z (unchanged when neither acts, or when the nudge refuses: the engine refuses that charge).
+    function AB.charge_final_point(uid, x, z)
+        local u = State.units[uid]
+        if not (u and tonumber(x) and tonumber(z)) then
+            return x, z
+        end
+        local dest = { x, (u.position and (u.position[2] or u.position.y)) or 1.1, z }
+        if Movement and Movement.clamp_base_to_bounds and Movement.base_radius_of then
+            local okp, pulled, was = pcall(
+                Movement.clamp_base_to_bounds,
+                dest,
+                Movement.base_radius_of(u),
+                Config.PLACEMENT_AUTOCORRECT_TOLERANCE
+            )
+            if okp and was and type(pulled) == "table" then
+                dest = pulled
+            end
+        end
+        if Bridge and Bridge.clamp_to_no_overlap then
+            local standee = nil
+            if u.guid and getObjectFromGUID then
+                local okg, obj = pcall(getObjectFromGUID, u.guid)
+                standee = okg and obj or nil
+            end
+            local okn, nudged, was = pcall(Bridge.clamp_to_no_overlap, dest, standee)
+            if okn and was and type(nudged) == "table" then
+                dest = nudged
+            end
+        end
+        local nx, nz = xz(dest)
+        return nx or x, nz or z
+    end
+
     function AB.husk_reach(uid, hid)
         local u, h = State.units[uid], State.husks and State.husks[hid]
         if not (u and u.position and h and h.position) then
@@ -2823,6 +3198,13 @@ do
             local res = AB.reach_spot(uid, hx, hz, radius(u) + hr + 0.6, moves, 1.0)
             if res and res.left and res.left < 99 then
                 path_need = moves * spd + math.max(0, res.left - 0.4)
+                -- S320 (triage8 H5): the last landing's own distance past claim range, by the engine's predicate
+                if type(res.legs) == "table" and #res.legs > 0 then
+                    local _, short = AB.claim_at(uid, h, res.legs[#res.legs])
+                    if short < 99 and short > 0 then
+                        path_need = moves * spd + short
+                    end
+                end
             end
             if res and res.left and res.left <= 0.4 then
                 x.could = true
@@ -2831,6 +3213,9 @@ do
                 -- S292 (B1): the first move's own point, unrounded (the one a step sends)
                 x.via.first_exact = res.legs and res.legs[1] and { x = res.legs[1].x, z = res.legs[1].z } or nil
                 AB.mark_leg_hazard(x.via.first, radius(u))
+                AB.husk_route_claims(uid, x, h, res.legs)
+                AB.husk_route_notes(uid, x, res.legs, spd)
+                AB.husk_free_retry(uid, x, hx, hz, hr, moves, spd)
             elseif res and (res.left or 0) >= 99 then
                 -- round 18b (review15a P2): the 0.6" ring round the husk can be all bases (own units standing at it,
                 -- its allies beside it): the route search then finds no path; the rest of claim range (0.95") is tried
@@ -2844,6 +3229,9 @@ do
                     x.via.first = x.via.legs and x.via.legs[1] or nil
                     x.via.first_exact = res2.legs and res2.legs[1] and { x = res2.legs[1].x, z = res2.legs[1].z } or nil
                     AB.mark_leg_hazard(x.via.first, radius(u))
+                    AB.husk_route_claims(uid, x, h, res2.legs)
+                    AB.husk_route_notes(uid, x, res2.legs, spd)
+                    AB.husk_free_retry(uid, x, hx, hz, hr, moves, spd)
                 elseif res2 and (res2.left or 0) >= 99 then
                     x.no_route = true
                 end
@@ -2851,13 +3239,53 @@ do
         end
         if not x.could then
             -- (E4) no route within this round's moves plus 3" (the search's bound): a 3" move cannot cover it
-            local need = path_need or (x.no_route and (moves * spd + 3.01)) or (d - 1.0)
+            -- S311 (triage6 H13, g006p1: "COULD with Relentless Surge" with no route): could_with's 0.01" tolerance
+            -- cancelled the old 0.01" margin; half an inch past a 3" move, so no 3" grant reads as covering it
+            local need = path_need or (x.no_route and (moves * spd + 3.5)) or (d - 1.0)
             local w = AB.could_with(u.owner, uid, need)
             if #w > 0 then
                 x.with = w
             end
         end
         return x
+    end
+
+    ---S320 (triage8 H5, g012p2 R5 "YOU CAN DENY", then "ends 0.4" short"; g015p2 R1 0.02" short): is husk `h` in
+    ---`uid`'s claim range with `uid` standing at `pt` ({x, z})? The engine's own predicate (endgame.lua
+    ---_unit_nearby_husk: Movement.is_within_position, Config.HUSK_CLAIM_RANGE rim to rim, line of effect), no slack.
+    ---Returns ok, and the rim-to-rim inches past claim range (0 when in it).
+    function AB.claim_at(uid, h, pt)
+        local u = State.units[uid]
+        if not (u and u.position and h and h.position and type(pt) == "table" and pt.x and pt.z) then
+            return false, 99
+        end
+        local okh, hr = pcall(Endgame.husk_radius, h)
+        hr = (okh and tonumber(hr)) or 0.4
+        local cr = tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1
+        local old = u.position
+        probe_put(u, { pt.x, (old[2] or old.y or 1.1), pt.z })
+        local okw, within = pcall(Movement.is_within_position, uid, h.position, cr, hr)
+        local okr, rd = pcall(Movement.rim_distance_position, uid, h.position, hr)
+        u.position = old
+        local short = (okr and tonumber(rd)) and math.max(0, rd - cr) or 99
+        return (okw and within) and true or false, short
+    end
+
+    ---S320 (triage8 H5): a `could` route of husk_reach judged at its last landing by AB.claim_at; a landing short of
+    ---claim range drops it (`why` says by how much, `ends_short` the inches) and returns the inches short, else nil.
+    function AB.husk_route_claims(uid, x, h, legs)
+        if not (x and x.could and type(legs) == "table" and #legs > 0) then
+            return nil
+        end
+        local fin = legs[#legs]
+        local ok, short = AB.claim_at(uid, h, fin)
+        if ok then
+            return nil
+        end
+        x.could, x.via = nil, nil
+        x.ends_short = math.floor(short * 100 + 0.5) / 100
+        x.why = string.format('the route\'s last landing ends %.2f" short of claim range (1")', short)
+        return short
     end
 
     ---Round 11 (review8 B5): the husks the ACTIVE unit `uid` (the seat's own) is not in claim range of now but its AP
@@ -2928,6 +3356,97 @@ do
         return 0
     end
 
+    ---S294 (info faults, group 2: HUSKS said "in claim range after moves" by a route the move then refused -- through
+    ---Hazardous terrain, on Boosting speed, ending engaged): the route husk_reach found (`legs`, exact, with `moved` and
+    ---`hazard`), judged. A last landing engaged with an enemy claims nothing (Endgame.can_claim_relic: "unit is engaged"):
+    ---`could` is dropped and `why` says so. Else `via.legs_exact` (the points a step sends) and `via.notes` (Hazardous on
+    ---the way, a move longer than SPD: only with a Boosting piece's +2).
+    function AB.husk_route_notes(uid, x, legs, spd)
+        if not (x and x.via and type(legs) == "table" and #legs > 0) then
+            return
+        end
+        local fin = legs[#legs]
+        local okg, engl = pcall(AB.engaged_at, uid, { fin.x, 1.1, fin.z })
+        local eng = (okg and type(engl) == "table" and #engl > 0) and table.concat(engl, ", ") or nil
+        if eng then
+            x.could, x.via = nil, nil
+            x.why = "the route ends engaged with " .. eng .. " (an engaged unit cannot claim)"
+            x.ends_engaged = eng
+            return
+        end
+        local ex, notes, hz = {}, {}, 0
+        for _, lg in ipairs(legs) do
+            ex[#ex + 1] = { x = lg.x, z = lg.z, moved = lg.moved }
+            hz = math.max(hz, tonumber(lg.hazard) or 0)
+        end
+        x.via.legs_exact = ex
+        if hz > 0 then
+            notes[#notes + 1] = "through Hazardous " .. AB.num(hz)
+            x.via.hazard = hz
+        end
+        for i, lg in ipairs(legs) do
+            if i > 1 and (tonumber(lg.moved) or 0) > (tonumber(spd) or 99) + 0.05 then
+                notes[#notes + 1] = "only with a Boosting piece's +2 SPD"
+                x.via.boost = true
+                break
+            end
+        end
+        x.via.notes = (#notes > 0) and notes or nil
+    end
+
+    ---S294 pass 3 (s282 b10p_s24 row 83: M2 dropped from the HUSKS "after moves" list because the route search's
+    ---nearest landing sat beside an enemy, while a landing on the husk's far side, inside claim range and engaged with
+    ---nobody, was within its two moves): when husk_route_notes dropped `could` for an engaged last landing
+    ---(`x.ends_engaged`), up to 6 other claim-range points round the husk (16 around it at 0.6" and 0.95" from its rim,
+    ---those engaged with nobody, nearest first) are tried by AB.reach_spot with the same moves; the first whose last
+    ---landing is in claim range and unengaged becomes the route (`via`, judged again by husk_route_notes). None: the
+    ---engaged answer stands. `hx, hz` the husk's position, `hr` its radius.
+    function AB.husk_free_retry(uid, x, hx, hz, hr, moves, spd)
+        if not (x and x.ends_engaged and not x.could) then
+            return
+        end
+        local u = State.units[uid]
+        if not (u and u.position) then
+            return
+        end
+        local ru = radius(u)
+        local cands = {}
+        for _, ring in ipairs({ 0.6, 0.95 }) do
+            local off = Movement.to_tts(ru + hr + ring)
+            for k = 0, 15 do
+                local a = 2 * math.pi * k / 16
+                local px, pz = hx + math.cos(a) * off, hz + math.sin(a) * off
+                local okg, engl = pcall(AB.engaged_at, uid, { px, 1.1, pz })
+                if okg and type(engl) == "table" and #engl == 0 then
+                    cands[#cands + 1] = { x = px, z = pz, d = inches(u.position, { px, 1.1, pz }) or 99 }
+                end
+            end
+        end
+        table.sort(cands, function(a, b)
+            return a.d < b.d
+        end)
+        for i = 1, math.min(6, #cands) do
+            local c = cands[i]
+            local res = AB.reach_spot(uid, c.x, c.z, 0.3, moves, 1.0)
+            local fin = res and res.legs and res.legs[#res.legs] or nil
+            if fin and (tonumber(res.left) or 99) <= 0.05 then
+                local dh = inches({ fin.x, 1.1, fin.z }, { hx, 1.1, hz }) or 99
+                local okg, engl = pcall(AB.engaged_at, uid, { fin.x, 1.1, fin.z })
+                if dh <= ru + hr + 1.0 and okg and type(engl) == "table" and #engl == 0 then
+                    local was = x.ends_engaged
+                    x.could, x.why, x.ends_engaged = true, nil, nil
+                    x.via = { x = r1(res.x), z = r1(res.z), moves = res.moves, legs = AB.legs_r1(res.legs) }
+                    x.via.first = x.via.legs and x.via.legs[1] or nil
+                    x.via.first_exact = { x = res.legs[1].x, z = res.legs[1].z }
+                    x.via.free_of = was -- the nearest landing would have been engaged with these
+                    AB.mark_leg_hazard(x.via.first, ru)
+                    AB.husk_route_notes(uid, x, res.legs, spd)
+                    return
+                end
+            end
+        end
+    end
+
     ---Moves of `uid` toward a spot, up to `moves` of them, each by AB.toward from where the last one ended (the unit is
     ---put there for the check only and put back): the rim distance still left and the end point.
     function AB.reach_spot(uid, tx, tz, stop, moves, step)
@@ -2955,7 +3474,8 @@ do
                     -- S273 (triage #10): each move's own end point, in order (the first is where the first move goes)
                     local ends = {}
                     for _, lg in ipairs(legs) do
-                        ends[#ends + 1] = { x = lg.x, z = lg.z }
+                        -- S294 (group 2): each move's inches and Hazardous damage too (husk_reach's route notes)
+                        ends[#ends + 1] = { x = lg.x, z = lg.z, moved = lg.moved, hazard = lg.hazard }
                     end
                     return { x = fin.x, z = fin.z, left = fin.left, moves = #legs, legs = ends }
                 end
@@ -2987,6 +3507,141 @@ do
             return nil, tostring(err)
         end
         return { x = x, z = z, left = left, moves = n, legs = (n > 0) and ends or nil }
+    end
+
+    ---S308: the rim-to-rim inches from `uid` standing at point `p` ({x, z}) to husk `h` (claim range is 1").
+    function AB.claim_rim_of(uid, h, p)
+        local okh, hr = pcall(Endgame.husk_radius, h)
+        local hx, hz = xz(h.position)
+        local dd = Movement.to_inches(math.sqrt((p.x - hx) ^ 2 + (p.z - hz) ^ 2))
+        return math.max(0, dd - radius(State.units[uid]) - ((okh and tonumber(hr)) or 0.4))
+    end
+
+    ---S308 (triage5 class 3a): `move toward husk all` whose walk `ta` (AB.toward_all) ends outside husk `h`'s claim
+    ---range: the same number of moves walked again, the first as it is and each later one by AB.toward (the single
+    ---move's search) from where the one before ends (the unit put there for the search only and put back). The new
+    ---`ta` when its last landing is in claim range, else nil.
+    function AB.toward_all_claim(uid, h, ta, tx, tz, stop)
+        local u = State.units[uid]
+        local legs = ta.legs
+        if not (u and u.position and legs and #legs > 1) then
+            return nil
+        end
+        if AB.claim_rim_of(uid, h, legs[#legs]) <= 1.001 then
+            return nil
+        end
+        local alt = { legs[1] }
+        local old = u.position
+        local y = old[2] or old.y or 1.1
+        local ok = pcall(function()
+            for _ = 2, #legs do
+                local prev = alt[#alt]
+                if (tonumber(prev.left) or 1) <= 0.05 then
+                    break
+                end
+                probe_put(u, { prev.x, y, prev.z })
+                local w = AB.toward(uid, tx, tz, nil, stop)
+                if not (type(w) == "table" and w.x and (tonumber(w.moved) or 0) > 0.05) then
+                    break
+                end
+                alt[#alt + 1] = {
+                    x = w.x,
+                    z = w.z,
+                    moved = w.moved,
+                    left = r1(tonumber(w.left) or 0),
+                    hazard = (tonumber(w.hazard) or 0) > 0 and w.hazard or nil,
+                }
+            end
+        end)
+        u.position = old
+        if not ok or #alt < 2 or AB.claim_rim_of(uid, h, alt[#alt]) > 1.001 then
+            return nil
+        end
+        local fin = alt[#alt]
+        return {
+            legs = alt,
+            x = fin.x,
+            z = fin.z,
+            left = fin.left,
+            moves = #alt,
+            moves_left = (tonumber(ta.moves_left) or 0) + (#legs - #alt),
+            free = ta.free,
+            own_blockers = ta.own_blockers,
+        }
+    end
+
+    ---S314 (triage6 H6a, g008p1: the walk's last leg ended in Hazardous 3 while a dry landing in claim range was one
+    ---move away): when the last landing of walk `ta` to husk `h` is in Hazardous terrain (Bot.hazard_cost's stay
+    ---part), the claim-range points round the husk (16 at 0.6" and 0.95" from its rim, nearest the leg before first)
+    ---that are dry (Bot.hazard_at), engaged with nobody, accepted by the engine's move check from the leg before
+    ---(AB.vm, the unit put there for the check and put back) and cross no Hazardous terrain on its path: the first
+    ---becomes the last leg. Changes `ta` in place; true when it did.
+    function AB.dry_last_leg(uid, h, ta)
+        local u = State.units[uid]
+        local legs = type(ta) == "table" and ta.legs or nil
+        if not (u and u.position and h and h.position and type(legs) == "table" and #legs > 0) then
+            return false
+        end
+        local fin = legs[#legs]
+        local prev = legs[#legs - 1]
+        local old = u.position
+        local y = old[2] or old.y or 1.1
+        local from = prev and { prev.x, y, prev.z } or old
+        local ok0, _, st0 = pcall(Bot.hazard_cost, uid, from, nil, { fin.x, 1.1, fin.z })
+        if not (ok0 and (tonumber(st0) or 0) > 0) then
+            return false
+        end
+        local okh, hr = pcall(Endgame.husk_radius, h)
+        hr = (okh and tonumber(hr)) or 0.4
+        local hx, hz = xz(h.position)
+        local ru = radius(u)
+        local cands = {}
+        for _, ring in ipairs({ 0.6, 0.95 }) do
+            local off = Movement.to_tts(ru + hr + ring)
+            for k = 0, 15 do
+                local a = 2 * math.pi * k / 16
+                local px, pz = hx + math.cos(a) * off, hz + math.sin(a) * off
+                local okz, hz0 = pcall(Bot.hazard_at, { px, 1.1, pz }, ru)
+                if okz and (tonumber(hz0) or 0) <= 0 then
+                    cands[#cands + 1] = { x = px, z = pz, d = inches(from, { px, 1.1, pz }) or 99 }
+                end
+            end
+        end
+        table.sort(cands, function(a, b)
+            return a.d < b.d
+        end)
+        local got = nil
+        local okp = pcall(function()
+            probe_put(u, { from[1], y, from[3] })
+            for _, c in ipairs(cands) do
+                if not got then
+                    local dest = { c.x, y, c.z }
+                    local okv, v = pcall(AB.vm, uid, dest)
+                    if okv and type(v) == "table" and v.valid then
+                        local okc, mv, st = pcall(Bot.hazard_cost, uid, u.position, v.path, dest)
+                        local okg, engl = pcall(AB.engaged_at, uid, dest)
+                        if
+                            okc
+                            and (tonumber(mv) or 0) <= 0
+                            and (tonumber(st) or 0) <= 0
+                            and okg
+                            and type(engl) == "table"
+                            and #engl == 0
+                        then
+                            got = c
+                        end
+                    end
+                end
+            end
+        end)
+        u.position = old
+        if not (okp and got) then
+            return false
+        end
+        legs[#legs] = { x = got.x, z = got.z, moved = r1(got.d), left = 0, dry_retry = true }
+        ta.x, ta.z, ta.left = got.x, got.z, 0
+        ta.husk_route, ta.hazard_route = nil, nil
+        return true
     end
 
     ---`move toward ... all`: every move `uid` still has this activation (AB.moves_left: its AP left, a free move such
@@ -3385,7 +4040,8 @@ do
     ---within the move and the attack's reach, not on a base (Movement.position_blocked_by_model) and in line of effect
     ---of the target (Movement.has_loe_to_base), fewest inches moved first; then the engine's move check (path search)
     ---and the attack menu's own check from there (first_legal), up to 40 of them -- never one spot only.
-    function AB.attack_spot(uid, eid, kind, reach, spd, ux, uz, ex, ez, ru, re)
+    function AB.attack_spot(uid, eid, kind, reach, spd, ux, uz, ex, ez, ru, re, extra)
+        -- (S294 pass 2) `extra(dest)`: a further test a landing must pass (AB.reach_point: not engaged there)
         local e = State.units[eid]
         local cands, seen = {}, {}
         -- (S256 fix round) a point in the move and range lens refused for a terrain obstacle or line of effect: the
@@ -3403,7 +4059,10 @@ do
             seen[key] = true
             local dd = Movement.to_inches(math.sqrt((px - ux) ^ 2 + (pz - uz) ^ 2))
             local rimd = Movement.to_inches(math.sqrt((px - ex) ^ 2 + (pz - ez) ^ 2)) - ru - re
-            if dd > spd + 0.01 or rimd > reach - 0.05 or rimd < 0.02 then
+            -- S320 (triage8 M3 / (d), g008p1 l196: "17" ... is 17"" and no spot): the lens is the engine's own bounds
+            -- (the move check's SPD, the attack check's reach rim to rim) with no slack of its own; the engine's checks
+            -- below decide each point
+            if dd > spd + 1e-6 or rimd > reach + 1e-6 or rimd < 0.02 then
                 return
             end
             n_lens = n_lens + 1
@@ -3440,19 +4099,26 @@ do
             return a[3] < b[3]
         end
         local function accept(dest)
+            if extra and not extra(dest) then
+                return false, "engaged there"
+            end
             return AB.attack_ok_from(uid, eid, dest, kind)
         end
         local function cause()
             local rimnow = Movement.to_inches(math.sqrt((ux - ex) ^ 2 + (uz - ez) ^ 2)) - ru - re
             if n_lens == 0 then
+                -- S320 (triage8 M3): hundredths and the comparison, so a refusal never reads "17" ... is 17""
+                local far = math.max(0, rimnow)
                 return string.format(
-                    '%s attack on %s: it is %s" away rim to rim; one move (SPD %s") plus the attack reach (%s") is %s"',
+                    '%s attack on %s: it is %.2f" away rim to rim, %s one move (SPD %s") plus the attack reach (%s") = '
+                        .. '%.2f"',
                     kind,
                     AB.code(eid),
-                    AB.num(r1(math.max(0, rimnow))),
+                    far,
+                    (far > spd + reach) and "more than" or "within",
                     AB.num(r1(spd)),
                     AB.num(r1(reach)),
-                    AB.num(r1(spd + reach))
+                    spd + reach
                 )
             end
             if n_noloe > 0 and n_noloe + n_base >= n_lens then
@@ -3477,6 +4143,15 @@ do
                 )
             end
             return nil
+        end
+        -- S320 (triage8 M3): the straight line toward the target at full SPD (the one point that reaches a target at
+        -- exactly SPD + reach; the grids below miss it between their angles)
+        do
+            local cd = math.sqrt((ex - ux) ^ 2 + (ez - uz) ^ 2)
+            local step = Movement.to_tts(spd)
+            if cd > 1e-9 and step < cd then
+                add(ux + (ex - ux) * step / cd, uz + (ez - uz) * step / cd)
+            end
         end
         for _, frac in ipairs({ 0.9, 0.6, 0.3 }) do
             local ring = Movement.to_tts(ru + re + reach * frac)
@@ -3825,7 +4500,10 @@ do
         return math.floor(x * 100 + 0.5) / 100, math.floor(z * 100 + 0.5) / 100
     end
 
-    function AB.reach_point(uid, eid)
+    ---S294 (info faults, group 4: 'move to reach E4 ranged' searched melee first and glued the ranged search's bare
+    ---engine refusal to the melee reason): `want` ("melee" | "ranged") searches that kind only; every reason names its
+    ---kind ("ranged attack on E4: ...").
+    function AB.reach_point(uid, eid, want)
         local u, e = State.units[uid], State.units[eid]
         if not (u and e and u.position and e.position) then
             return { error = "no such unit" }
@@ -3838,12 +4516,33 @@ do
         local ux, uz = xz(u.position)
         local last = "out of reach this activation"
         local whys = {}
-        for _, t in ipairs({
+        local kinds = {
             { kind = "melee", reach = (r.can_melee and r.melee) or 0 },
             { kind = "ranged", reach = (r.can_shoot and r.rng) or 0 },
-        }) do
+        }
+        -- (the kind is named when it was asked for or both are searched; a lone kind's reason stays as it was)
+        local name_kind = (want == "melee" or want == "ranged") or (kinds[1].reach > 0 and kinds[2].reach > 0)
+        if want == "melee" or want == "ranged" then
+            kinds = { (want == "melee") and kinds[1] or kinds[2] }
+            if kinds[1].reach <= 0 then
+                return { error = AB.code(uid) .. " has no " .. want .. " attack" }
+            end
+        end
+        for _, t in ipairs(kinds) do
             if t.reach > 0 then
                 local hit, why = AB.attack_spot(uid, eid, t.kind, t.reach, spd, ux, uz, ex, ez, ru, re)
+                local head = t.kind .. " attack on " .. AB.code(eid) .. ": "
+                if name_kind and type(why) == "string" and why:sub(1, #head) ~= head then
+                    why = head .. why
+                end
+                if hit and t.kind == "ranged" and #(AB.engaged_at(uid, { hit.x, 1.1, hit.z }) or {}) > 0 then
+                    -- S294 pass 2 (group 4, g066p2 / g081p2: the ranged landing nearest by inches moved was engaged,
+                    -- a free spot existed): an unengaged landing when one is legal, else the engaged one
+                    local free = AB.attack_spot(uid, eid, t.kind, t.reach, spd, ux, uz, ex, ez, ru, re, function(dest)
+                        return #(AB.engaged_at(uid, dest) or {}) == 0
+                    end)
+                    hit = free or hit
+                end
                 if hit then
                     return {
                         x = hit.x,
@@ -3860,15 +4559,24 @@ do
             end
         end
         -- S292 (B8): both kinds' reasons when each has its own ("melee attack on E5: ...; ranged attack on E5: ...")
-        if #whys > 1 and not tostring(last):find("^destination overlaps") then
+        local function overlaps(t)
+            return t:find("^destination overlaps") or t:find("^%a+ attack on %S+: destination overlaps")
+        end
+        if #whys > 1 and not overlaps(tostring(last)) then
             last = table.concat(whys, "; ")
         end
-        if type(last) == "string" and last:find("^destination overlaps") then
+        if type(last) == "string" and not want and overlaps(last) then
+            last = last:gsub("^%a+ attack on %S+: ", "", 1) -- (the obstacle alone, as before, when no kind was asked)
+        end
+        if type(last) == "string" and overlaps(last) then
             -- faults of runs 10-11 (item 1, b11p_s28 row 40: "no legal move: destination overlaps obstacle Astarian
             -- Pathways"): the nearest legal point toward the target within this move (AB.toward: the move check's own
             -- path search), when there is one
             local okt, tw = pcall(AB.toward, uid, ex, ez, nil, ru + re)
             if okt and type(tw) == "table" and tw.x and not tw.error and (tonumber(tw.moved) or 0) > 0.05 then
+                -- S314 (triage6 H5a: "(18.5\" from it, rim to rim)" with E5 6.4" away): tw.left is the route still
+                -- to go; the label gives the rim to rim distance from the point
+                local rim_d = Movement.to_inches(math.sqrt((tw.x - ex) ^ 2 + (tw.z - ez) ^ 2)) - ru - re
                 last = last
                     .. string.format(
                         "; the nearest legal point toward %s within this move: 'move %s,%s' (%s\" from it, rim to rim; "
@@ -3876,7 +4584,7 @@ do
                         AB.code(eid),
                         AB.num(r1(tw.x)),
                         AB.num(r1(tw.z)),
-                        AB.num(r1(tonumber(tw.left) or 0))
+                        AB.num(r1(math.max(0, rim_d)))
                     )
             end
         end
@@ -4032,6 +4740,12 @@ do
                 c.sm_choice = act.sm_choice
                 local okf, fa = pcall(Actions.sm_free_attack_available, uid)
                 c.sm_free = (okf and fa) and true or false
+                -- S320 (triage8 H2, g004p2 l83 own_activation_swift / l306 proactive_swift_window: "ranged x2"): before
+                -- on_activation_start the flag Actions.sm_free_attack_available reads is not set yet; the engine's
+                -- set_flag then gives the free attack (its own test: not spent, not committed to moving)
+                if not c.sm_free and AB.activation_start_pending(uid) then
+                    c.sm_free = (not act.sm_free_used) and act.sm_choice ~= "move"
+                end
             else
                 c.sm_free = true
             end
@@ -4630,7 +5344,7 @@ do
             for i = 1, m do
                 local first = i == 1
                 sw[#sw + 1] = {
-                    p = rend.base.p,
+                    p = first and rend.base.p or (rend.base.p_next or rend.base.p),
                     dmg = first and rend.base.dmg or (rend.base.dmg_next or rend.base.dmg),
                     rend = first and rend.extra or rend.extra_next,
                     rend_key = a .. ">" .. t,
@@ -4648,7 +5362,10 @@ do
                 if not fr then
                     local fp = AB.profile_at(a, t, fplan)
                     if type(fp) == "table" then
-                        sw[#sw + 1] = { p = fp.p, dmg = (#sw == 0) and fp.dmg or (fp.dmg_next or fp.dmg) }
+                        sw[#sw + 1] = {
+                            p = (#sw == 0) and fp.p or (fp.p_next or fp.p),
+                            dmg = (#sw == 0) and fp.dmg or (fp.dmg_next or fp.dmg),
+                        }
                     end
                 else
                     local first = #sw == 0
@@ -4677,7 +5394,10 @@ do
         end
         local sw = (plan.fang_only or n <= 1) and {} or AB.swings_of(pr, n - 1)
         if type(fp) == "table" then
-            sw[#sw + 1] = { p = fp.p, dmg = (#sw == 0) and fp.dmg or (fp.dmg_next or fp.dmg) }
+            sw[#sw + 1] = {
+                p = (#sw == 0) and fp.p or (fp.p_next or fp.p),
+                dmg = (#sw == 0) and fp.dmg or (fp.dmg_next or fp.dmg),
+            }
         end
         return sw, pr
     end
@@ -4873,6 +5593,10 @@ do
                 free_hits = x.after_move.free_hits,
                 two_legs = x.after_move.dash and true or nil,
             }
+        elseif x.charge_dash then
+            -- S320 (triage8 H3): the free move, then a charge from its end
+            local cd = x.charge_dash
+            p = { via = "charge", kind = "melee", x = cd.x, z = cd.z, dash = cd.dash }
         else
             return nil, x.why or x.after_move_why or x.charge_why or "out of reach"
         end
@@ -5113,8 +5837,43 @@ do
                         )
                 end
             end
+            -- S320 (triage8 H3, g014p2 R2: Thunderous Devastation refused "can attack no enemy"; g014p1 R2: E3's
+            -- Dash-then-charge missing from EXPOSURE): the free (Dash) move keeps both AP, so a charge from where it
+            -- ends is legal (the charge costs the activation's 2 AP; Actions.use_free_move spends none). The Dash leg
+            -- is AB.toward's one move toward the enemy, the charge the engine's own door from there
+            -- (Movement.charge_door_landing_any).
+            do
+                local okd2, dash2 = pcall(EffectRegistry.has_skill, uid, "Dash")
+                local two2 = (not active and not u.exhausted and okd2 and dash2) or (active and free)
+                if
+                    deep
+                    and two2
+                    and not x.now
+                    and not x.charge
+                    and not x.after_move
+                    and not c.sm
+                    and not c.no_attack
+                    and ap >= 2
+                    and d
+                    and d <= 3 * spd_of(uid) + (r.melee or 1) + 1
+                then
+                    local okcd, cd = pcall(AB.dash_charge, uid, eid)
+                    if okcd and type(cd) == "table" then
+                        x.charge_dash = cd
+                        if type(x.why) == "string" then
+                            x.why = x.why:gsub("; no charge: .*$", "")
+                                .. string.format(
+                                    "; the free move to (%s,%s), then a charge, reaches it",
+                                    AB.num(cd.dash.x),
+                                    AB.num(cd.dash.z)
+                                )
+                        end
+                    end
+                end
+            end
             -- S292 (C4 / C5): the activation's own limits on what it can do to the enemy
             if c.no_attack then
+                x.charge_dash = nil
                 x.now, x.charge, x.after_move, x.charge_free_hits = nil, nil, nil, nil
                 x.why = c.no_attack
                 x.charge_why, x.after_move_why = nil, nil
@@ -5146,6 +5905,35 @@ do
             end
             return x
         end
+    end
+
+    ---S320 (triage8 H3): the free (Dash) move toward `eid`, then a charge from where it ends: { dash = { x, z },
+    ---x, z (the charge's landing) } or nil. The leg is AB.toward's one move by path (rounded as it is sent:
+    ---AB.rounded_leg); the charge is the engine's door from there (Movement.charge_door_landing_any). The unit is put
+    ---back.
+    function AB.dash_charge(uid, eid)
+        local u, e = State.units[uid], State.units[eid]
+        if not (u and e and u.position and e.position) then
+            return nil
+        end
+        local ex, ez = xz(e.position)
+        local okl, leg = pcall(AB.toward, uid, ex, ez, nil, AB.goal_stop(uid, AB.code(eid)))
+        if not (okl and type(leg) == "table" and leg.x) then
+            return nil
+        end
+        local lx, lz = AB.rounded_leg(uid, leg.x, leg.z)
+        if not lx then
+            return nil
+        end
+        local old = u.position
+        probe_put(u, { lx, (old[2] or old.y or 1.1), lz })
+        local okc, dest = pcall(Movement.charge_door_landing_any, uid, eid)
+        u.position = old
+        if not (okc and type(dest) == "table") then
+            return nil
+        end
+        local dx, dz = xz(dest)
+        return { dash = { x = r1(lx), z = r1(lz) }, x = r1(dx), z = r1(dz) }
     end
 
     ---The enemies of seat `pk` a base of radius `r` at point `p` would be engaged with: within engagement range rim to
@@ -5460,6 +6248,54 @@ do
         return out
     end
 
+    ---S311 (triage6 H11): a point `eid` can reach by one shift (rules 6.5: 2 AP, "a chosen destination point within
+    ---SPD", a straight line, no retaliation; the engine's Movement.validate_shift judges each point) that ends it within
+    ---1" of husk `h` (radius `hr`), as {x, z}; nil when none (no 2 AP this round, Single Minded, or no legal point).
+    function AB.shift_into_claim(eid, h, hr)
+        local e = State.units[eid]
+        if not (e and e.position and h and h.position and Movement and Movement.validate_shift) then
+            return nil
+        end
+        if EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(eid, "Single Minded") then
+            return nil -- (FAQ SINGLE MINDED: it cannot charge or shift)
+        end
+        local act = State.current_activation
+        local ap
+        if act and act.unit_id == eid then
+            ap = math.floor(tonumber(ap_left()) or 0)
+        elseif e.exhausted then
+            return nil
+        else
+            ap = tonumber(Config and Config.AP_PER_ACTIVATION) or 2
+        end
+        local spd = tonumber(spd_of(eid)) or 0
+        if ap < 2 or spd <= 0 then
+            return nil
+        end
+        local ex, ez = xz(e.position)
+        local hx, hz = xz(h.position)
+        local sf = tonumber(Config and Config.SCALE_FACTOR) or 1
+        local dx, dz = ex - hx, ez - hz
+        local dd = math.sqrt(dx * dx + dz * dz)
+        if dd <= 0 then
+            return nil
+        end
+        -- the landing's centre 0.5" (rim) from the husk, on the husk's side facing the unit and around it
+        local want = (radius(e) + (tonumber(hr) or 0.4) + 0.5) * sf
+        local a0 = math.atan2 and math.atan2(dz, dx) or math.atan(dz, dx)
+        for _, off in ipairs({ 0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6 }) do
+            local lx = hx + want * math.cos(a0 + off)
+            local lz = hz + want * math.sin(a0 + off)
+            if (inches(e.position, { lx, 0, lz }) or 99) <= spd then
+                local okv, v = pcall(Movement.validate_shift, eid, { lx, e.position[2] or 1.1, lz })
+                if okv and type(v) == "table" and v.valid then
+                    return { x = lx, z = lz }
+                end
+            end
+        end
+        return nil
+    end
+
     ---Who can stop a claim on husk `hid` by `claimers` (uids of one side) at this round's end phase: the two conditions
     ---of Endgame.can_claim_relic a unit of the other side can break this round -- an enemy within 1" of the husk (step
     ---5) and the claimer engaged (step 4). An enemy denies by standing within 1" now, by getting there along a legal
@@ -5608,6 +6444,12 @@ do
                 if moves > 0 and d <= moves * spd + 1.01 then
                     local hx, hz = xz(h.position)
                     local res = AB.reach_spot(eid, hx, hz, radius(e) + hr + 0.6, moves, 1.0)
+                    -- S320 (triage8 H5, g012p2 R5: "YOU CAN DENY ... M2", then the move ended 0.4" short): the last
+                    -- landing in claim range by the engine's own predicate (AB.claim_at), no slack
+                    local fin = res and type(res.legs) == "table" and res.legs[#res.legs] or nil
+                    if res and res.left and res.left <= 0.4 and fin and not AB.claim_at(eid, h, fin) then
+                        res = nil
+                    end
                     if res and res.left and res.left <= 0.4 then
                         -- in claim range of the husk after its moves: every claim there, whatever it engages
                         why = 'within 1" of it after '
@@ -5615,6 +6457,26 @@ do
                             .. " move"
                             .. ((res.moves == 1) and "" or "s")
                         all = true
+                    end
+                end
+            end
+            -- S311 (triage6 H11, g012p2: "E7 (engaged with M6 now) denies M6's claim only, M9's claim unopposed",
+            -- then E7 shifted to the husk): a straight shift (rules 6.5) to within 1" of the husk stops every claim
+            if not all and not reach_all and AB.shift_into_claim(eid, h, hr) then
+                why, all = 'within 1" of it after a shift', true
+            end
+            -- S308 (triage5 class 2, g006p1: "M6 (charge on E8) denies E8's claim only" for a charge landing 0.7" from
+            -- the husk): an action whose landing is within 1" of the husk stops every claim on it (Endgame.
+            -- can_claim_relic step 5), whatever it engages
+            if not all and not reach_all then
+                local hx, hz = xz(h.position)
+                for _, b in ipairs(by_act) do
+                    if not all and b.plan and b.plan.x and b.plan.z then
+                        local lx, lz = landing_of(b.plan, b.cid)
+                        local dl = Movement.to_inches(math.sqrt((lx - hx) ^ 2 + (lz - hz) ^ 2)) - radius(e) - hr
+                        if dl <= 1.0 then
+                            why, all = b.how .. ', landing within 1" of it', true
+                        end
                     end
                 end
             end
@@ -6348,6 +7210,14 @@ do
         if Bridge and Bridge.seat_word then
             okw, word = pcall(Bridge.seat_word, seat)
         end
+        -- S314 (triage6 L1, g018p2 / g020p1: the cast line named the targets above the counter window, whose
+        -- ruling (S289; FAQ Dec 2026 NEUTRALIZING WARD / REVERSION / RUNEFOLD WARD: "Can I play this spell after my
+        -- opponent has declared the target ...? A: No.") hides them): a channel's targets wait for its resolve
+        -- (AB.spell_resolved_line); a countered one never names them
+        local held = data.card_type == "channel" and #ts > 0
+        if held then
+            held_cast_targets[#held_cast_targets + 1] = { pk = seat, card = card, ts = ts }
+        end
         AB.log_line(
             "[spell] "
                 .. tostring(okw and word or seat)
@@ -6356,10 +7226,67 @@ do
                 .. " ("
                 .. tostring(data.card_type or "spell")
                 .. ")"
-                .. ((#ts > 0) and (" on " .. table.concat(ts, ", ")) or "")
+                .. ((#ts > 0 and not held) and (" on " .. table.concat(ts, ", ")) or "")
                 .. AB.roll_tail(data)
                 .. mark
         )
+    end
+
+    ---S314 (triage6 L1): the held targets of a channel cast (AB.spell_cast_line), the oldest entry of that seat and
+    ---card, taken out; nil when none.
+    function AB.take_cast_targets(pk, card)
+        for i, e in ipairs(held_cast_targets) do
+            if e.pk == pk and e.card == card then
+                table.remove(held_cast_targets, i)
+                return e
+            end
+        end
+        return nil
+    end
+
+    ---S314 (triage6 L1): on_spell_resolved: a channel whose targets the cast line held names them now, after its
+    ---counter window ("[spell] Blue's Twin Flames targets M5 (Mashr)"); a countered cast drops them unsaid.
+    function AB.spell_resolved_line(data)
+        local e = AB.take_cast_targets(data.player_key, data.card_name)
+        if not e or data.cancelled then
+            return
+        end
+        local okw, word = false, nil
+        if Bridge and Bridge.seat_word then
+            okw, word = pcall(Bridge.seat_word, data.player_key)
+        end
+        AB.log_line(
+            "[spell] "
+                .. tostring(okw and word or data.player_key)
+                .. "'s "
+                .. tostring(data.card_name)
+                .. " targets "
+                .. table.concat(e.ts, ", ")
+        )
+    end
+
+    ---S317 (triage7 READ FIRST 2 / M1, the view half of the S314 L1 regression: game 023 p1 l85 "[spell] Red's
+    ---Demanifest targets E2" came AFTER the spell's own effect lines, because on_spell_resolved fires once the resolver
+    ---has run; a reader of the log -- the miner's `_cast_removes`, the pilot -- met E2 leaving the table before the cast
+    ---that did it named it): the held targets are named when the engine announces the cast, which is after the
+    ---counter window (a countered cast is never announced: effects/spells.lua prints "is cancelled" and resolves
+    ---nothing) and right before the resolver runs (Spells.announce_cast in play_spell's dispatch). The same words as
+    ---AB.spell_resolved_line, which then finds nothing held. Once per module.
+    ---(A module-local mark, not an AgentView field: spec/s178_r4 EB1's default-deny rule on shipped roots; the caller,
+    ---AB.install_claim_log, is itself once per module by AB._claim_hooked.)
+    local announce_hooked = false
+    function AB.install_announce_hook()
+        if announce_hooked or not (Spells and type(Spells.announce_cast) == "function") then
+            return
+        end
+        announce_hooked = true
+        local real = Spells.announce_cast
+        Spells.announce_cast = function(data, ...)
+            if type(data) == "table" and type(data.card_name) == "string" then
+                pcall(AB.spell_resolved_line, { player_key = data.player_key, card_name = data.card_name })
+            end
+            return real(data, ...)
+        end
     end
 
     ---S276 fix round (A-S1, A-S2): a HELD cast's answers once its held slots are answered (the engine's
@@ -6367,6 +7294,8 @@ do
     ---before them): "[spell] Blue's Dilemma of Fate targets M12 (Raider)", with Chaotic Bargain's die (AB.roll_tail).
     ---Nothing to name: no line.
     function AB.spell_targets_line(data)
+        -- S314 (triage6 L1): this line names them after the window: the cast's held targets are said
+        AB.take_cast_targets(data.player_key, data.card_name)
         local ts = {}
         for _, t in ipairs(type(data.targets) == "table" and data.targets or {}) do
             local tid = type(t) == "table" and (t.unit_id or t.target_id or t.id) or t
@@ -6475,6 +7404,12 @@ do
                     attacker = c.source_unit_id,
                     result_type = type(sc.attack_result) == "string" and sc.attack_result or nil,
                     retaliation = sc.retaliation and true or nil,
+                    -- S317 (triage7 H9): a spell's damage: an attack the spell makes a unit perform (no Empower /
+                    -- Witchcraft, FAQ p36 / p42) and the caster the damage names (Templates.spell_caster's first two)
+                    spell_attack = c.spell_attack and true or nil,
+                    caster = (type(c.caster) == "string" and c.caster)
+                        or (type(sc.caster) == "string" and sc.caster)
+                        or nil,
                     round = State and State.round,
                     epoch = State and State._game_epoch,
                 }
@@ -6627,6 +7562,27 @@ do
             .. ")"
     end
 
+    ---S294 pass 3: Chaotic Impulse firing with no activation in progress (on_cards_peeked, source "chaotic_impulse",
+    ---State.current_activation nil): the engine offers a revealed spell only inside an activation (legacies.lua
+    ---_register_chaotic_impulse: "without a live activation Spells.play_spell cannot run at all, so do not offer the
+    ---choice"), so the seat sees only "[Chaotic Impulse] X was not played" with no reason. This line gives it. The peek
+    ---comes before Ark's Vision may draw the card, so the card is never named here (its own reveal line names it).
+    ---nil for any other peek, or during an activation.
+    function AB.impulse_no_activation_line(data)
+        if type(data) ~= "table" or data.source ~= "chaotic_impulse" or State.current_activation ~= nil then
+            return nil
+        end
+        local seat = data.player_key
+        local okw, word = false, nil
+        if Bridge and Bridge.seat_word then
+            okw, word = pcall(Bridge.seat_word, seat)
+        end
+        return "[Chaotic Impulse] "
+            .. tostring(okw and word or seat)
+            .. " reveals its top card while no activation is in progress: a revealed spell is not offered (the"
+            .. " engine plays one only during an activation) and stays on top of the deck; a non-spell is discarded"
+    end
+
     ---S215 fix round: a banish the engine reported (on_cards_banished, Spells.note_banished through State.banish_cards),
     ---public for BOTH seats (the banish pile is face up): "[banished] Necrophage: Red banishes Jonru's Collector from
     ---Blue's discard pile". nil for a reload's settle (no event at the table) and for a defeat that banishes (its
@@ -6694,6 +7650,37 @@ do
             .. string.format(" -> (%s,%s)", AB.num(r1(dx)), AB.num(r1(dz)))
     end
 
+    ---S314 (triage6 L9, g020p1: "Blue (enemy) claims Umbral Cloak with Conclave Scholar" inside E1's [OPP] block, the
+    ---claimer was E5): the engine's claim line (Endgame.claim_relic: "<seat> claims <relic> with <card>: +N Mastery")
+    ---in the console log gets the claimer's code (the shared log's per-reader unit mark), and "at the End Phase" when
+    ---the claim is the End Phase's. Once.
+    function AB.mark_claim_line(unit_id)
+        local log = AB.C and AB.C.log
+        local u = State.units[unit_id]
+        if type(log) ~= "table" or not (u and u.card_name) then
+            return
+        end
+        local card = tostring(u.card_name)
+        local plain = " with " .. card .. ": +"
+        local tag = " with \1"
+            .. unit_id
+            .. "\1 ("
+            .. card
+            .. ")"
+            .. ((tostring(State.current_phase or ""):find("^end")) and " at the End Phase" or "")
+            .. ": +"
+        for i = #log, math.max(1, #log - 4), -1 do
+            local s = log[i]
+            if type(s) == "string" and s:find(" claims ", 1, true) then
+                local a, b = s:find(plain, 1, true)
+                if a then
+                    log[i] = s:sub(1, a - 1) .. tag .. s:sub(b + 1)
+                    return
+                end
+            end
+        end
+    end
+
     function AB.install_claim_log()
         if AB._claim_hooked or not (Endgame and Endgame.claim_relic) then
             return
@@ -6708,14 +7695,19 @@ do
             local ok, why = real(unit_id, husk_id, source, ...)
             if ok == true and had and seat then
                 AB.husk_claims[husk_id] = { seat = seat, uid = unit_id }
+                pcall(AB.mark_claim_line, unit_id)
             end
             return ok, why
         end
         AB.install_prevent_log(AB.log_line)
         AB.install_damage_context_hook()
+        AB.install_announce_hook()
         if Events and Events.fire then
             local real_fire = Events.fire
             Events.fire = function(name, data, ...)
+                if name == "on_unit_deployed" then
+                    pcall(AB.note_deployed, data)
+                end
                 if name == "on_spell_played" and type(data) == "table" and type(data.card_name) == "string" then
                     local pk = data.player_key
                     if pk == "player1" or pk == "player2" then
@@ -6735,6 +7727,9 @@ do
                 then
                     pcall(AB.spell_targets_line, data)
                 end
+                if name == "on_spell_resolved" and type(data) == "table" and type(data.card_name) == "string" then
+                    pcall(AB.spell_resolved_line, data)
+                end
                 if name == "on_move_resolved" and type(data) == "table" and data.forced then
                     pcall(function()
                         local t = AB.forced_move_line(data)
@@ -6746,6 +7741,14 @@ do
                 if name == "on_card_discarded" and type(data) == "table" then
                     pcall(function()
                         local t = AB.deck_discard_line(data)
+                        if t then
+                            AB.log_line(t)
+                        end
+                    end)
+                end
+                if name == "on_cards_peeked" and type(data) == "table" then
+                    pcall(function()
+                        local t = AB.impulse_no_activation_line(data)
                         if t then
                             AB.log_line(t)
                         end
@@ -6767,6 +7770,10 @@ do
                     and (data.player_key == "player1" or data.player_key == "player2")
                 then
                     local list = AB.bids[data.player_key]
+                    -- S294 (info faults, group 12: every enemy bid listed twice): the journal's own observer
+                    -- (H.on_card_banished) sees this same event table and records nothing more for it
+                    -- (pass 2: a mark on the event itself, not a view root field: s178_r4 EB1)
+                    data._av_bid_noted = true
                     list[#list + 1] = {
                         round = tonumber(State.round) or 1,
                         card = data.card_name,
@@ -6848,6 +7855,13 @@ do
                         if not can and hr0.could then
                             table.insert((u.owner == seat) and claim_m or claim_t, uid)
                             x.could[#x.could + 1] = AB.code(uid)
+                            -- S294 (group 2): what the route takes (Hazardous on the way, Boosting speed)
+                            if hr0.via and hr0.via.notes then
+                                x.could_notes = x.could_notes or {}
+                                x.could_notes[#x.could_notes + 1] = AB.code(uid)
+                                    .. " "
+                                    .. table.concat(hr0.via.notes, ", ")
+                            end
                             -- the split lists (AB.race's after-moves figure) leave out a unit that cannot claim
                             -- whatever happens (fix round item 4: no moves left and refused only for line of effect)
                             -- and, on the seat's own side, a unit at a husk an enemy is nearby now (item 5: the
@@ -7463,7 +8477,18 @@ do
                         .. "; "
                         .. (
                             (#by > 0) and ("attackable this round by " .. table.concat(by, ", "))
-                            or ("not attackable this round" .. AB.carrier_grant_tail(side, tid, ids))
+                            or (
+                                "not attackable this round"
+                                .. AB.carrier_grant_tail(side, tid, ids)
+                                .. (function()
+                                    -- S314 (triage6 E4): the grants the plain plans leave out, when no tail named one
+                                    if AB.carrier_grant_tail(side, tid, ids) ~= "" then
+                                        return ""
+                                    end
+                                    local gw = AB.attack_grant_words(side)
+                                    return gw and ("; not counted: an attack through " .. gw) or ""
+                                end)()
+                            )
                         )
                     -- round 17 (review14d M15): a Seeker that falls returns to its Seeker zone (rules section 11)
                     if (CARD_DB[t.card_name] or {}).card_type == "seeker" then
@@ -7626,25 +8651,30 @@ do
                     tgt, need = low, low_need
                     pass = (low > win_t) and (low - 1) or nil
                 end
+                -- S311 (triage6 E11, g020p2: "!!! ..." with "attackable this round: none"): a plain fact while no
+                -- enemy can attack one of them this round; the alarm comes back when one can
+                local quiet = #att == 0
                 local t = {
-                    text = string.format(
-                        "!!! ONE DEFEAT TAKES THE ENEMY TO %d%s: the enemy needs %d (%d%s, you %d): the defeat of any "
-                            .. "of %s takes it to %d or more (victory is checked at the end of the End Phase: %d or "
-                            .. "more and strictly ahead); attackable this round: %s",
-                        tgt,
-                        pass and string.format(" (past your %d)", pass) or "",
-                        need,
-                        tonumber(od.mastery) or 0,
-                        pass and "" or ("/" .. win_t),
-                        tonumber(out.me.mastery) or 0,
-                        table.concat(parts, ", "),
-                        tgt,
-                        win_t,
-                        (#att > 0) and table.concat(att, "; ") or "none"
-                    ),
+                    quiet = quiet or nil,
+                    text = (quiet and "" or "!!! ")
+                        .. string.format(
+                            "ONE DEFEAT TAKES THE ENEMY TO %d%s: the enemy needs %d (%d%s, you %d): the defeat of any "
+                                .. "of %s takes it to %d or more (victory is checked at the end of the End Phase: %d or "
+                                .. "more and strictly ahead); attackable this round: %s",
+                            tgt,
+                            pass and string.format(" (past your %d)", pass) or "",
+                            need,
+                            tonumber(od.mastery) or 0,
+                            pass and "" or ("/" .. win_t),
+                            tonumber(out.me.mastery) or 0,
+                            table.concat(parts, ", "),
+                            tgt,
+                            win_t,
+                            (#att > 0) and table.concat(att, "; ") or "none"
+                        ),
                 }
                 out.me.one_defeat = t
-                if out.me.alarm then
+                if out.me.alarm and not quiet then
                     out.me.alarm.one_defeat = t
                 end
             end
@@ -7691,7 +8721,7 @@ do
             end
         end
         pcall(AB.race_deck_end, seat, ids, out)
-        if out.me and out.me.alarm and out.me.one_defeat then
+        if out.me and out.me.alarm and out.me.one_defeat and not out.me.one_defeat.quiet then
             out.me.alarm.one_defeat = out.me.one_defeat
         end
         pcall(AB.race_trend, seat, ids, out)
@@ -7846,6 +8876,8 @@ do
         end)
         me_r.attackable = list
         me_r.attackable_rest = rest
+        -- S314 (triage6 E4): with none attackable, the own grants the plans leave out (core.py may print it)
+        me_r.attackable_could = (#list == 0) and AB.attack_grant_words(seat) or nil
         -- what scores nothing at that Refresh: units still in hand, echo, cards
         local pl = State.players[seat] or {}
         local units = {}
@@ -8111,8 +9143,39 @@ do
                 local okc, c = pcall(AB.reach_ctx, aid)
                 local ap = (okc and type(c) == "table" and tonumber(c.ap)) or 0
                 if ra.via == "now" and rb.via == "now" and ap >= 2 then
-                    return ra,
-                        rb,
+                    -- S311 (triage6 E7, g001p2: "E7 kill ~70% by M8; E6 kill ~70% by M8" with each figure its whole
+                    -- AP on that target): each target priced with half its attacks (the unit's AP split between them)
+                    local function split(row)
+                        local tid = AB.uid_of(row.target)
+                        local t = tid and State.units[tid]
+                        local okp, plan = pcall(AB.attack_plan, aid, tid)
+                        if not (t and okp and type(plan) == "table" and (tonumber(plan.n) or 0) > 1) then
+                            return row
+                        end
+                        local half = {}
+                        for k, v in pairs(plan) do
+                            half[k] = v
+                        end
+                        half.fang = nil
+                        half.n = math.max(1, math.floor(plan.n / 2))
+                        local oks, sw = pcall(AB.plan_swings, aid, tid, half)
+                        if not (oks and type(sw) == "table") then
+                            return row
+                        end
+                        local kf = AB.persist_ready(tid) and AB.swings_kill_persist or AB.swings_kill
+                        local okk, k = pcall(kf, sw, tonumber(t.health) or 0)
+                        if not (okk and tonumber(k)) then
+                            return row
+                        end
+                        local r2 = {}
+                        for kk, vv in pairs(row) do
+                            r2[kk] = vv
+                        end
+                        r2.kill = math.min(tonumber(row.kill) or 0, AB.pct_n(k))
+                        return r2
+                    end
+                    return split(ra),
+                        split(rb),
                         string.format(
                             "both by %s: both in reach now, %d AP, so not every attack on each",
                             ra.unit,
@@ -8317,7 +9380,8 @@ do
         end
         text = text
             .. string.format(
-                " (each attack alone, to the nearest 10%%; checked at the end of the End Phase: %d+ and strictly ahead)",
+                " (each target's own attacks alone, to the nearest 10%%; checked at the end of the End Phase: %d+ and "
+                    .. "strictly ahead)",
                 win
             )
         return { text = text, singles = #singles, pairs = #pairs_, claims = n_claims }
@@ -8692,6 +9756,39 @@ do
                         .. sh.leaves_husk
                 end
             end
+            -- S314 (triage6 E19, g005p1 / g002p2: a shot by a unit that cannot activate yet): Frenzied ("must be
+            -- activated before allies you own without Frenzied", Actions.can_activate): the own unactivated Frenzied
+            -- units a non-Frenzied, not yet active shooter waits for
+            local act = State.current_activation
+            local frz = {}
+            for _, aid in ipairs(ids) do
+                local a = State.units[aid]
+                if a and a.owner == seat and a.position and not a.exhausted and not (act and act.unit_id == aid) then
+                    local okf, hf = pcall(EffectRegistry.has_skill, aid, "Frenzied")
+                    if okf and hf then
+                        frz[#frz + 1] = AB.code(aid)
+                    end
+                end
+            end
+            if #frz > 0 then
+                local waits, seen_w = {}, {}
+                for _, sh in ipairs(shots) do
+                    local sid = AB.uid_of(sh.unit)
+                    local okf, hf = pcall(EffectRegistry.has_skill, sid, "Frenzied")
+                    if sid and not (okf and hf) and not (act and act.unit_id == sid) and not seen_w[sh.unit] then
+                        seen_w[sh.unit] = true
+                        waits[#waits + 1] = sh.unit
+                    end
+                end
+                if #waits > 0 then
+                    legend = legend
+                        .. "; "
+                        .. table.concat(waits, ", ")
+                        .. " can activate only after your Frenzied "
+                        .. table.concat(frz, ", ")
+                        .. " (Frenzied: activated before allies without it)"
+                end
+            end
             return { shots = shots, legend = legend }
         end
         -- S190 (live11: "M7 is 5.4\" ... (speed 0, 2 moves this round)" for a Totem): a unit that can move first; a
@@ -8738,6 +9835,8 @@ do
                 dist = r1(math.max(0, best.d)),
                 spd = r1(tonumber(best.spd) or 0),
                 moves = best.moves,
+                -- S314 (triage6 E4 / E3): the own grants this "no attack is legal" does not count
+                could = AB.attack_grant_words(seat),
             },
         }
     end
@@ -8773,7 +9872,50 @@ do
         if not result then
             result = (m > o) and "you win" or ((m == o) and "a draw" or "you lose")
         end
-        return { result = result, deck_end = r, m = m, o = o, from_clock = from_clock or nil }
+        return {
+            result = result,
+            deck_end = r,
+            m = m,
+            o = o,
+            from_clock = from_clock or nil,
+            -- S294 pass 3 (group 15): whose deck comes up short first ("me" / "opp" / "both"), with the clock
+            short = from_clock and ok and type(ck) == "table" and ck.first_short or nil,
+        }
+    end
+
+    ---S294 pass 3 (info faults, group 15: mill moved the deck end with no word, g105p1 / g109p1 / g117p1): the units on
+    ---the table whose skill discards from a deck -- Unnerve ("Whenever a graze is scored against this unit, the
+    ---attacker's owner discards the top two cards from their deck") and Mind Drain ("Whenever an enemy engaged with
+    ---this unit activates, its owner discards the top two cards"): an enemy one mills `seat`'s deck, an own one the
+    ---enemy's. "mill can move the deck end: E3 (Unnerve 2: a graze on it mills your deck)", nil when none.
+    function AB.mill_words(seat)
+        local parts = {}
+        for _, uid in ipairs(AB.all_ids_sorted()) do
+            local u = State.units[uid]
+            if u and u.position and (u.health == nil or u.health > 0) then
+                for _, sk in ipairs(u.skills or {}) do
+                    local nm = type(sk) == "table" and sk.name or sk
+                    if nm == "Unnerve" or nm == "Mind Drain" then
+                        local lv = type(sk) == "table" and tonumber(sk.level) or 2
+                        local whose = (u.owner == seat) and "the enemy's deck" or "your deck"
+                        local how = (nm == "Unnerve") and "a graze on it mills " or "an engaged enemy activating mills "
+                        parts[#parts + 1] = AB.code(uid)
+                            .. " ("
+                            .. nm
+                            .. " "
+                            .. tostring(lv or 2)
+                            .. ": "
+                            .. how
+                            .. whose
+                            .. ")"
+                    end
+                end
+            end
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return "mill can move the deck end: " .. table.concat(parts, ", ")
     end
 
     -- S175 (item 4): the sentence an exposure stop on an attack or a charge gets while the seat loses or draws at the
@@ -8811,7 +9953,14 @@ do
             -- S267 (J): ahead on mastery and losing: the deck clock decides it (the side short first loses at that
             -- Refresh, whatever the mastery: AB.deck_end_standing's from_clock reading)
             if st.result == "you lose" and st.from_clock and (tonumber(st.m) or 0) > (tonumber(st.o) or 0) then
-                return string.format(AB.CLOCK_RISK_WORDS, tonumber(st.deck_end) or 0, st.m, st.o)
+                -- S320 (triage8 M5b, g006p1 R6: "You lose at the R12 Refresh ... though you lead 34 to 22"): only when
+                -- the deck end is near (within 2 rounds: core.py / game_plan DECK_END_NEAR); a far one decides nothing
+                -- about this step
+                local de = tonumber(st.deck_end) or 0
+                if de - (tonumber(State.round) or 1) > 2 then
+                    return nil
+                end
+                return string.format(AB.CLOCK_RISK_WORDS, de, st.m, st.o)
             end
             return st.result == "a draw" and AB.LEVEL_RISK_WORDS or AB.LOSING_RISK_WORDS
         end
@@ -8891,6 +10040,21 @@ do
                     m,
                     o
                 )
+            -- S294 pass 3 (group 15, g043p1 row 33: "as things stand: you win (mastery you 0, enemy 10)" read as
+            -- false): a result the score does not give is the clock's -- one seat short alone loses that Refresh
+            if st.short == "opp" and m <= o then
+                text = text
+                    .. " -- only because the enemy's deck runs out first (one seat short alone loses that Refresh,"
+                    .. " whatever the mastery); the enemy still wins sooner at 40 and ahead at an End Phase"
+            elseif st.short == "me" and m >= o then
+                text = text
+                    .. " -- only because your deck runs out first (one seat short alone loses that Refresh,"
+                    .. " whatever the mastery)"
+            end
+            local okw, mw = pcall(AB.mill_words, seat)
+            if okw and mw then
+                text = text .. "; " .. mw
+            end
         else
             text = text .. string.format("no deck end in sight; mastery you %d, enemy %d", m, o)
         end
@@ -9698,11 +10862,37 @@ do
     ---skill gained or lost mid-activation reads as the engine does; for any other unit, the skill.
     function AB.single_minded(uid)
         local act = State.current_activation
-        if type(act) == "table" and act.unit_id == uid then
+        if type(act) == "table" and act.unit_id == uid and not AB.activation_start_pending(uid) then
             return act.single_minded and true or false
         end
         local ok, sm = pcall(EffectRegistry.has_skill, uid, "Single Minded")
         return (ok and sm) and true or false
+    end
+
+    ---S317 (triage7 M5, g000p2 l62-63: "melee x3, kill 98%" before the activation, "melee x2, 79%" at the Lobotomy
+    ---window, and the engine then gave the free attack): is `uid`'s activation still before its on_activation_start
+    ---fire (where Single Minded's on_activate set_flag writes State.current_activation.single_minded, templates.lua)?
+    ---The engine's own mark (act.start_triggers_pending, Actions._activation_start_step) or an activation-start
+    ---swift window open on it (actions.lua: enemy_activation_start / action_phase_any fire BEFORE on_activation_start).
+    function AB.activation_start_pending(uid)
+        local act = State.current_activation
+        if not (type(act) == "table" and act.unit_id == uid) then
+            return false
+        end
+        if act.start_triggers_pending then
+            return true
+        end
+        local pd = State.pending_decision
+        local ctx = type(pd) == "table" and type(pd.context) == "table" and pd.context or nil
+        if not ctx then
+            return false
+        end
+        local w = ctx.window_type
+        if w ~= "enemy_activation_start" and w ~= "action_phase_any" then
+            return false
+        end
+        local tc = type(ctx.trigger_context) == "table" and ctx.trigger_context or {}
+        return (tc.unit_id or ctx.unit_id) == uid
     end
 
     ---S292 (owner ruling 2026-12-24, F31): Speak no Evil bans action abilities and spells, not attacks or moves: on an
@@ -9837,6 +11027,25 @@ do
         n = math.min(tonumber(n) or 0, deck)
         local after = AB.short_round(deck - n, 0, State.round, State.current_phase, c.me.need)
         local sr = c.me.short_round
+        -- S320 (fix brief: "first Refresh short moves from R13 to R12 (the enemy's: R9)" printed in R2): the Refresh
+        -- rounds only when the deck end is near (within 2 rounds: core.py's and game_plan's DECK_END_NEAR); else only
+        -- the cards the option takes
+        local first = nil
+        for _, r in pairs({ a = tonumber(sr), b = tonumber(after), c = tonumber(c.opp and c.opp.short_round) }) do
+            if r and (first == nil or r < first) then
+                first = r
+            end
+        end
+        if not (first and first - (tonumber(State.round) or 1) <= 2) then
+            return string.format(
+                "DECK: this takes %s%d card%s off your deck (%d -> %d)",
+                upto and "up to " or "",
+                n,
+                (n == 1) and "" or "s",
+                deck,
+                deck - n
+            )
+        end
         return string.format(
             "DECK: this takes %s%d card%s off your deck (%d -> %d): your first Refresh short %s (the enemy's: R%s)",
             upto and "up to " or "",
@@ -10103,6 +11312,186 @@ do
         return "BID FACTS: " .. table.concat(parts, "; ")
     end
 
+    ---S314 (triage6 R6, g014p2 / g017p1: Forced March cast on an enemy in the caster's activation, then "spd9",
+    ---"attackable this round by E2", "in claim range after moves: E1"): an activation-scoped SPD buff (Forced March:
+    ---"During this activation, it gets +3 SPD"; effects/spells.lua damage_and_buff, armed in
+    ---State.activation_spell_effects, gone at the activation's end) on a unit that is neither the active unit nor the
+    ---unit a pending prompt is about cannot move it later: its handlers are made inert while the view's projections
+    ---run. Returns the function that puts them back.
+    function AB.suspend_activation_spd()
+        local fx = State.activation_spell_effects
+        local hs = Events and Events._handlers and Events._handlers["on_compute_stat"]
+        if type(fx) ~= "table" or #fx == 0 or type(hs) ~= "table" then
+            return function() end
+        end
+        local act = State.current_activation
+        local keep = {}
+        if act and act.unit_id then
+            keep[act.unit_id] = true
+        end
+        local pd = State.pending_decision
+        if pd then
+            local pc = type(pd.context) == "table" and pd.context or {}
+            for _, k in ipairs({ pd.unit_id, pc.unit_id }) do
+                if type(k) == "string" then
+                    keep[k] = true
+                end
+            end
+        end
+        local sids = {}
+        for _, rec in ipairs(fx) do
+            local dd = type(rec) == "table" and rec.data or nil
+            if rec.kind == "damage_and_buff" and dd and dd.buff_stat == "spd" and not keep[dd.target_id] then
+                sids[rec.sid] = true
+            end
+        end
+        local saved_fn = {}
+        local noop = function() end
+        for _, e in ipairs(hs) do
+            if e.source_id and sids[e.source_id] then
+                saved_fn[#saved_fn + 1] = { e = e, fn = e.fn }
+                e.fn = noop
+            end
+        end
+        return function()
+            for _, s in ipairs(saved_fn) do
+                s.e.fn = s.fn
+            end
+        end
+    end
+
+    ---S317 (triage7 M22 = R3b, g005p1 l154-155: GAINS for the not-active M8 "kill 6%", 30% once the casting activation
+    ---ended; g001p2 l173): an activation-scoped GRANTED skill (Chimer Improvement: "which ability, during this
+    ---activation?" -- jonru_spells.lua grants Resistance / Berserk 2 under `temp_source` and ungrants it at
+    ---on_activation_end; the record in State.activation_spell_effects carries { target_id, temp_source }) on a unit that
+    ---is neither the active unit nor the unit a pending prompt is about is gone before that unit acts again: while the
+    ---view is built, the grant reads as absent (registry entry set aside and marked suspended, its handlers inert,
+    ---the unit's skills row without it, the movement memo set aside as EffectRegistry.with_spirit_master_view does).
+    ---Returns the function that puts everything back.
+    ---S320 (triage8 H1, g001p1 R6 / g005p1 R5: "kill 65%", graze 0 dealt): the grant lasts for the activation IN
+    ---PROGRESS, whoever's it is (jonru_spells.lua ungrants it at that activation's on_activation_end). A unit not on
+    ---the active unit's side (an enemy buffed during the attacker's activation, by Chimer Improvement's own rule "an
+    ---ally" of the caster) is a defender against this activation's attacks: kept on the board view. Every figure of a
+    ---LATER activation sets every grant aside, the active unit's own included: `all` (AB.foreign_spell_clear for an
+    ---attacker acting later, AB.activation_effects_off for the exposure's later parts).
+    function AB.suspend_activation_grants(all)
+        local fx = State.activation_spell_effects
+        if type(fx) ~= "table" or #fx == 0 then
+            return function() end
+        end
+        local act = State.current_activation
+        local keep = {}
+        local act_u = act and act.unit_id and State.units[act.unit_id] or nil
+        local act_owner = act_u and act_u.owner or nil
+        if all then
+            act = nil
+        end
+        if act and act.unit_id then
+            keep[act.unit_id] = true
+        end
+        if act and act_owner then
+            for uid, uu in pairs(State.units or {}) do
+                if type(uu) == "table" and uu.owner ~= act_owner then
+                    keep[uid] = true
+                end
+            end
+        end
+        local pd = (not all) and State.pending_decision or nil
+        if pd then
+            local pc = type(pd.context) == "table" and pd.context or {}
+            for _, k in ipairs({ pd.unit_id, pc.unit_id }) do
+                if type(k) == "string" then
+                    keep[k] = true
+                end
+            end
+        end
+        local undo = {}
+        for _, rec in ipairs(fx) do
+            local dd = type(rec) == "table" and type(rec.data) == "table" and rec.data or nil
+            local tid = dd and dd.target_id
+            local sid = dd and dd.temp_source
+            local u = type(tid) == "string" and State.units[tid] or nil
+            if u and type(sid) == "string" and not keep[tid] and EffectRegistry._effects[sid] then
+                local eff = EffectRegistry._effects[sid]
+                local susp = EffectRegistry._suspended[sid]
+                local skills0 = u.skills
+                local kept = {}
+                for _, s in ipairs(skills0 or {}) do
+                    if not (type(s) == "table" and s.granted_by == sid) then
+                        kept[#kept + 1] = s
+                    end
+                end
+                EffectRegistry._effects[sid] = nil
+                EffectRegistry._suspended[sid] = true
+                u.skills = kept
+                local fns = {}
+                local noop = function() end
+                for _, list in pairs(Events and Events._handlers or {}) do
+                    for _, e in ipairs(type(list) == "table" and list or {}) do
+                        if type(e) == "table" and e.source_id == sid then
+                            fns[#fns + 1] = { e = e, fn = e.fn }
+                            e.fn = noop
+                        end
+                    end
+                end
+                undo[#undo + 1] = function()
+                    for _, f in ipairs(fns) do
+                        f.e.fn = f.fn
+                    end
+                    u.skills = skills0
+                    EffectRegistry._suspended[sid] = susp
+                    EffectRegistry._effects[sid] = eff
+                end
+            end
+        end
+        if #undo == 0 then
+            return function() end
+        end
+        local memo = Movement and Movement._query_memo
+        if Movement then
+            Movement._query_memo = nil
+        end
+        return function()
+            for i = #undo, 1, -1 do
+                undo[i]()
+            end
+            if Movement then
+                Movement._query_memo = memo
+            end
+        end
+    end
+
+    ---S314 (triage6 R5, g004p2 / g003p1: STATS "pow h6/g3" and GAINS pricing the unit's whole activation at the
+    ---grafted POW while the grant was pending): Graft's stat is lent for ONE action ("performs an action of up to 1AP
+    ---using the chosen ability or stat"; effects/skills.lua entry.stat_lease, read by Combat.stat_lease). The board
+    ---view reads the units' own stats: each open lease is set aside (`lease_done`, the engine's own closed mark) while
+    ---it is built, and the entry's `_view_lease` (cleared with it) says what the granted action uses. Returns the
+    ---function that puts them back.
+    function AB.suspend_graft_leases()
+        local act = State.current_activation
+        local list = type(act) == "table" and act.granted_actions or nil
+        if type(list) ~= "table" then
+            return function() end
+        end
+        local set = {}
+        for _, e in ipairs(list) do
+            if type(e) == "table" and e.stat_lease ~= nil and not e.lease_done and type(e.unit_id) == "string" then
+                local l = e.stat_lease
+                local w = (l.stat == "pow") and string.format("POW %s/%s", tostring(l.hit), tostring(l.graze))
+                    or (string.upper(tostring(l.stat)) .. " " .. tostring(l.value))
+                e._view_lease = "Graft lends it " .. w .. " for the granted action only"
+                set[#set + 1] = e
+                e.lease_done = true
+            end
+        end
+        return function()
+            for _, e in ipairs(set) do
+                e.lease_done = nil
+                e._view_lease = nil
+            end
+        end
+    end
+
     ---The public view from the piloted seat: the board, both seats' public counters, the own hand; `active` (one
     ---of the seat's own units) adds what it reaches this activation; `full` adds the terrain.
     function AB.view(active, full)
@@ -10116,7 +11505,13 @@ do
         -- the attack plans of one view (husk denial, the race, dangers ask the same pairs); nothing moves meanwhile
         local ap0 = AB._ap_memo
         AB._ap_memo = {}
+        local restore_spd = AB.suspend_activation_spd()
+        local restore_lease = AB.suspend_graft_leases()
+        local restore_grants = AB.suspend_activation_grants()
         local ok, v = pcall(AB._view, active, full)
+        restore_grants()
+        restore_lease()
+        restore_spd()
         AB._ap_memo = ap0
         AB._ext_memo = nil
         AB._rc = rc0
@@ -10374,7 +11769,21 @@ do
                 end)(),
                 traits = AB.traits(uid),
                 -- round 16 (review13c G3): every skill it has, one string (core.py renders it once per unit)
-                skills = AB.skills_line(uid),
+                -- S314 (triage6 R5): with an open Graft stat lease, what the granted action uses (its entry's _view_lease)
+                skills = (function()
+                    local sl = AB.skills_line(uid)
+                    local ln = nil
+                    local ga = cur_act and type(cur_act.granted_actions) == "table" and cur_act.granted_actions or {}
+                    for _, e in ipairs(ga) do
+                        if type(e) == "table" and e.unit_id == uid and e._view_lease then
+                            ln = e._view_lease
+                        end
+                    end
+                    if not ln then
+                        return sl
+                    end
+                    return ((sl and sl ~= "") and (tostring(sl) .. "; ") or "") .. ln
+                end)(),
             }
         end
         -- round 14 (review11b Z2 / Z3): a Spirit acting through Last Wail is removed after its action: no claim, no
@@ -10527,7 +11936,10 @@ do
             v.terrain = terrain()
         end
         local au = active and State.units[active]
-        if au and au.position and au.owner == seat then
+        -- S311 (triage6 L10, g004p2: "ACTIVE M8 ap 1 ... attack now" beside "GONE: M8"): a unit whose defeat is
+        -- resolving acts no more (a Last Wail unit still does)
+        local gone = au and (au._defeating or (tonumber(au.health) or 1) <= 0) and not AB.last_wail_of(active)
+        if au and au.position and au.owner == seat and not gone then
             v.active =
                 { id = AB.code(active), ap = ap_left(), spd = r1(spd_of(active)), reach = AB.reach(active, false) }
             local caps = AB.ap_caps(active)
@@ -10738,14 +12150,16 @@ do
             end
         end
         table.sort(srcs)
-        if aegis then
+        -- S311 (triage6 R3a, the engine's S312 rule): the aura only where the unit's own Resistance is lower, once
+        if aegis and reduce < (tonumber(aegis.reduction) or 1) then
             for _, sid in ipairs(srcs) do
-                if AB.live_level(sid, "_GuardiansAegis_ResistAura") > 0 then
+                if reduce_aegis == 0 and AB.live_level(sid, "_GuardiansAegis_ResistAura") > 0 then
                     local okm, m = pcall(Templates._target_matches, uid, sid, aegis.target)
                     local okw, w = pcall(Movement.is_within, sid, uid, aegis.range)
                     if okm and m and okw and w then
-                        reduce = reduce + (tonumber(aegis.reduction) or 1)
-                        reduce_aegis = reduce_aegis + (tonumber(aegis.reduction) or 1)
+                        local red = tonumber(aegis.reduction) or 1
+                        reduce_aegis = red - reduce
+                        reduce = red
                     end
                 end
             end
@@ -11067,14 +12481,25 @@ do
             return AB.code(x) < AB.code(y)
         end)
         local parts, harm, own = {}, false, {}
+        -- S311 (triage6 E18): the mastery the cast's sure defeats give each side (immune units left out)
+        local gains = { me = 0, opp = 0 }
         local ax, az = xz(au.position)
         for _, uid in ipairs(ids) do
             local u = State.units[uid]
-            local got = AB.spell_damage_on(uid, ad.dmg)
+            local got, _, if_not = AB.spell_damage_on(uid, ad.dmg)
+            -- S294 pass 2 (rules check D11, g023p2: E5 shown DEFEATED, then it ignored the spell): a Spell Immunity
+            -- unit's figure if it does not ignore it, tagged, and its defeat said as "unless it ignores the spell"
+            local immune = if_not ~= nil
+            if immune then
+                got = if_not
+            end
             local hp = tonumber(u.health) or 0
             local after = math.max(0, hp - got)
             local mine = u.owner == seat
             local tags = {}
+            if immune then
+                tags[#tags + 1] = "Spell Immunity: may ignore"
+            end
             if carrier(u) then
                 tags[#tags + 1] = "RELIC carrier"
             end
@@ -11104,8 +12529,15 @@ do
                 .. after
             if after <= 0 then
                 local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
-                t = t .. ": DEFEATED, +" .. tostring(okw and worth or "?") .. " to " .. (mine and "the enemy" or "you")
+                t = t
+                    .. (immune and ": DEFEATED unless it ignores the spell, +" or ": DEFEATED, +")
+                    .. tostring(okw and worth or "?")
+                    .. " to "
+                    .. (mine and "the enemy" or "you")
                 harm = harm or mine
+                if not immune then
+                    gains[mine and "opp" or "me"] = gains[mine and "opp" or "me"] + ((okw and tonumber(worth)) or 0)
+                end
             elseif ad.push and Movement.heavy_ignores and Movement.heavy_ignores(uid, seat) then
                 -- S205: Heavy ignores the caster's push; the damage still lands
                 t = t .. "; Heavy: not pushed"
@@ -11139,8 +12571,37 @@ do
         local head = ""
         if ad.defeats_anchor then
             local okw, worth = pcall(Combat.defeat_mastery, au.card_name)
-            head = AB.code(at) .. " is defeated (+" .. tostring(okw and worth or "?") .. " to the enemy)"
+            local oki, imm = pcall(EffectRegistry.has_skill, at, "Spell Immunity")
+            head = AB.code(at)
+                .. ((oki and imm) and " is defeated unless its owner ignores the spell (+" or " is defeated (+")
+                .. tostring(okw and worth or "?")
+                .. " to the enemy)"
+                -- S320 (triage8 M8, g021p2 R11: ignored, and the "+7 to you" below was lost): game_rules.md 617 -- an
+                -- ignored anchor voids the whole spell, "neither the AoE damage nor the defeat occurs"
+                .. ((oki and imm) and "; ignoring it voids the WHOLE spell: none of the damage below happens" or "")
             if carrier(au) or (CARD_DB[au.card_name] or {}).card_type == "seeker" then
+                harm = true
+            end
+            if not (oki and imm) then
+                gains.opp = gains.opp + ((okw and tonumber(worth)) or 0)
+            end
+        end
+        -- S311 (triage6 E18, g015p2: "M3 is defeated (+3 to the enemy)" with the enemy at 39: 42 and ahead): the totals
+        -- when the own defeats take the enemy to its win (rules 10: 40 or more and strictly ahead at the End Phase)
+        if gains.opp > 0 then
+            local win = tonumber(Config and Config.MASTERY_TO_WIN) or 40
+            local m = tonumber((State.players[seat] or {}).mastery) or 0
+            local o = tonumber((State.players[opp_of(seat)] or {}).mastery) or 0
+            local m2, o2 = m + gains.me, o + gains.opp
+            if o2 >= win and o2 > m2 then
+                head = (head ~= "" and (head .. "; ") or "")
+                    .. string.format(
+                        "the enemy %d -> %d: %d or more and ahead of your %d (its win at the End Phase as things stand)",
+                        o,
+                        o2,
+                        win,
+                        m2
+                    )
                 harm = true
             end
         end
@@ -11791,7 +13252,12 @@ do
                 notes[#notes + 1] = AB.closes_in_words(ci, "there", ci_self)
             end
             if ci_self then
-                notes[#notes + 1] = "the placed unit itself would have no legal move from here"
+                notes[#notes + 1] = AB.SELF_CLOSED_WORDS
+            end
+            -- S294 (group 3): inside a terrain piece it cannot leave within 2 moves (kept per piece: no budget)
+            local okpc, pc = pcall(AB.pocket_closed, pk, entry.card_name, px, pz, r0)
+            if okpc and pc then
+                notes[#notes + 1] = AB.pocket_words(pc)
             end
             if tag then
                 notes[#notes + 1] = tag
@@ -12064,9 +13530,25 @@ do
 
     ---S199 fix round (F2): the price a swift OFFERED now costs seat `pk` (the swift windows' rows): the engine's
     ---(AB.spell_price -> Spells.get_echo_cost, Disruptor in it), the printed cost when it cannot be read.
-    function AB.offer_price(pk, card)
-        local okp, p = pcall(AB.spell_price, pk, card)
-        return (okp and type(p) == "number") and p or cost_of(card)
+    function AB.offer_price(pk, card, reaction)
+        local okp, p, why = pcall(AB.spell_price, pk, card, reaction)
+        if okp and type(p) == "number" then
+            return p, why
+        end
+        return cost_of(card), nil
+    end
+
+    ---S294 pass 2 (rules check B16, g108p2: "cast Lobotomy (6)" in the swift window, "(3)" a turn later, with no word
+    ---that 3 of the 6 was Disruptor): a swift window row's label, the price's parts after it as the action menu says
+    ---them ("cast Lobotomy (6) [3 + 3 Disruptor (E3)]"); the "(N)" stays first (core.py reads it).
+    function AB.offer_label(pk, card, reaction)
+        local p, why = AB.offer_price(pk, card, reaction)
+        return "cast "
+            .. card
+            .. " ("
+            .. tostring(p)
+            .. ")"
+            .. ((type(why) == "string" and why ~= "") and (" [" .. why .. "]") or "")
     end
 
     local function unit_line(uid)
@@ -12328,20 +13810,45 @@ do
                 hz = (okh and tonumber(hz)) or 0
                 text = string.format("lands at (%s,%s)", AB.num(r1(px)), AB.num(r1(pz)))
                 if hz > 0 then
+                    -- S317 (triage7 H6, g017p2 l74: "3 as it enters" where the engine dealt 2 (Aegis), and "pending
+                    -- 11 -> 10, not lethal" though the push comes before the damage and 2 + 10 defeated E1 on 12):
+                    -- the terrain damage through the target's reductions (terrain.lua: Combat.apply_damage, source
+                    -- "terrain"; AB.pending_net), then the hit's pending damage (FAQ KNOCKBACK: the push comes first)
+                    local okn, hn = pcall(AB.pending_net, ctx.target_id, hz)
+                    hn = (okn and tonumber(hn)) or hz
                     text = text
                         .. string.format(
-                            " in Hazardous %d: %d as it enters, %d more if it starts its activation there",
+                            " in Hazardous %d: %d as it enters%s, %d more if it starts its activation there",
                             hz,
-                            hz,
-                            hz
+                            hn,
+                            (hn ~= hz) and " (after its reductions)" or "",
+                            hn
                         )
+                    local raw = tonumber(ctx.pending_damage)
+                    local hp = tonumber(t and t.health) or 0
+                    if raw and hp > 0 then
+                        local okp, pn = pcall(AB.pending_net, ctx.target_id, raw)
+                        pn = (okp and tonumber(pn)) or raw
+                        local sum = hn + pn
+                        text = text
+                            .. string.format(
+                                "; with the hit's pending %d after it: %d of its %d hp, %s",
+                                pn,
+                                sum,
+                                hp,
+                                (sum >= hp) and "LETHAL" or "not lethal"
+                            )
+                    end
                 end
             end
             -- round 17 (review14b K5): rows with the same landing are one row ("push 3-5"")
             local prev = out[#out]
             if prev and px and prev._at == string.format("%.2f,%.2f", px, pz) then
+                -- S314 (triage6 L20, g022p1: 'pull 1-5" (moves 0.5": ...)' read as a 1-5" pull)
                 prev.label = (prev._k0 and (noun .. " " .. prev._k0 .. "-" .. k .. '"') or prev.label)
-                    .. ((got and why) and string.format(' (moves %.1f": %s)', got, why) or "")
+                    .. (
+                        (got and why) and string.format(' (any of these moves it only %s": %s)', AB.num(got), why) or ""
+                    )
                 prev._k1 = k
             else
                 local row = { label = lab, send = { distance = k }, kind = "push", text = text }
@@ -12579,7 +14086,7 @@ do
                 end
                 local imm = AB.swift_immune_note(n, ctx)
                 out[#out + 1] = {
-                    label = "cast " .. n .. " (" .. AB.offer_price(d.player_key, n) .. ")",
+                    label = AB.offer_label(d.player_key, n, true),
                     send = { card_name = n },
                     kind = "swift",
                     card = n,
@@ -13138,10 +14645,15 @@ do
                     .. tostring(ctx.ap_budget)
                     .. " AP; the grant ends after it (an attack or move costs 1, a skill its cost)"
             end
+            -- S311 (triage6 L21): the generic sentence only when the grant lists neither a charge nor a shift
             parts[#parts + 1] = budget_line
-                .. ((#extra > 0) and ("; this grant also takes " .. table.concat(extra, " or ")) or "")
-                .. "; a grant worded 'an action that costs up to 2 AP' (and Entrap the Mind, as its first action) may "
-                .. "charge or shift, any other grant may not"
+                .. (
+                    (#extra > 0) and ("; this grant also takes " .. table.concat(extra, " or "))
+                    or (
+                        "; a grant worded 'an action that costs up to 2 AP' (and Entrap the Mind, as its first action) "
+                        .. "may charge or shift, any other grant may not"
+                    )
+                )
         elseif ctx.max_inches then
             parts[#parts + 1] = "a move of at most " .. tostring(ctx.max_inches) .. '"'
         end
@@ -13510,7 +15022,10 @@ do
         local src = ctx and (ctx.card_name or ctx.spell_name or ctx.source_card)
         local low = tostring(src and CARD_DB[src] and CARD_DB[src].ability_text or ""):lower()
         local gain = low:find("echo equal to its cost", 1, true) and ("; you gain " .. cost .. " echo") or ""
-        local deploy = low:find("must deploy it", 1, true) and "; the enemy deploys it free, exhausted" or ""
+        -- S320 (owner ruling 2026-12-26, triage8 Q1 / L-V2): the normal deploy rules for where
+        local MH_WHERE = "by the normal deploy rules: in its own deployment zone or at a reinforcement point"
+        local deploy = low:find("must deploy it", 1, true) and ("; the enemy deploys it free, exhausted, " .. MH_WHERE)
+            or ""
         return " (unit, cost " .. cost .. ", defeat worth " .. tostring(okw and worth or "?") .. gain .. deploy .. ")"
     end
 
@@ -13728,6 +15243,38 @@ do
                                 text = land_text(lw, p),
                                 send = { destination = p },
                             }
+                        end
+                    end
+                end
+            end
+            -- S314 (triage6 H18, g002p2: Trample Through listed points 1" and 2" out only, the inner rings filling the
+            -- eight): the shift's own reach ("An ally performs a shift": a straight line within SPD), points at the
+            -- full SPD and at three quarters of it, eight more at most, by the same check
+            local sspd = (ctx.card_name == "Trample Through") and (tonumber(spd_of(ctx.unit_id)) or 0) or 0
+            if sspd > 2 then
+                local far = 0
+                for _, dist in ipairs({ sspd, r1(sspd * 0.75) }) do
+                    for k = 0, 7 do
+                        if far < 8 then
+                            local a = 2 * math.pi * k / 8
+                            local p = {
+                                axx + math.cos(a) * Movement.to_tts(dist),
+                                1.1,
+                                azz + math.sin(a) * Movement.to_tts(dist),
+                            }
+                            local okc, good = pcall(check, p)
+                            if okc and good then
+                                far = far + 1
+                                local lw = AB.landing_warning(ctx.unit_id, p, nil, false, true)
+                                out[#out + 1] = {
+                                    kind = "point",
+                                    label = string.format('point %s" from %s', AB.num(dist), AB.code(ctx.unit_id)),
+                                    x = r1(p[1]),
+                                    z = r1(p[3]),
+                                    text = land_text(lw, p),
+                                    send = { destination = p },
+                                }
+                            end
                         end
                     end
                 end
@@ -14309,17 +15856,25 @@ do
         end
         local aura = Templates and Templates.DEFINITIONS and Templates.DEFINITIONS["_GuardiansAegis_ResistAura"]
         if aura then
+            -- S311 (triage6 R3a, the engine's S312 rule): the aura is Resistance 1, the same ability as the unit's own
+            -- (game_rules.md: only the instance with the highest modifier applies), and it applies once whatever the
+            -- number of bearers
+            local red = tonumber(aura.reduction) or 1
+            local given = false
             for _, uid in ipairs(all_ids_sorted()) do
                 if uid ~= t and live_level(uid, "_GuardiansAegis_ResistAura") > 0 then
                     local okm, m = pcall(Templates._target_matches, t, uid, aura.target)
                     local okw, w = pcall(Movement.is_within, uid, t, aura.range)
                     if okm and m and okw and w then
-                        add(
-                            "Guardian's Aegis from " .. AB.code(uid),
-                            true,
-                            "-" .. tostring(aura.reduction or 1) .. " per damage",
-                            true
-                        )
+                        local name = "Guardian's Aegis from " .. AB.code(uid)
+                        if res >= red then
+                            add(name, false, "not applied: its own Resistance " .. res .. " is the higher instance")
+                        elseif given then
+                            add(name, false, "not applied: the aura counts once")
+                        else
+                            given = true
+                            add(name, true, "-" .. tostring(red) .. " per damage", true)
+                        end
                     end
                 end
             end
@@ -14521,25 +16076,46 @@ do
     ---Round 13 (review10c W6): Empower Spell (templates.lua _create_empower_damage_handler: "+level damage for
     ---spell-source damage during own activation", on damage still above 0 after the preventions) for a spell seat
     ---`seat` plays now: the level and the unit, when the seat's own active unit has it; else 0.
+    ---S311 (triage6 L31, prev g000p1: the Trample Through preview left Witchcraft out): Witchcraft too (templates.lua
+    ---witchcraft handler: +1 during the bearer's activation, +1 more at half its HP or lower), added to the level;
+    ---the third return names what is counted ("Empower Spell", "Witchcraft" or both).
     function AB.empower_now(seat)
         local act = State.current_activation
         local uid = act and act.unit_id
         local u = uid and State.units[uid]
         if u and u.owner == seat then
             local lv = live_level(uid, "Empower Spell")
-            if lv > 0 then
-                return lv, uid
+            local wc = 0
+            local okw, has = pcall(EffectRegistry.has_skill, uid, "Witchcraft")
+            if okw and has then
+                wc = 1
+                local hp, mx = tonumber(u.health), tonumber(u.max_health)
+                if hp and mx and hp <= math.floor(mx / 2) then
+                    wc = 2
+                end
+            end
+            if lv + wc > 0 then
+                local name = (lv > 0 and wc > 0) and "Empower Spell + Witchcraft"
+                    or ((wc > 0) and "Witchcraft" or "Empower Spell")
+                return lv + wc, uid, name
             end
         end
-        return 0, nil
+        return 0, nil, nil
     end
 
     ---The damage a spell of `dmg` lands on `tid` with Empower `lv` added (the handler's own order: after the target's
     ---reductions, only on damage above 0), and the words for it.
-    function AB.spell_damage_empowered(tid, dmg, lv, by)
-        local got, mods = AB.spell_damage_on(tid, dmg)
+    function AB.spell_damage_empowered(tid, dmg, lv, by, name)
+        local got, mods, if_not = AB.spell_damage_on(tid, dmg)
+        name = name or "Empower Spell"
+        if if_not then
+            -- S294 (group 6): a Spell Immunity target: 0, and the figure if its owner does not ignore it (4th return)
+            local raw = ((lv or 0) > 0 and if_not > 0) and (if_not + lv) or if_not
+            local of = ((lv or 0) > 0) and string.format("%d+%d (%s, %s)", dmg, lv, name, AB.code(by)) or tostring(dmg)
+            return 0, mods, of, raw
+        end
         if (lv or 0) > 0 and got > 0 then
-            return got + lv, mods, string.format("%d+%d (Empower Spell, %s)", dmg, lv, AB.code(by))
+            return got + lv, mods, string.format("%d+%d (%s, %s)", dmg, lv, name, AB.code(by))
         end
         return got, mods, tostring(dmg)
     end
@@ -14554,6 +16130,78 @@ do
             .. ' may ignore the spell ("'
             .. skill_text_at("Spell Immunity", 1)
             .. '")'
+    end
+
+    ---S308 (triage5 class 9, g014p1: ["runefold Liastrum Discharge", "target E2"] -> "Londriel ignores Liastrum
+    ---Discharge (Spell Immunity)", 4 echo lost; the note was only in the target prompt a queued plan never reads): the
+    ---words for a cast of `card` by `seat` whose legal targets now (Phases._get_valid_spell_targets) include enemy
+    ---units with Spell Immunity, for the cast row itself; nil when none.
+    function AB.immunity_cast_note(seat, card)
+        local def = Spells and Spells.DEFINITIONS and Spells.DEFINITIONS[card]
+        if not (def and Phases and Phases._get_valid_spell_targets) then
+            return nil
+        end
+        local okt, ts = pcall(Phases._get_valid_spell_targets, seat, def)
+        local codes = {}
+        for _, t in ipairs((okt and type(ts) == "table") and ts or {}) do
+            local tid = type(t) == "table" and (t.unit_id or t.id) or t
+            local tu = type(tid) == "string" and State.units[tid] or nil
+            if tu and tu.owner ~= seat then
+                local ok, has = pcall(EffectRegistry.has_skill, tid, "Spell Immunity")
+                if ok and has then
+                    codes[#codes + 1] = AB.code(tid) .. " (" .. tostring(tu.card_name) .. ")"
+                end
+            end
+        end
+        if #codes == 0 then
+            return nil
+        end
+        table.sort(codes)
+        return "WARNING SPELL IMMUNITY: "
+            .. table.concat(codes, ", ")
+            .. ((#codes > 1) and " each" or "")
+            .. " may ignore "
+            .. card
+            .. " if targeted (the cast is paid either way): aim it at another target"
+    end
+
+    -- the pickers whose rows are spells cast at once (Spell Recall's discard pick, Runefold Acquisition's pick)
+    AB.IMM_PICKERS = { action_select_skill_discard_spell = true, runefold_pick = true }
+
+    ---S308 (class 9): the Spell Immunity warning (AB.immunity_cast_note) on each cast row: a menu spell row, a Runefold
+    ---row (per card it lists) and a cast picker's rows. A row that already says it (a swift row's `immune`) is left.
+    function AB.immunity_rows(item, d, out, list)
+        local seat = item and item.pk
+        if not (seat and type(out) == "table") then
+            return
+        end
+        local ty = type(d) == "table" and d.type or ""
+        for _, o in ipairs(out) do
+            local cards = nil
+            if o.kind == "spell" and o.card then
+                cards = { o.card }
+            elseif type(o.cards) == "table" then
+                cards = o.cards
+            elseif AB.IMM_PICKERS[ty] and o.immune == nil then
+                local v = o.send
+                if v == nil then
+                    local a = o.i and type(list) == "table" and list[o.i] or nil
+                    v = a and a.value or nil
+                end
+                local c = type(v) == "table" and (v.card_name or v.choice) or nil
+                cards = (type(c) == "string") and { c } or nil
+            end
+            local notes = {}
+            for _, c in ipairs(cards or {}) do
+                local n = AB.immunity_cast_note(seat, c)
+                if n then
+                    notes[#notes + 1] = n
+                end
+            end
+            if #notes > 0 then
+                o.text = table.concat(notes, "; ") .. (o.text and ("; " .. o.text) or "")
+            end
+        end
     end
 
     ---The health `t` loses to `dmg` of a spell: the engine's own reductions (Templates.reduced_for: Resistance,
@@ -14581,6 +16229,13 @@ do
                     got = got + tonumber(f)
                 end
             end
+        end
+        -- S294 (info faults, group 6: Spell Immunity counted as sure damage in kill plans, castable kills and exposure):
+        -- its owner may ignore any spell that would affect it, so the spell takes 0; the figure if it is not ignored
+        -- is the third return
+        local oki, imm = pcall(EffectRegistry.has_skill, t, "Spell Immunity")
+        if oki and imm then
+            return 0, mods, got
         end
         return got, mods
     end
@@ -14677,6 +16332,33 @@ do
                     .. " defeated (hp "
                     .. tostring(u.health)
                     .. ")"
+            end
+            -- S314 (triage6 E21, g012p2: the Vexillum bearer moved and left M5 outside its 3"): the allies within 3" of
+            -- a Martyr's Vexillum bearer now (its absorb, effects/legacies.lua) that are not within 3" of the landing
+            local vex = false
+            for _, att in ipairs(u.attachments or {}) do
+                vex = vex or ((type(att) == "table" and (att.name or att.card_name) or att) == "Martyr's Vexillum")
+            end
+            if vex then
+                local lost = {}
+                for _, aid in ipairs(all_ids_sorted()) do
+                    local a = State.units[aid]
+                    if aid ~= uid and a.owner == u.owner and a.position then
+                        local okn, now = pcall(Movement.is_within, uid, aid, 3)
+                        local okl, later = pcall(Movement.is_within_position, aid, d3, 3, radius(u))
+                        if okn and now and okl and not later then
+                            lost[#lost + 1] = AB.code(aid)
+                        end
+                    end
+                end
+                if #lost > 0 then
+                    parts[#parts + 1] = "carries away Martyr's Vexillum: "
+                        .. table.concat(lost, ", ")
+                        .. ((#lost == 1) and " is" or " are")
+                        .. ' no longer within 3" of it (no absorb for '
+                        .. ((#lost == 1) and "it" or "them")
+                        .. ")"
+                end
             end
             -- round 15 (review12b B9): a move that takes the unit out of a husk's 1" (it stops denying / claiming it)
             for hid, h in pairs(State.husks or {}) do
@@ -15175,6 +16857,9 @@ do
                 .. #(opp.hand or {})
                 .. " cards in hand"
                 .. ((x == 0) and " (X = 0: either mode does nothing)" or "")
+                -- S294 pass 2 (rules check B16, g111p1: "X = 4" then "X = 5" after a Syphon discard paid for it): X is
+                -- counted as the spell resolves, after its payment
+                .. "; X is counted as it resolves: a card discarded to pay for it (Syphon, Harvest) adds 1"
         end
         if held[JonruSpells.LOBOTOMY] then
             -- S222: a reaction, never a cast row
@@ -15536,6 +17221,13 @@ do
             -- S292 (A.md 000_p1 refusal: "every ally it can reach is at full health" while wounded allies stood out of
             -- reach): the wounded allies out of its reach, with their distance (rim to rim) and the reach
             local reach = tonumber(def.range) or 0
+            -- S294 pass 2 (rules check C1, g069p1: "nearby = 1"" for Heal, whose reach is RNG with a 1" floor; a
+            -- 9.1" ally inside RNG 12 called out of reach while the cause was line of effect): the RNG reach as
+            -- APSkills.is_valid_target reads it, and "no line of effect" for an ally inside it
+            if reach <= 0 and def.range_stat then
+                local oks, sv = pcall(Combat.effective_stat, uid, def.range_stat)
+                reach = math.max(tonumber(def.range_floor) or 0, (oks and tonumber(sv)) or 0)
+            end
             local out_of = {}
             for _, tid in ipairs(all_ids_sorted()) do
                 local t = State.units[tid]
@@ -15543,6 +17235,8 @@ do
                     local mx = tonumber(t.max_health or (t.stats and t.stats.hp)) or 0
                     local okv, valid = pcall(APSkills.is_valid_target, uid, sname, tid)
                     if (tonumber(t.health) or 0) < mx and not (okv and valid) then
+                        local okd, inr = pcall(Movement.is_within_distance, uid, tid, reach)
+                        local noloe = reach > 0 and tid ~= uid and okd and inr == true and not within(uid, tid, reach)
                         out_of[#out_of + 1] = AB.code(tid)
                             .. " ("
                             .. tostring(t.health)
@@ -15550,11 +17244,14 @@ do
                             .. tostring(mx)
                             .. ", "
                             .. AB.num(r1(math.max(0, rim(u, t) or 0)))
-                            .. '" away)'
+                            .. '" away'
+                            .. (noloe and ": within reach, no line of effect (terrain)" or "")
+                            .. ")"
                     end
                 end
             end
-            local reach_w = (reach <= 0) and 'nearby = 1"' or (AB.num(reach) .. '"')
+            local reach_w = (reach <= 0) and 'nearby = 1"'
+                or (AB.num(reach) .. '"' .. (def.range_stat and (" = its " .. string.upper(def.range_stat)) or ""))
             local tail = ""
             if #out_of > 0 then
                 tail = "; wounded allies out of its reach (" .. reach_w .. "): " .. table.concat(out_of, ", ")
@@ -15841,6 +17538,8 @@ do
                 -- and the Overwatch reactions at the landing, shown before the step
                 local ok_s, st, ow = pcall(AB.move_stops, uid, { o.x, 1.1, o.z }, {
                     kind = o.kind,
+                    -- S311 (H6c): a charge's Hazardous read along its own route, as the WARNING above reads it
+                    path = (o.kind == "charge") and wpath or nil,
                     target = o.target and AB.uid_of(o.target) or nil,
                     free = AB.reach_ctx(uid).free,
                     no_exposure = o.kind ~= "charge",
@@ -15848,6 +17547,48 @@ do
                 if ok_s then
                     o.stops = (#st > 0) and st or nil
                     o.overwatch = (#ow > 0) and ow or nil
+                end
+                -- S314 (triage6 E12, g007p1 / g010p1: no word before engaging): a charge ends engaged with its target;
+                -- its Draining Presence ("Whenever an enemy engaged with this unit activates, it cannot spend more than
+                -- 1 AP") caps the charger's NEXT activation while it is still engaged
+                local ctid = (o.kind == "charge") and o.target and AB.uid_of(o.target) or nil
+                local ch_engaged = true
+                -- S314 (triage6 H20, prev g019p2: a Reach charge stopped out of engagement, the row said only "(flank
+                -- landing)"): at the charge door's own landing (AB.reach_ctx chg, as AB.husk_deny reads it), the
+                -- engine's engagement test (Movement.is_nearby, AB.engaged_at)
+                if ctid and State.units[ctid] then
+                    local lx, lz = o.x, o.z
+                    local okc, cc = pcall(AB.reach_ctx, uid)
+                    local cd = okc and type(cc) == "table" and type(cc.chg) == "table" and cc.chg[ctid] or nil
+                    if type(cd) == "table" then
+                        local dx, dz = xz(cd)
+                        lx, lz = dx or lx, dz or lz
+                    end
+                    local okg, eng = pcall(AB.engaged_at, uid, { lx, 1.1, lz })
+                    local tc = AB.code(ctid)
+                    local eng_t = false
+                    for _, c in ipairs(okg and type(eng) == "table" and eng or {}) do
+                        eng_t = eng_t or c == tc
+                    end
+                    ch_engaged = eng_t or not okg
+                    if okg and not eng_t then
+                        o.text = (o.text and (o.text .. "; ") or "")
+                            .. "lands at its Reach, not engaged with "
+                            .. tc
+                            .. ' (more than 1" away): it neither engages nor holds it there'
+                    end
+                end
+                local okdp, dp = false, false
+                if ctid and State.units[ctid] then
+                    okdp, dp = pcall(EffectRegistry.has_skill, ctid, "Draining Presence")
+                end
+                if okdp and dp and ch_engaged then
+                    o.text = (o.text and (o.text .. "; ") or "")
+                        .. "ends engaged with "
+                        .. AB.code(ctid)
+                        .. " (Draining Presence): at its next activation, still engaged, "
+                        .. AB.code(uid)
+                        .. " may spend at most 1 AP"
                 end
             elseif o.kind == "skill" and o.skill then
                 -- round 18 (review15d T1): a skill that provokes retaliation draws the engaged enemies' free hits first
@@ -15897,8 +17638,8 @@ do
                 -- round 9 (review6 c6): the card's own rider for THIS target (AB.spell_dmg_for) and Spell Immunity
                 local dmg, rider = AB.spell_dmg_for(def, tid)
                 if dmg and dmg > 0 then
-                    local lv, by = AB.empower_now(item.pk)
-                    local got, mods, of = AB.spell_damage_empowered(tid, dmg, lv, by)
+                    local lv, by, ename = AB.empower_now(item.pk)
+                    local got, mods, of = AB.spell_damage_empowered(tid, dmg, lv, by, ename)
                     notes[#notes + 1] = "takes "
                         .. got
                         .. " of "
@@ -16122,6 +17863,7 @@ do
                 pcall(AB.trample_aim_rows, item, d, full)
                 pcall(AB.r15_rows, item, d, ctxp, full, list)
             end
+            pcall(AB.immunity_rows, item, d, full, list)
             for k, o in ipairs(full) do
                 o.code = tostring(k)
             end
@@ -16598,6 +18340,17 @@ do
                         text = AB.card_text(e.legacy_name, 140),
                         send = { action = "legacy", legacy_name = e.legacy_name },
                     }
+                    -- S320 (triage8 M2, g008p2 / g010p1: Dual Spell lost after a runefold cast): docs/decisions.md
+                    -- "Runefold Acquisition then Dual Spell: a discard cast uses the activation's one channel; Dual
+                    -- Spell needs a first channel from hand" -- said at the point of choice when a channel in hand is
+                    -- castable
+                    if e.kind == "runefold" then
+                        local okn, note = pcall(AB.runefold_channel_note, State.units[uid] and State.units[uid].owner)
+                        if okn and note then
+                            local row = out[#out]
+                            row.text = note .. (row.text and (" " .. row.text) or "")
+                        end
+                    end
                 end
             end
             -- review5 item 6: a skill the engine lets the unit declare but that would do nothing now (Heal with every
@@ -16970,6 +18723,47 @@ do
                         end
                     end
                 end
+                -- S314 (triage6 L23, g021p2: 'runefold Twin Flames' refused as "no option named" with no reason): the
+                -- seat's Runefold Acquisition with a basic or elite spell in its discard and no runefold row: the
+                -- engine's own refusal per spell (Legacies.can_play_runefold)
+                local rf_row = false
+                for _, o in ipairs(out) do
+                    if tostring(o.label):find("^runefold") then
+                        rf_row = true
+                    end
+                end
+                if
+                    not rf_row
+                    and AB.has_legacy(seat, "Runefold Acquisition")
+                    and Legacies
+                    and Legacies.can_play_runefold
+                then
+                    local whys, seen_r = {}, {}
+                    for _, card in ipairs((State.players[seat] or {}).discard or {}) do
+                        local cd = CARD_DB[card]
+                        if
+                            cd
+                            and not seen_r[card]
+                            and (cd.card_type == "channel" or cd.card_type == "swift")
+                            and (cd.rank == "basic" or cd.rank == "elite")
+                        then
+                            seen_r[card] = true
+                            local okrf, valid, rwhy = pcall(Legacies.can_play_runefold, seat, card)
+                            if okrf and not valid then
+                                whys[#whys + 1] = card .. ": " .. coded(tostring(rwhy or "refused"))
+                            end
+                        end
+                    end
+                    if #whys > 0 then
+                        table.sort(whys)
+                        AB.cur.gated = AB.cur.gated or {}
+                        AB.cur.gated[#AB.cur.gated + 1] = {
+                            label = "runefold",
+                            kind = "legacy",
+                            reason = table.concat(whys, "; "),
+                        }
+                    end
+                end
                 -- S178 round 7 (REVIEW7B K-B): the list in the rows' own fixed order (by kind, then label: the final
                 -- sort below), never the order the rows were made in
                 if AB.cur.gated then
@@ -17003,6 +18797,34 @@ do
                 end
                 -- round 16 (review13c G1, review13a E5): the damage it suffers as it activates, before the pick; a
                 -- pick it does not survive stops ('!' sends it) while another unit can be picked instead
+                -- S314 (triage6 E21, g002p2: the mill came with no word): an enemy Mind Drain engaged with it (the
+                -- engine's gate, AB.activation_aura_reaches): "its owner discards the top N ... lose N echo"
+                local mdd = Templates and Templates.DEFINITIONS and Templates.DEFINITIONS["Mind Drain"]
+                if mdd and tid and State.units[tid] and State.units[tid].owner == item.pk then
+                    local md = {}
+                    for _, sid in ipairs(AB.enemy_ids(item.pk)) do
+                        local lv = AB.live_level(sid, "Mind Drain")
+                        if lv > 0 then
+                            local okr, reach = pcall(AB.activation_aura_reaches, mdd, sid, tid)
+                            if okr and reach then
+                                md[#md + 1] = { sid = sid, lv = lv }
+                            end
+                        end
+                    end
+                    if #md > 0 then
+                        local n, src = 0, {}
+                        for _, m in ipairs(md) do
+                            n = n + m.lv
+                            src[#src + 1] = "Mind Drain of " .. AB.code(m.sid) .. " " .. m.lv
+                        end
+                        local mw = "activating it mills your top "
+                            .. n
+                            .. " ("
+                            .. table.concat(src, ", ")
+                            .. "; a spell milled costs that many echo)"
+                        o.text = mw .. (o.text and ("; " .. o.text) or "")
+                    end
+                end
                 local ad = tid and State.units[tid] and State.units[tid].owner == item.pk and AB.activation_damage(tid)
                     or nil
                 if ad then
@@ -17019,6 +18841,12 @@ do
                 local okw, ow = pcall(EffectRegistry.has_skill, tid, "Overwatch")
                 if tid and okw and ow and State.units[tid] and State.units[tid].owner == item.pk then
                     o.text = "activating it ends its Overwatch this round (it exhausts)"
+                        .. (o.text and ("; " .. o.text) or "")
+                end
+                -- S317 (triage7 L A2-Persist, g015p2 l55/74): Persist saves only a refreshed unit (its handler's gate,
+                -- AB.persist_ready); activating it exhausts it, so its Persist is gone for the rest of this round
+                if tid and State.units[tid] and State.units[tid].owner == item.pk and AB.persist_ready(tid) then
+                    o.text = "activating it ends its Persist this round (it exhausts; Persist saves a refreshed unit only)"
                         .. (o.text and ("; " .. o.text) or "")
                 end
             end
@@ -17050,7 +18878,9 @@ do
                     -- S278 (faults7 gap 60, n6p_s2 #138-140: a charge read as a husk deny by moves): a landing within
                     -- 3" of an open husk says how far it lands from it (claim range is 1", rim to rim)
                     if cu then
-                        local hn = AB.near_husk_words(auid, o.x, o.z, 3)
+                        -- S308 (triage5 class 3b): from the landing the engine really uses (its edge pull and nudge)
+                        local fx, fz = AB.charge_final_point(auid, o.x, o.z)
+                        local hn = AB.near_husk_words(auid, fx, fz, 3)
                         if hn then
                             notes[#notes + 1] = hn
                         end
@@ -17241,6 +19071,7 @@ do
         pcall(AB.snap_move_rows, d, out, list)
         pcall(AB.r15_rows, item, d, ctx, out, list)
         pcall(AB.r16b_rows, item, d, ctx, out, list)
+        pcall(AB.immunity_rows, item, d, out, list)
         -- round 14 (review11c V9): the deploy order's labels are not the first activator's ("I go first")
         if d and d.type == "deploy_order" then
             local words = { ["I go first"] = "I deploy first", ["opponent first"] = "the opponent deploys first" }
@@ -18067,6 +19898,37 @@ do
         then
             return "runefold (a spell from its discard)"
         end
+        -- S308 (triage5 item 5, g015p2: "skill Spell Recall Twin Flames" while Rewrite Destiny was recalled, then the
+        -- pick "-> answered"): the menu row's label names a spell of the bot's plan, not the one the pick recalls: no
+        -- card here; the discard pick (a face-up pile, public) names the card really recalled and whose discard
+        if ty == "action_choose_action" and type(value) == "table" and value.skill_name == "Spell Recall" then
+            return "skill Spell Recall (a spell from a discard pile)"
+        end
+        if
+            ty == "action_select_skill_discard_spell"
+            and type(value) == "table"
+            and type(value.choice) == "string"
+            and CARD_DB[value.choice]
+        then
+            local own = value.from_player == nil or value.from_player == d.player_key
+            return "recalls "
+                .. value.choice
+                .. " from "
+                .. (own and "its own" or "its opponent's")
+                .. " discard (Spell Recall)  [revealed]"
+        end
+        -- S311 (triage6 L8, g012p1: "relic everkeep Reaper's Edge" while Martyr's Vexillum was claimed): the S270
+        -- strip of the menu row (its Spelleater / Everkeep tail is the bot heuristic's own pick; the engine asks for
+        -- the card next), and the claim from the face-up relic display in words
+        if ty == "action_choose_action" and type(value) == "table" and value.action == "relic" then
+            local b = value.relic_button
+            if (b == "spelleater" or b == "everkeep") and AB.RELIC_BUTTONS[b] then
+                return "relic " .. AB.RELIC_BUTTONS[b]
+            end
+        end
+        if ty == "everkeep_reliquary" and type(value) == "table" and type(value.relic_name) == "string" then
+            return "claims " .. value.relic_name .. " from the relic display (Everkeep Reliquary)"
+        end
         -- round 15 (Y15(2), reviews 12a-12d: "corner 1 1"): the zone by its number once
         if ty == "deployment_zone_choice" then
             local n = tostring(label or ""):match("^corner (%d+)")
@@ -18127,6 +19989,21 @@ do
                     or nil
                 -- round 17 (review14c L2): the amount the absorber takes, as the engine absorbs it
                 local okg, got = pcall(AB.absorb_suffered, b, ctx.damage, ctx.reduced_by, ctx.source_label)
+                -- S294 pass 2 (rules check A6, g054p2: "absorbs 1" for a 2-point share it took, so a point seemed to
+                -- vanish): the share absorbed, and what the absorber suffers after its own reductions when less
+                local okr, res = pcall(AB.absorb_share, b, ctx.damage, ctx.reduced_by)
+                local took = (ctx.damage ~= nil and okr) and tonumber(res) or nil
+                local suf = (okg and tonumber(got)) or nil
+                local share = ""
+                if took and suf and suf < took then
+                    share = "; it takes "
+                        .. took
+                        .. " off "
+                        .. unit_mark(t)
+                        .. ", suffering "
+                        .. suf
+                        .. " after its reductions"
+                end
                 return unit_mark(b)
                     .. " absorbs "
                     .. tostring((ctx.damage ~= nil and okg and got) or ctx.damage or "the")
@@ -18136,6 +20013,7 @@ do
                     .. unit_mark(t)
                     .. " ("
                     .. tostring(ctx.source_label or "Protection")
+                    .. share
                     .. ")"
             end
         end
@@ -18246,6 +20124,15 @@ do
             -- round 12: the other seat's answer to a hand-gated prompt (AB.HAND_GATED) is never told, a pass included
             if by ~= nil and AB.HAND_GATED[ty] then
                 return nil
+            end
+            -- S314 (triage6 L1): the other seat's target for a CHANNEL comes before its counter window, which shows no
+            -- targets (S289 ruling): its resolve line names them (AB.spell_resolved_line)
+            if ty == "action_select_spell_target" then
+                local for_card = s:match("%(for ([^()]+)%)%s*$") or s:match("%(for ([^()]+)%)")
+                local cd = for_card and CARD_DB[for_card]
+                if cd and cd.card_type == "channel" then
+                    return nil
+                end
             end
         end
         if AB.two_seats() then
@@ -18571,16 +20458,27 @@ do
                     and ("; it can attack " .. AB.code(tgt) .. " again (" .. (VIA_TXT[plan.via] or plan.via) .. ")")
                 or ("; not " .. AB.code(tgt) .. " again from there")
         end
-        return n,
+        -- S294 (info faults, group 9: "E4 has 0 more attacks after this one" while Fang of the Damned's free attack was
+        -- still open, which cost a Seeker): Fang's free attack counts (AB.fang_ready: carried, health above 3, not used
+        -- this activation)
+        local fang = AB.fang_ready(att)
+        local fang_txt = fang
+                and "; plus Fang of the Damned's free attack (it suffers 3 damage first; once this activation)"
+            or ""
+        local total = n + (fang and 1 or 0)
+        return total,
             code
                 .. " has "
-                .. n
+                .. total
                 .. " more attack"
-                .. ((n == 1) and "" or "s")
+                .. ((total == 1) and "" or "s")
                 .. " after this one this activation ("
                 .. ap
-                .. " AP left)"
+                .. " AP left"
+                .. (fang and ", and the free Fang attack" or "")
+                .. ")"
                 .. again
+                .. fang_txt
     end
 
     ---Round 11 (review8 B10): an engine refusal with the rule behind it where the engine's words leave it out:
@@ -19224,7 +21122,38 @@ do
                 o.result_type = pd.result_type
             end
         end
+        -- S317 (triage7 H9, g022p2 l32: "pending 2 -> 2, not lethal", then Empower Spell +1): a spell's damage gets
+        -- the playing seat's Empower Spell / Witchcraft (AB.pending_net `spell_seat`)
+        if type(tc) == "table" and tc.source == "spell" then
+            o.spell_seat = AB.spell_damage_seat(tgt)
+        end
         return o
+    end
+
+    ---S317 (triage7 H9): the seat whose Empower Spell / Witchcraft a pending spell damage on `tgt` reads, as the
+    ---engine's handlers gate it (templates.lua _create_empower_damage_handler / _create_witchcraft_handler: source
+    ---"spell", not an attack the spell makes a unit perform, the bearer the active unit, the spell played by the
+    ---bearer's side by Templates.spell_caster -- the damage's caster, else the innermost spell frame; a caster not
+    ---known keeps the bonus). The damage's own record (AB._pending_dmg) when it is this one's; nil = no bonus.
+    function AB.spell_damage_seat(tgt)
+        local pd = type(AB._pending_dmg) == "table" and AB._pending_dmg[tgt] or nil
+        local mine = type(pd) == "table"
+            and pd.source == "spell"
+            and pd.round == State.round
+            and pd.epoch == State._game_epoch
+        if mine and pd.spell_attack then
+            return nil
+        end
+        if mine and pd.caster then
+            return pd.caster
+        end
+        local okc, c = pcall(Templates.spell_caster, {})
+        if okc and type(c) == "string" then
+            return c
+        end
+        local act = State.current_activation
+        local au = act and State.units[act.unit_id]
+        return au and au.owner or nil
     end
 
     function AB.pending_net(tid, raw, extra, opts)
@@ -19292,6 +21221,15 @@ do
                 end
             end
         end
+        -- S317 (triage7 H9): Empower Spell / Witchcraft on a spell's damage (priority 3: after the preventions, only on
+        -- damage still above 0; before Frailty), for the seat AB.spell_damage_seat names
+        if opts.spell_seat and got > 0 then
+            local lv, _, name = AB.empower_now(opts.spell_seat)
+            if (tonumber(lv) or 0) > 0 then
+                got = got + lv
+                steps[#steps + 1] = tostring(name) .. " +" .. lv
+            end
+        end
         if frail > 0 and got > 0 then
             got = got + frail
             steps[#steps + 1] = "Frailty +" .. frail
@@ -19341,8 +21279,22 @@ do
             end
         end
         table.sort(ids)
+        -- S308 (triage5 class 4c, g021p1: Dreadheart's Presence declined, "by the reach check it can attack" left out
+        -- the 3" move): the activating unit's seat holds Relentless Surge with a card in hand (both public) and its
+        -- Surge is still to come at this window (it opens after the activation-start reactions): a unit its plan
+        -- after that move reaches (AB.moved_plan, the exposure's own kept Surge plan) counts, said as such
+        local surge = AB.has_legacy(a.owner, "Relentless Surge")
+            and #((State.players[a.owner] or {}).hand or {}) > 0
+            and (tonumber(spd_of(aid)) or 0) > 0
         for _, uid in ipairs(ids) do
             local plan = AB.attack_plan(aid, uid)
+            local via_surge = nil
+            if not plan and surge then
+                local okm, mp = pcall(AB.moved_plan, aid, uid, { AB.surge_cond() })
+                if okm and type(mp) == "table" and mp.plan then
+                    plan, via_surge = mp.plan, mp
+                end
+            end
             if plan then
                 local u = State.units[uid]
                 local cs = AB.code(uid)
@@ -19363,6 +21315,11 @@ do
                     .. plan.kind
                     .. " "
                     .. (VIA_TXT[plan.via] or plan.via)
+                    .. (via_surge and string.format(
+                        ' after a Relentless Surge move (discard a card; 3") to (%s,%s)',
+                        AB.num(via_surge.x),
+                        AB.num(via_surge.z)
+                    ) or "")
                     .. AB.leave_tail(plan.free_hits)
             end
         end
@@ -19538,7 +21495,19 @@ do
         local rb = tonumber(reduced_by) or 0
         local absorb = math.min(d0 + rb, hp)
         local okr, r = pcall(Templates.reduced_for, b, absorb)
-        return { suffered = (okr and tonumber(r)) or absorb, overflow = math.max(0, d0 + rb - absorb - rb) }
+        return {
+            suffered = (okr and tonumber(r)) or absorb,
+            overflow = math.max(0, d0 + rb - absorb - rb),
+        }
+    end
+
+    ---S294 pass 3: the share an absorber `b` takes off the target (the unreduced figure, capped at its health), before
+    ---its own reductions -- the display clause's figure, kept out of AB.absorb_result (S236 V4 pins that table as the
+    ---engine's two numbers).
+    function AB.absorb_share(b, dmg, reduced_by)
+        local bu = State.units[b]
+        local hp = tonumber(bu and bu.health) or 0
+        return math.min((tonumber(dmg) or 0) + (tonumber(reduced_by) or 0), hp)
     end
 
     ---Round 17 (review14a J1): the attack window's own state as words, never a Lua table: attack_declared (not rolled
@@ -19710,18 +21679,44 @@ do
             st.damage = nil
             st.post_damage = true
             st.took = tonumber(dmg)
-            st.hp_before = hp + tonumber(dmg)
+            if hp <= 0 then
+                -- S314 (triage6 R8, g017p2: "took 9: hp 9 -> 0" for a unit at 5): health floors at 0, so the hp
+                -- before is not hp + damage; the amount is the full damage suffered, overkill included
+                st.lethal = true
+                notes[#notes + 1] = AB.code(tgt)
+                    .. " took "
+                    .. tostring(dmg)
+                    .. ": hp 0 (DEFEATED; "
+                    .. tostring(dmg)
+                    .. " is the full damage suffered, overkill included)"
+            else
+                st.hp_before = hp + tonumber(dmg)
+                notes[#notes + 1] = AB.code(tgt)
+                    .. " took "
+                    .. tostring(dmg)
+                    .. ": hp "
+                    .. st.hp_before
+                    .. " -> "
+                    .. hp
+                    .. " (it survives; the damage has landed)"
+            end
+        elseif ctx.window_type == "action_resolved" and tonumber(dmg) then
+            -- S294 (info faults, group 5: "damage 5 (LETHAL)" at an after-an-enemy-action window for a unit alive at 2):
+            -- the action has resolved and its damage has LANDED (the figure is the attack's, before reductions); the hp
+            -- read is the hp after it; LETHAL only for a unit in fact at 0
+            local hp = tonumber(State.units[tgt].health) or 0
+            st = AB.stakes(tgt, 0)
+            st.damage = nil
+            st.post_damage = true
+            st.took = tonumber(dmg)
             if hp <= 0 then
                 st.lethal = true
             end
             notes[#notes + 1] = AB.code(tgt)
-                .. " took "
-                .. tostring(dmg)
-                .. ": hp "
-                .. st.hp_before
-                .. " -> "
+                .. " is at hp "
                 .. hp
-                .. ((hp > 0) and " (it survives; the damage has landed)" or " (DEFEATED)")
+                .. " after the action"
+                .. ((hp > 0) and " (it survived; the damage has landed)" or " (DEFEATED)")
         elseif d.type == "optional_discard" and ctx.demand == true and tonumber(ctx.damage_if_declined) then
             -- S205 fix round (review F1): Demand Spell's answer is asked before any damage step: the stakes are what a
             -- decline lands (the attack's damage plus the extra), net of the target's reductions, so a decline that
@@ -20768,6 +22763,771 @@ do
     end
 
     -- ---------------------------------------------------------------------------
+    -- S299 (the plan rework, "facts at the decision"): the setup plan is written before the board exists, so each
+    -- later setup step gets what the board says AT that step, short, from the engine's own path reach: the placement
+    -- prompts the husks placed so far (path per corner, a lane terrain bends, the corners each deck's fastest unit
+    -- claims from in round 1), the bid and corner prompts a per-corner round-1 claim count for both decks, the deploy
+    -- prompts per unit the husks it reaches in round 1. Facts only; nothing is printed when nothing can be computed.
+    -- "Round 1 within claim range" = path inches to touching the husk (SetupEval's reach fields, or AB.route from a
+    -- deploy point) less Config.HUSK_CLAIM_RANGE, within AP_PER_ACTIVATION / AP_COST_MOVE moves of the unit's SPD.
+    -- Memos are closure locals (no AgentView data field: s178_r4 EB1).
+    -- ---------------------------------------------------------------------------
+    local board_facts_memo = { key = nil, rows = {} }
+
+    ---The memo table for the board as it stands (the units, the round and the setup board signature), emptied when
+    ---the board changes.
+    local function board_facts_slot()
+        local okb, bk = pcall(AB.board_key, "s299")
+        local oks, sig = pcall(function()
+            return SetupEval.board_signature()
+        end)
+        local key = tostring(okb and bk or "") .. "#" .. tostring(oks and sig or "")
+        if board_facts_memo.key ~= key then
+            board_facts_memo.key, board_facts_memo.rows = key, {}
+        end
+        return board_facts_memo.rows
+    end
+
+    ---Moves a unit makes in one activation (2: AP_PER_ACTIVATION / AP_COST_MOVE).
+    function AB.claim_moves()
+        local ap = tonumber(Config and Config.AP_PER_ACTIVATION) or 2
+        local mv = tonumber(Config and Config.AP_COST_MOVE) or 1
+        return (mv > 0) and math.floor(ap / mv) or 2
+    end
+
+    ---A card's printed SPD (Bridge._map_card_stats), nil for a card that does not move.
+    function AB.card_spd(card)
+        local cd = CARD_DB and CARD_DB[card]
+        if type(cd) ~= "table" then
+            return nil
+        end
+        local ok, ms = pcall(Bridge._map_card_stats, cd)
+        local s = ok and type(ms) == "table" and tonumber(ms.spd) or nil
+        return (s and s > 0) and s or nil
+    end
+
+    ---Side `pk`'s unit speeds: every unit card of its deck list (each copy) and its Seeker; `fast` the highest, `typical`
+    ---the lower median. The list: the printed standard list (public: AB.standard_deck); for the seat itself (`own`)
+    ---its own cards when it has none; for the other side with no standard list only its Seeker (`hidden`). nil when
+    ---nothing moves.
+    function AB.deck_speeds(pk, own)
+        local p = State.players and State.players[pk]
+        if type(p) ~= "table" then
+            return nil
+        end
+        local list, hidden = p.standard_list, false
+        if not (type(list) == "table" and #list > 0) then
+            list = {}
+            if own then
+                for _, pile in ipairs({ p.deck, p.hand, p.discard }) do
+                    for _, c in ipairs(type(pile) == "table" and pile or {}) do
+                        list[#list + 1] = c
+                    end
+                end
+            else
+                hidden = true
+            end
+        end
+        local s = {}
+        -- S305: the longest printed RNG of the same cards (0: no ranged unit)
+        local rng = 0
+        for _, c in ipairs(list) do
+            local cd = CARD_DB and CARD_DB[c]
+            local unit = type(cd) == "table" and cd.card_type == "unit"
+            local v = unit and AB.card_spd(c) or nil
+            if v then
+                s[#s + 1] = v
+            end
+            if unit then
+                rng = math.max(rng, AB.card_rng(c))
+            end
+        end
+        local sk = p.seeker_card and AB.card_spd(p.seeker_card) or nil
+        if sk then
+            s[#s + 1] = sk
+        end
+        if p.seeker_card then
+            rng = math.max(rng, AB.card_rng(p.seeker_card))
+        end
+        if #s == 0 then
+            return nil
+        end
+        table.sort(s)
+        return { fast = s[#s], typical = s[math.floor((#s + 1) / 2)], hidden = hidden, rng = rng }
+    end
+
+    ---S305: a card's printed RNG (Bridge._map_card_stats; Combat.ranged_eligibility reads RNG > 0 as a ranged
+    ---attack), 0 for none.
+    function AB.card_rng(card)
+        local cd = CARD_DB and CARD_DB[card]
+        if type(cd) ~= "table" then
+            return 0
+        end
+        local ok, ms = pcall(Bridge._map_card_stats, cd)
+        local r = ok and type(ms) == "table" and tonumber(ms.rng) or nil
+        return (r and r > 0) and r or 0
+    end
+
+    ---A husk's radius as the move predicates read it (SetupEval's own rule).
+    local function bf_husk_radius(h)
+        if type(h) == "table" and h.guid and h.guid ~= "" then
+            local ok, r = pcall(Movement.base_radius_of, h)
+            if ok and tonumber(r) then
+                return tonumber(r)
+            end
+        end
+        return (Placement and Placement.HUSK_BASE_RADIUS) or 0.4
+    end
+
+    ---Is a path of `d` inches to touching a husk within claim range after `spd`'s moves?
+    local function bf_claims(d, spd)
+        return d ~= nil
+            and spd ~= nil
+            and d - (tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1) <= AB.claim_moves() * spd + 1e-9
+    end
+
+    ---Does a path of `d` inches against a straight line of `s` run past it by more than 10% (and 1.5", the open
+    ---board's lattice error)? "Terrain bends the lane."
+    local function bf_bent(d, s)
+        return d - s > math.max(1.5, 0.1 * s)
+    end
+
+    ---Placement prompts: "BOARD SO FAR (...): h1 15/15/15/15; h2 14/24+/8/21; in claim range in round 1: your fastest
+    ---(SPD 10) h1 from 1,2,3,4, h2 from 1,3; enemy's fastest (SPD 6) h2 from 3". Per placed husk the small-base path
+    ---from each corner's zone (SetupEval, as the DEPLOYMENT block's), "+" where it runs over 10% (and 1.5") past the
+    ---straight line from the zone (terrain bends the lane), "-" no path. nil with no husk on the board.
+    function AB.husk_lanes_line(pk)
+        local B = AB.setup_base()
+        if not (B and B.small and #B.ids > 0) then
+            return nil
+        end
+        local nc = #Config.DEPLOYMENT_CORNERS
+        local zr = tonumber(Config.DEPLOYMENT_ZONE_RADIUS) or 6
+        local rows = {}
+        for _, id in ipairs(B.ids) do
+            local r = B.small[id]
+            local hx, hz = r.pos.x, r.pos.z
+            local hr = bf_husk_radius(State.husks and State.husks[id])
+            local cells = {}
+            for c = 1, nc do
+                local d = r.dist[c]
+                if d == nil then
+                    cells[c] = "-"
+                else
+                    local cc = Config.DEPLOYMENT_CORNERS[c]
+                    local s = Movement.to_inches(math.sqrt((cc[1] - hx) ^ 2 + (cc[3] - hz) ^ 2)) - zr - hr
+                    cells[c] = string.format("%.0f", d) .. (bf_bent(d, s) and "+" or "")
+                end
+            end
+            rows[#rows + 1] = tostring(id) .. " " .. table.concat(cells, "/")
+        end
+        local line = 'BOARD SO FAR (path" from corners '
+            .. ((nc == 4) and "1/2/3/4" or "in order")
+            .. " to each husk, small base; + = terrain bends the lane, - = no path): "
+            .. table.concat(rows, "; ")
+        local sides = {}
+        for _, w in ipairs({ { pk = pk, own = true }, { pk = opp_of(pk), own = false } }) do
+            local sp = AB.deck_speeds(w.pk, w.own)
+            if sp then
+                local who = w.own and "your fastest" or (sp.hidden and "enemy's Seeker" or "enemy's fastest")
+                local hs = {}
+                for _, id in ipairs(B.ids) do
+                    local cs = {}
+                    for c = 1, nc do
+                        if bf_claims(B.small[id].dist[c], sp.fast) then
+                            cs[#cs + 1] = tostring(c)
+                        end
+                    end
+                    if #cs > 0 then
+                        hs[#hs + 1] = tostring(id) .. " from " .. table.concat(cs, ",")
+                    end
+                end
+                sides[#sides + 1] = who
+                    .. " (SPD "
+                    .. sp.fast
+                    .. ") "
+                    .. ((#hs > 0) and table.concat(hs, ", ") or "none")
+            end
+        end
+        if #sides > 0 then
+            line = line .. "; in claim range in round 1 (corners): " .. table.concat(sides, "; ")
+        end
+        return line
+    end
+
+    ---Bid / corner prompts: per corner, the husks a unit of each deck reaches claim range of in round 1 from that
+    ---corner's zone (yours) and from the opposite one (the enemy's), at its fastest and typical SPD: "ROUND-1 CLAIM
+    ---REACH (...): corner 1: you 3/1, enemy 1/1 from corner 4; ...". nil with no husk or no speed for the seat.
+    function AB.corner_claims_line(pk)
+        local B = AB.setup_base()
+        if not (B and B.small and #B.ids > 0) then
+            return nil
+        end
+        local mine = AB.deck_speeds(pk, true)
+        if not mine then
+            return nil
+        end
+        local en = AB.deck_speeds(opp_of(pk), false)
+        local function count(c, spd)
+            local n = 0
+            for _, id in ipairs(B.ids) do
+                if bf_claims(B.small[id].dist[c], spd) then
+                    n = n + 1
+                end
+            end
+            return n
+        end
+        local parts = {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            local o = SetupEval.opposite(c)
+            local s = "corner " .. c .. ": you " .. count(c, mine.fast) .. "/" .. count(c, mine.typical)
+            if en and o then
+                s = s
+                    .. ", enemy "
+                    .. (en.hidden and tostring(count(o, en.fast)) or (count(o, en.fast) .. "/" .. count(o, en.typical)))
+                    .. " from corner "
+                    .. o
+            end
+            parts[#parts + 1] = s
+        end
+        local enemy = ""
+        if en and en.hidden then
+            enemy = ", enemy's Seeker SPD " .. en.fast .. " (its list is hidden)"
+        elseif en then
+            enemy = ", enemy's " .. en.fast .. " / " .. en.typical
+        end
+        return "ROUND-1 CLAIM REACH (husks a unit gets within claim range of by "
+            .. AB.claim_moves()
+            .. " moves of path from the zone, small base; yours SPD "
+            .. mine.fast
+            .. " fastest / "
+            .. mine.typical
+            .. " typical"
+            .. enemy
+            .. "): "
+            .. table.concat(parts, "; ")
+    end
+
+    ---Are the heavy reads (a reach field not built yet, routes) made where this build runs? Not inside TTS, where a
+    ---prompt is built in one frame (AB.setup_purposes_here's rule).
+    local function bf_heavy_ok(want)
+        if AB.setup_purposes_here() then
+            return true
+        end
+        local ok, ready = pcall(SetupEval.ready, want)
+        return ok and ready == true
+    end
+
+    ---The active husks with a position, sorted by id: { id, x, z, r }.
+    local function bf_husks()
+        local ids = {}
+        for id, h in pairs(State.husks or {}) do
+            if type(h) == "table" and h.active ~= false and h.position then
+                ids[#ids + 1] = id
+            end
+        end
+        table.sort(ids, function(a, b)
+            return tostring(a) < tostring(b)
+        end)
+        local out = {}
+        for _, id in ipairs(ids) do
+            local h = State.husks[id]
+            local x, z = xz(h.position)
+            if type(x) == "number" then
+                out[#out + 1] = { id = id, x = x, z = z, r = bf_husk_radius(h) }
+            end
+        end
+        return out
+    end
+
+    ---The SetupEval field radius standing for a base of `r` inches: the small base up to 0.8", else the large one (a
+    ---bigger base than the unit's: never a gap it cannot pass).
+    local function bf_field_radius(r)
+        return ((tonumber(r) or 0.75) < 0.8) and SetupEval.SMALL_BASE or SetupEval.LARGE_BASE
+    end
+
+    ---Units joined into one block, at most ~350 characters: "(+N more)" for the rest.
+    local function bf_join(head, parts)
+        local out, n = head, 0
+        for i, p in ipairs(parts) do
+            local add = ((i > 1) and "; " or "") .. p
+            if #out + #add > 330 and n > 0 then
+                return out .. string.format("; (+%d more)", #parts - n)
+            end
+            out, n = out .. add, n + 1
+        end
+        return out
+    end
+
+    ---S320 (triage8 M2): the runefold row's warning when seat `pk` holds a channel it can pay for: the discard cast
+    ---uses the activation's one channel (docs/decisions.md, card text and FAQ Runefold Gauntlet), so neither that
+    ---channel nor Dual Spell after it. nil otherwise.
+    function AB.runefold_channel_note(pk)
+        local names = {}
+        local seen = {}
+        for _, c in ipairs(((State.players or {})[pk] or {}).hand or {}) do
+            local nm = type(c) == "table" and (c.name or c.card_name) or c
+            local cd = CARD_DB and CARD_DB[tostring(nm)]
+            if cd and cd.card_type == "channel" and not seen[nm] and AB.can_pay(pk, nm) then
+                seen[nm] = true
+                names[#names + 1] = tostring(nm)
+            end
+        end
+        if #names == 0 then
+            return nil
+        end
+        table.sort(names)
+        return "(uses this activation's one channel: no channel from hand after it ("
+            .. table.concat(names, ", ")
+            .. "), and no Dual Spell, which needs a first channel from hand)"
+    end
+
+    ---S320 (triage8 M6): does card `card` print Clumsy ("cannot equip attachments": Endgame.can_claim_relic refuses a
+    ---Clumsy claimer)? By the card's own skills (EffectRegistry.card_has_skill).
+    function AB.card_clumsy(card)
+        local ok, has = pcall(EffectRegistry.card_has_skill, card, "Clumsy")
+        return (ok and has) and true or false
+    end
+
+    ---deploy_select: per unit in hand (and the Seeker) the husks it reaches claim range of in round 1 from the seat's
+    ---zone (SetupEval.reach_field of its corner for the unit's base, SetupEval.touch to each husk). nil with no husk, no
+    ---zone, after round 1, or inside TTS on a field not built yet.
+    function AB.deploy_select_claims(pk)
+        if not setup_eval_ok() or (tonumber(State.round) or 1) ~= 1 then
+            return nil
+        end
+        local zone = Bridge._zone_id_for and Bridge._zone_id_for(pk)
+        local hs = bf_husks()
+        if not (zone and Config.DEPLOYMENT_CORNERS[zone]) or #hs == 0 then
+            return nil
+        end
+        local slot = board_facts_slot()
+        local parts = {}
+        for _, e in ipairs(AB.stage_info(pk)) do
+            local spd = AB.card_spd(e.card)
+            if spd then
+                local R = bf_field_radius(AB.place_radius({ card_name = e.card }))
+                local ck = "sel|" .. pk .. "|" .. zone .. "|" .. tostring(e.card) .. "|" .. R
+                local txt = slot[ck]
+                -- S320 (triage8 M6, g023p2 R1: "Tarok Beast (SPD 10): husk_4 ... husk_1"): a Clumsy unit never claims
+                -- (Endgame.can_claim_relic step 7, AB.claim_barrier's reading)
+                if txt == nil and AB.card_clumsy(e.card) then
+                    txt = tostring(e.card) .. " (SPD " .. spd .. "): cannot claim (Clumsy)"
+                    slot[ck] = txt
+                end
+                if txt == nil and bf_heavy_ok({ { zone, R } }) then
+                    local field = SetupEval.reach_field(zone, R)
+                    local _, wp = Movement._find_path_predicates(R, nil, {})
+                    local got = {}
+                    for _, h in ipairs(hs) do
+                        local d = SetupEval.touch(field, h.x, h.z, R + h.r, R, wp)
+                        if bf_claims(d, spd) then
+                            got[#got + 1] = tostring(h.id)
+                        end
+                    end
+                    txt = tostring(e.card)
+                        .. " (SPD "
+                        .. spd
+                        .. "): "
+                        .. ((#got > 0) and table.concat(got, ", ") or "none")
+                    slot[ck] = txt
+                end
+                if txt then
+                    parts[#parts + 1] = txt
+                end
+            end
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return bf_join(
+            "ROUND-1 CLAIM REACH from your zone (husks within claim range after "
+                .. AB.claim_moves()
+                .. " moves of path): ",
+            parts
+        )
+    end
+
+    ---deploy_place: per staged unit the husks it reaches claim range of in round 1 from the best legal deploy point
+    ---(AB.route, the move's own planner, from the zone point the deploy door takes nearest the husk and from the two
+    ---listed points nearest it; a point whose straight line already exceeds the moves is not routed), with that point
+    ---and the path, flagged when the point is a closed pocket (AB.pocket_closed). nil with no husk, after round 1, or
+    ---inside TTS.
+    function AB.deploy_place_claims(pk, opts)
+        if (tonumber(State.round) or 1) ~= 1 or not AB.setup_purposes_here() then
+            return nil
+        end
+        local zone = Bridge._zone_id_for and Bridge._zone_id_for(pk)
+        local corner = zone and Config.DEPLOYMENT_CORNERS and Config.DEPLOYMENT_CORNERS[zone]
+        local hs = bf_husks()
+        if not corner or #hs == 0 then
+            return nil
+        end
+        local staged = State.deploy_state and State.deploy_state.staged and State.deploy_state.staged[pk] or {}
+        local slot = board_facts_slot()
+        local zr = tonumber(Config.DEPLOYMENT_ZONE_RADIUS) or 6
+        local claim = tonumber(Config and Config.HUSK_CLAIM_RANGE) or 1
+        local parts = {}
+        for idx, entry in ipairs(staged) do
+            local card = type(entry) == "table" and entry.card_name or nil
+            local spd = card and AB.card_spd(card)
+            if spd then
+                local r = AB.place_radius(entry)
+                local ck = "place|" .. pk .. "|" .. idx .. "|" .. tostring(card) .. "|" .. string.format("%.3f", r)
+                local txt = slot[ck]
+                -- S320 (triage8 M6): a Clumsy unit never claims
+                if txt == nil and AB.card_clumsy(card) then
+                    txt = tostring(card) .. " (SPD " .. spd .. "): cannot claim (Clumsy)"
+                    slot[ck] = txt
+                end
+                if txt == nil then
+                    local reach = AB.claim_moves() * spd
+                    local listed = {}
+                    for _, o in ipairs(opts or {}) do
+                        if type(o) == "table" and o.kind == "place" and tonumber(o.staged_idx) == idx and o.x then
+                            listed[#listed + 1] = { x = r1(o.x), z = r1(o.z) }
+                        end
+                    end
+                    -- the candidates per husk, each a point the deploy door takes (checked before the probe base is on
+                    -- the board: it would overlap them), and only those whose straight line (a lower bound of any
+                    -- path) is within the moves
+                    local per = {}
+                    for _, h in ipairs(hs) do
+                        local stop = r + h.r + claim - 0.02
+                        local cands = {}
+                        local function try(x, z)
+                            local lb = Movement.to_inches(math.sqrt((x - h.x) ^ 2 + (z - h.z) ^ 2)) - stop
+                            if lb <= reach + 0.05 and AB.place_ok(pk, idx, { x, 1.1, z }) then
+                                cands[#cands + 1] = { x = x, z = z, lb = lb }
+                            end
+                        end
+                        -- the zone point nearest the husk: on the corner-husk line, the base wholly inside
+                        local dx, dz = h.x - corner[1], h.z - corner[3]
+                        local dl = math.sqrt(dx * dx + dz * dz)
+                        if dl > 0 then
+                            local t = Movement.to_tts(math.max(0, zr - r - 0.05))
+                            local tx, tz = corner[1] + dx / dl * t, corner[3] + dz / dl * t
+                            local lb0 = Movement.to_inches(math.sqrt((tx - h.x) ^ 2 + (tz - h.z) ^ 2)) - stop
+                            local q = (lb0 <= reach + 0.05) and AB.nearest_place(pk, idx, tx, tz, 3) or nil
+                            if q then
+                                try(q.x, q.z)
+                            end
+                        end
+                        table.sort(listed, function(a, b)
+                            local da = (a.x - h.x) ^ 2 + (a.z - h.z) ^ 2
+                            local db = (b.x - h.x) ^ 2 + (b.z - h.z) ^ 2
+                            if da ~= db then
+                                return da < db
+                            end
+                            return a.x < b.x or (a.x == b.x and a.z < b.z)
+                        end)
+                        for i = 1, math.min(2, #listed) do
+                            try(listed[i].x, listed[i].z)
+                        end
+                        table.sort(cands, function(a, b)
+                            return a.lb < b.lb
+                        end)
+                        if #cands > 0 then
+                            per[#per + 1] = { h = h, stop = stop, cands = cands }
+                        end
+                    end
+                    local found = {}
+                    if #per > 0 then
+                        local okms, ms = pcall(Bridge._map_card_stats, CARD_DB[card] or {})
+                        local pid = "__ab_claim_probe"
+                        AB.with_probe(pid, {
+                            unit_id = pid,
+                            owner = pk,
+                            card_name = card,
+                            position = { per[1].cands[1].x, 1.1, per[1].cands[1].z },
+                            base_radius = r,
+                            health = 1,
+                            max_health = 1,
+                            stats = okms and ms or { spd = spd },
+                        }, function()
+                            for _, w in ipairs(per) do
+                                local best = nil
+                                for _, c in ipairs(w.cands) do
+                                    if not best or c.lb < best.len then
+                                        State.units[pid].position = { c.x, 1.1, c.z }
+                                        local route = AB.route(pid, w.h.x, w.h.z, w.stop, { bound = reach + 0.05 })
+                                        local len = route and tonumber(route.len) or nil
+                                        if len and len <= reach + 0.05 and (not best or len < best.len) then
+                                            best = { x = c.x, z = c.z, len = len, id = w.h.id }
+                                        end
+                                    end
+                                end
+                                if best then
+                                    found[#found + 1] = best
+                                end
+                            end
+                        end)
+                    end
+                    table.sort(found, function(a, b)
+                        if a.len ~= b.len then
+                            return a.len < b.len
+                        end
+                        return tostring(a.id) < tostring(b.id)
+                    end)
+                    local ws = {}
+                    for _, f in ipairs(found) do
+                        local okpc, pc = pcall(AB.pocket_closed, pk, card, f.x, f.z, r)
+                        ws[#ws + 1] = string.format(
+                            '%s from (%s,%s) %s"%s',
+                            tostring(f.id),
+                            AB.num(r1(f.x)),
+                            AB.num(r1(f.z)),
+                            AB.num(r1(f.len)),
+                            (okpc and pc) and " [closed pocket]" or ""
+                        )
+                    end
+                    txt = tostring(card) .. " (SPD " .. spd .. "): " .. ((#ws > 0) and table.concat(ws, ", ") or "none")
+                    slot[ck] = txt
+                end
+                parts[#parts + 1] = txt
+            end
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return bf_join(
+            "ROUND-1 CLAIM REACH from the best legal deploy point (path within claim range after "
+                .. AB.claim_moves()
+                .. " moves): ",
+            parts
+        )
+    end
+
+    -- ---------------------------------------------------------------------------
+    -- S305 (fix round D, verdict M10): the TERRAIN placement prompt's board facts. Terrain is placed before any husk
+    -- (placement.lua's stage list), so the husk blocks above print nothing at a terrain turn. Known there: the
+    -- corners and their zones, the pieces placed, the piece being placed, both decks. Per lane between opposite
+    -- zones (zone edge to zone edge across the centre): the straight charge line (a small base swept against tall and
+    -- short regions: Movement's charge rule, KIND_TALL_OR_SHORT), shots (tall regions cut line of effect,
+    -- Movement.has_loe; an Obscuring piece screens line of sight, Terrain.obscuring_blocks_point), the small-base
+    -- path (SetupEval's reach field, bf_bent's rule for "(bent)"). Then what the piece being placed does by its region
+    -- kinds and skills (card data), and both decks' SPD and RNG (AB.deck_speeds). Facts only.
+    -- ---------------------------------------------------------------------------
+    local BF_MOVE_KINDS = { tall = true, short = true }
+    local BF_LOE_KINDS = { tall = true }
+
+    ---The zone edge point of corner `c` on its diagonal toward the board centre.
+    local function bf_zone_edge(c)
+        local cc = Config.DEPLOYMENT_CORNERS[c]
+        local t = Movement.to_tts(tonumber(Config.DEPLOYMENT_ZONE_RADIUS) or 6)
+        local l = math.sqrt(cc[1] * cc[1] + cc[3] * cc[3])
+        if l <= 0 then
+            return cc[1], cc[3]
+        end
+        return cc[1] - cc[1] / l * t, cc[3] - cc[3] / l * t
+    end
+
+    local function bf_piece_name(e)
+        return tostring(type(e) == "table" and (e.card_name or e.guid) or "terrain")
+    end
+
+    ---The lanes between opposite zones on the board as it stands: '1-4 open, path 30"; 2-3 charges blocked by X,
+    ---shots cut by X, path 36" (bent)'. The path only where the reach field is built here (bf_heavy_ok). nil without
+    ---SetupEval or four corners.
+    local function bf_lanes()
+        if not setup_eval_ok() or type(Terrain) ~= "table" then
+            return nil
+        end
+        local R = SetupEval.SMALL_BASE
+        local lanes, want = {}, {}
+        for c = 1, #Config.DEPLOYMENT_CORNERS do
+            local o = SetupEval.opposite(c)
+            if o and c < o then
+                lanes[#lanes + 1] = { c, o }
+                want[#want + 1] = { c, R }
+            end
+        end
+        local heavy = bf_heavy_ok(want)
+        local slot = board_facts_slot()
+        local ck = "terrain_lanes|" .. tostring(heavy)
+        if slot[ck] ~= nil then
+            return slot[ck] or nil
+        end
+        local parts, straight = {}, nil
+        for _, ln in ipairs(lanes) do
+            local ax, az = bf_zone_edge(ln[1])
+            local bx, bz = bf_zone_edge(ln[2])
+            local a, b = { ax, 0, az }, { bx, 0, bz }
+            local s = Movement.to_inches(math.sqrt((ax - bx) ^ 2 + (az - bz) ^ 2))
+            straight = straight or s
+            local okm, mb, mentry = pcall(Terrain.band_blocked_by_region, a, b, R, BF_MOVE_KINDS)
+            local okl, lb, le = pcall(Terrain.segment_blocked_by_region, a, b, BF_LOE_KINDS)
+            local oko, ob, oe = false, false, nil
+            if Terrain.obscuring_blocks_point then
+                oko, ob, oe = pcall(Terrain.obscuring_blocks_point, a, b, nil)
+            end
+            local move = (okm and mb) and bf_piece_name(mentry) or nil
+            local cut = (okl and lb) and bf_piece_name(le) or nil
+            local obsc = (oko and ob) and bf_piece_name(oe) or nil
+            local txt
+            if not move and not cut and not obsc then
+                txt = "open"
+            elseif move and cut and move == cut then
+                txt = "charges, shots blocked by " .. move
+            else
+                txt = (move and ("charges blocked by " .. move) or "charge line open")
+                    .. ", "
+                    .. (cut and ("shots cut by " .. cut) or obsc and ("shots screened by " .. obsc) or "shots open")
+            end
+            if heavy then
+                local okf, field = pcall(SetupEval.reach_field, ln[1], R)
+                local okd, d = false, nil
+                if okf and type(field) == "table" and field.at then
+                    okd, d = pcall(field.at, bx, bz)
+                end
+                d = okd and tonumber(d) or nil
+                if d then
+                    txt = txt .. string.format(', path %.0f"', d) .. (bf_bent(d, s) and " (bent)" or "")
+                elseif okd then
+                    txt = txt .. ", no path"
+                end
+            end
+            parts[#parts + 1] = ln[1] .. "-" .. ln[2] .. " " .. txt
+        end
+        local out = nil
+        if #parts > 0 then
+            out = string.format('LANES (zone to zone via the centre, %.0f" straight; small-base path): ', straight or 0)
+                .. table.concat(parts, "; ")
+        end
+        slot[ck] = out or false
+        return out
+    end
+
+    ---What the piece being placed does, by its region kinds (the texture variant on the table when it can be read,
+    ---else every variant of the card; a tagged piece's synthetic kind) and its skills: "PIECE: tall parts block moves
+    ---and line of effect, short parts block moves; Obscuring". nil with no piece to place.
+    local function bf_piece_line(pk)
+        local okp, guid, e = pcall(Bot.terrain_piece, pk)
+        if not (okp and guid and type(e) == "table" and e.card_name) then
+            return nil
+        end
+        local cd = CARD_DB and CARD_DB[e.card_name]
+        local tex, tag = nil, nil
+        local obj = getObjectFromGUID and getObjectFromGUID(guid)
+        if obj then
+            pcall(function()
+                local custom = obj.getCustomObject and obj.getCustomObject()
+                tex = custom and (custom.image or custom.image_url) or nil
+            end)
+            pcall(function()
+                if obj.hasTag and obj.hasTag("tall_obstacle") then
+                    tag = "tall"
+                elseif obj.hasTag and obj.hasTag("short_obstacle") then
+                    tag = "short"
+                end
+            end)
+        end
+        local kinds = {}
+        local regions = Terrain and Terrain._lookup_card_regions and Terrain._lookup_card_regions(e.card_name, tex)
+        if regions then
+            for _, rg in ipairs(regions) do
+                kinds[rg.kind or "?"] = true
+            end
+        elseif tag then
+            kinds[tag] = true
+        elseif not tex then
+            -- (no texture read: every variant of the card; with a texture and no regions for it the engine
+            -- registers none, Terrain.register_terrain)
+            for _, var in
+                ipairs(type(cd) == "table" and type(cd.texture_variants) == "table" and cd.texture_variants or {})
+            do
+                for _, rg in ipairs(var.regions or {}) do
+                    kinds[rg.kind or "?"] = true
+                end
+            end
+        end
+        local parts = {}
+        if kinds.tall then
+            parts[#parts + 1] = "tall parts block moves and line of effect"
+        end
+        if kinds.short then
+            parts[#parts + 1] = "short parts block moves"
+        end
+        if #parts == 0 then
+            parts[1] = "no region blocks moves or line of effect"
+        end
+        local sk = {}
+        for _, s in ipairs(type(cd) == "table" and type(cd.skills) == "table" and cd.skills or {}) do
+            local n = type(s) == "table" and s.name or s
+            -- (a card's own-name skill is its title line, not a property)
+            if type(n) == "string" and n ~= e.card_name then
+                local lv = type(s) == "table" and tonumber(s.level) or nil
+                sk[#sk + 1] = n .. ((lv and lv ~= 1) and (" " .. lv) or "")
+            end
+        end
+        return "PIECE: " .. table.concat(parts, ", ") .. ((#sk > 0) and ("; " .. table.concat(sk, ", ")) or "")
+    end
+
+    ---Both decks' SPD and RNG: "SPD fastest/typical, top RNG: you 10/6, RNG 8; enemy 6/6, no RNG". nil
+    ---when neither side has a speed.
+    local function bf_speeds_line(pk)
+        local function rng(v)
+            return (tonumber(v) or 0) > 0 and ("RNG " .. v) or "no RNG"
+        end
+        local parts = {}
+        local mine = AB.deck_speeds(pk, true)
+        if mine then
+            parts[#parts + 1] = string.format("you %d/%d, %s", mine.fast, mine.typical, rng(mine.rng))
+        end
+        local en = AB.deck_speeds(opp_of(pk), false)
+        if en and en.hidden then
+            parts[#parts + 1] = string.format("enemy Seeker %d, %s (list hidden)", en.fast, rng(en.rng))
+        elseif en then
+            parts[#parts + 1] = string.format("enemy %d/%d, %s", en.fast, en.typical, rng(en.rng))
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return "SPD fastest/typical, top RNG: " .. table.concat(parts, "; ")
+    end
+
+    ---S305: the terrain placement prompt's facts block (the lanes, the piece, the decks), at most about 350
+    ---characters. nil when none of the three can be computed.
+    function AB.terrain_facts(pk)
+        local out = {}
+        for _, f in ipairs({ bf_lanes, bf_piece_line, bf_speeds_line }) do
+            local ok, s = pcall(f, pk)
+            if ok and type(s) == "string" and s ~= "" then
+                out[#out + 1] = s
+            end
+        end
+        if #out == 0 then
+            return nil
+        end
+        return table.concat(out, ". ")
+    end
+
+    ---The S299 block for a prompt that is not a bid or corner choice (those carry AB.corner_claims_line inline): the
+    ---placement prompts and the round-1 deploy prompts. nil when there is nothing to say.
+    function AB.board_facts(item, d, opts)
+        if type(item) == "table" and item.kind == "placement" and item.stage ~= "done" then
+            -- S305: a terrain turn (every terrain stage comes before the husks) gets the terrain block; the husk block
+            -- after it is nil in any game (no husk is down yet) and kept for a board that has husks
+            if item.stage ~= "husks" then
+                local t = AB.terrain_facts(item.pk)
+                local h = AB.husk_lanes_line(item.pk)
+                if t and h then
+                    return t .. ". " .. h
+                end
+                return t or h
+            end
+            return AB.husk_lanes_line(item.pk)
+        end
+        local ty = d and d.type
+        if ty == "deploy_select" then
+            return AB.deploy_select_claims(item.pk)
+        elseif ty == "deploy_place" then
+            return AB.deploy_place_claims(item.pk, opts)
+        end
+        return nil
+    end
+
+    -- ---------------------------------------------------------------------------
     -- Round 12c (review9b N19, review9 B16 (5)): placement at any legal point, a spread of the engine's own legal points,
     -- the terrain placed so far, and the seat's OWN cards a piece's skills name (card data only).
     -- ---------------------------------------------------------------------------
@@ -21236,6 +23996,8 @@ do
         liastrum_transmuter = { skill = "Liastrum Transmuter", why = "you defeated an enemy this activation" },
         -- round 13 (review10b U6): Ark of Lamentation's Ark's Vision (effects/legacies.lua _arks_vision_offer)
         arks_vision = { skill = "Ark's Vision", why = "you looked at the top of your deck" },
+        -- S311 (triage6 L6, g001p2: the prompt never named the card): a unit's skill (Epitaph Librarian)
+        deaths_whisper = { skill = "Death's Whisper", why = 'a unit within 6" of your unit with it was defeated' },
     }
     -- round 13 (review10b U6): the prompt's own words where the engine gives none (core.py's ASKED line reads it)
     AB.PROMPT_WORDS = {
@@ -21275,6 +24037,17 @@ do
                     holder = holder or ((c == pl.legacy_card) and ("your Legacy " .. c) or ("your Seeker " .. c))
                 end
             end
+        end
+        if not holder then
+            -- S311 (L6): a unit's skill: the seat's units in play that have it
+            local us = {}
+            for _, uid in ipairs(all_ids_sorted()) do
+                local u = State.units[uid]
+                if u.owner == pk and u.position and EffectRegistry.has_skill(uid, lp.skill) then
+                    us[#us + 1] = AB.code(uid) .. " (" .. tostring(u.card_name) .. ")"
+                end
+            end
+            holder = (#us > 0) and ("your " .. table.concat(us, ", ")) or nil
         end
         local parts = {
             string.upper(lp.skill) .. " (" .. (holder or "yours") .. '): "' .. skill_text_at(lp.skill, 1):gsub(
@@ -21330,7 +24103,8 @@ do
                 -- (FAQ p16, spells.lua rewrite_destiny): the order is the deck's as looked at, not the arrangement
                 .. (
                     (ctx.source == "rewrite_destiny" and #cs > 1)
-                        and " (as they lay when you looked; your Rewrite Destiny arrangement is applied after this reveal)"
+                        -- S317 (triage7 L D5-wording): the arrangement is already chosen; it is applied after
+                        and AB.REWRITE_REVEAL_WORDS
                     or ""
                 )
             -- round 18b (review15c S7): a looked-at non-spell that no longer stands where it was looked at (Rewrite
@@ -21579,9 +24353,12 @@ do
                 .. x
                 .. " echo"
         end
-        local before = AB.pending_net(tgt, dmg)
+        -- S317 (triage7 H9, g022p2 l33: "lands 2 -> 1" before Empower Spell's +1): the pipeline's own reading of the
+        -- damage (a spell's: Empower Spell / Witchcraft after the ward)
+        local po = AB.pending_attack_opts(tgt, tc, nil)
+        local before = AB.pending_net(tgt, dmg, nil, po)
         local after =
-            AB.pending_net(tgt, dmg, { { kind = "resonant_guard", data = { target_id = tgt, spell_count = x } } })
+            AB.pending_net(tgt, dmg, { { kind = "resonant_guard", data = { target_id = tgt, spell_count = x } } }, po)
         return head
             .. "the hit on "
             .. AB.code(tgt)
@@ -21800,6 +24577,12 @@ do
         if p then
             out[#out + 1] = p
         end
+        -- S299: the board facts at this step (placement, round-1 deploy); the bid and corner prompts carry theirs
+        -- below, beside the corner lines
+        local okbf, bf = pcall(AB.board_facts, item, d, opts)
+        if okbf and type(bf) == "string" and bf ~= "" then
+            out[#out + 1] = bf
+        end
         local ty = d and d.type
         if ty == "relic_claim" then
             local cs = AB.claim_sets(ctx)
@@ -21861,6 +24644,28 @@ do
             local okl, line = pcall(AB.ally_skill_misses, ctx)
             if okl and type(line) == "string" then
                 out[#out + 1] = line
+            end
+            -- S314 (triage6 L31, prev: the pick was silent on own units in the splash): Bombardment's "3 damage to each
+            -- other unit within 3"" per target (AB.splash_line's units: effects/skills.lua's own test), own units
+            -- included
+            if ctx.skill_name == "Bombardment" then
+                local per = {}
+                local a = ctx.unit_id or (State.current_activation and State.current_activation.unit_id)
+                for _, vt in ipairs(type(ctx.valid_targets) == "table" and ctx.valid_targets or {}) do
+                    local tid = type(vt) == "table" and (vt.unit_id or vt.id) or vt
+                    if type(tid) == "string" and State.units[tid] and a then
+                        local okb, sl = pcall(AB.splash_line, a, tid, "Bombardment", {})
+                        local who = okb and type(sl) == "string" and sl:match("%): (.*)$") or nil
+                        if who then
+                            per[#per + 1] = AB.code(tid) .. ": " .. who
+                        end
+                    end
+                end
+                if #per > 0 then
+                    out[#out + 1] = 'BOMBARDMENT: on a hit, 3 damage to each other unit within 3" of the target, your '
+                        .. "own units included: "
+                        .. table.concat(per, "; ")
+                end
             end
         end
         if ty == "action_select_spell_target" and type(ctx) == "table" and ctx.card_name == "Dilemma of Fate" then
@@ -21928,10 +24733,19 @@ do
                 -- round 15 (review12b B19): the same bid facts as the initiative prompts (own highest bid card)
                 .. ". "
                 .. AB.bid_facts(item.pk)
+            -- S299: the round-1 claim count per corner, added to the bid facts
+            local okcc, cc = pcall(AB.corner_claims_line, item.pk)
+            if okcc and type(cc) == "string" then
+                out[#out] = out[#out] .. ". " .. cc
+            end
         elseif ty == "setup_bid_choice" then
             out[#out + 1] = "you won the setup bid: deployment_zone = you choose the corner, the enemy gets round-1 "
                 .. "initiative; initiative = you hold round-1 initiative, the enemy chooses the corner. "
                 .. corners_info()
+            local okcc, cc = pcall(AB.corner_claims_line, item.pk)
+            if okcc and type(cc) == "string" then
+                out[#out + 1] = cc
+            end
         elseif ty == "initiative_bid_challenger" or ty == "initiative_bid_holder" then
             local mine = ty == "initiative_bid_challenger"
             out[#out + 1] = 'RULES 4.1: "Highest cost wins. Tie -> the player without initiative wins. Only one player '
@@ -21947,6 +24761,10 @@ do
             end
         elseif ty == "deployment_zone_choice" then
             out[#out + 1] = corners_info()
+            local okcc, cc = pcall(AB.corner_claims_line, item.pk)
+            if okcc and type(cc) == "string" then
+                out[#out + 1] = cc
+            end
         elseif ty == "action_select_spell_target" or ty == "action_select_skill_target" then
             -- round 13 (review10c W3): the caster's damage-ORDER pick (Spells._damage_in_caster_order; FAQ July 2026
             -- p17: "The player who played the spell" decides the order): every listed unit is hit
@@ -22162,7 +24980,8 @@ do
                 end
                 -- S289 (December 2026 FAQ pp27-29): a counter window's context carries no declared targets
                 local on_what = (#tg > 0) and (" on " .. table.concat(tg, ", ")) or ""
-                if ctx.window_type == "spell_play" then
+                if ctx.window_type == "spell_play" and #tg == 0 then
+                    -- (S294 pass 2, group 16, g060p2 / g071p2 / g076p1 / g091p1: said while the context named them)
                     on_what = "; its targets are not shown in this window"
                 end
                 out[#out + 1] = who
@@ -22281,7 +25100,7 @@ do
                     .. " can charge an enemy now, so the engine refuses its end, move, shift, attack and skills until "
                     .. 'it has charged; it accepts a charge, spells (FAQ FRENZIED: "can I play Channels before '
                     .. 'charging? A: Yes."), relic and legacy actions. The engine re-checks before each action: once '
-                    .. "no charge is possible (no enemy in charge reach, or AP below the charge's "
+                    .. "it is engaged, or no charge is possible (no enemy in charge reach, or AP below the charge's "
                     .. tostring(Config and Config.AP_COST_CHARGE or 2)
                     .. "), the duty is gone"
             end
@@ -22342,6 +25161,17 @@ do
                 if not (DECLINE_KINDS[o.kind] or DECLINE_KINDS[lab] or lab:find("^do not ")) then
                     only = false
                 end
+            end
+            local tys = tostring(ty or "")
+            if only and (tys:find("granted_move", 1, true) or tys:find("position") or tys:find("point")) then
+                -- S294 pass 2 (rules check C5, g032p1: "ONLY decline ... no other answer it would accept" at Relentless
+                -- Surge's move, which took a typed point): a point prompt takes a typed point beside the listed row
+                only = false
+                local cap = tonumber(ctx.max_inches or ctx.max_distance)
+                out[#out + 1] = "a typed point answers this prompt ('move X,Z'"
+                    .. (cap and string.format(', up to %s"', AB.num(cap)) or "")
+                    .. ") besides "
+                    .. tostring(opts[1].label)
             end
             if only then
                 local why = nil
@@ -22475,6 +25305,99 @@ do
             .. ": the charge scored a hit -- one extra melee attack now (0 AP, a declared attack) on any enemy listed, "
             .. "or decline (offered once)"
             .. (st ~= "" and ('; "' .. st .. '"') or "")
+    end
+
+    ---S294 (info faults, group 7: the Surge's move was taken with no word on which landing opens an attack): the
+    ---enemies the moved unit can attack from a landing within the Surge's 3" (AB.attack_spot with a 3" move: the
+    ---engine's move and attack checks) that it cannot attack from where it stands, each with one such landing.
+    AB.CHOICE_INFO.relentless_surge = function(_item, d, ctx)
+        local uid = ctx.unit_id or d.unit_id
+        local u = uid and State.units[uid]
+        if not (u and u.position) or (tonumber(spd_of(uid)) or 0) <= 0 then
+            return nil
+        end
+        local okr, r = pcall(Bot._PP.reach, uid)
+        r = (okr and type(r) == "table") and r or {}
+        local ux, uz = xz(u.position)
+        local opens = {}
+        -- S308 (triage5 class 4b, g013p2: "no enemy M1 cannot attack now comes into its reach", then the menu after
+        -- the Surge move offered "charge E4"): the unit keeps its AP after the Surge move, so an enemy it cannot
+        -- attack this activation from where it stands (AB.attack_plan: now, a charge, a move and an attack) that its
+        -- plan after the 3" move can (AB.moved_plan, the exposure's own kept Surge plan) is named too; every enemy is
+        -- checked (the old first-6 cap is gone)
+        local cond = AB.surge_cond()
+        local after = {}
+        for _, eid in ipairs(AB.enemy_ids(u.owner)) do
+            local e = State.units[eid]
+            if e and e.position and not AB.attack_plan(uid, eid) then
+                local okm, mp = pcall(AB.moved_plan, uid, eid, { cond })
+                if okm and type(mp) == "table" and mp.plan then
+                    after[#after + 1] = string.format(
+                        "%s %s %s after the move to (%s,%s)",
+                        AB.code(eid),
+                        tostring(mp.plan.kind),
+                        VIA_TXT[mp.plan.via] or tostring(mp.plan.via),
+                        AB.num2(mp.x),
+                        AB.num2(mp.z)
+                    )
+                end
+            end
+        end
+        for _, eid in ipairs(AB.enemy_ids(u.owner)) do
+            local e = State.units[eid]
+            if e and e.position then
+                local ex, ez = xz(e.position)
+                for _, k in ipairs({
+                    { "melee", (r.can_melee and r.melee) or 0 },
+                    { "ranged", (r.can_shoot and r.rng) or 0 },
+                }) do
+                    if k[2] > 0 and not AB.attack_ok_from(uid, eid, nil, k[1]) then
+                        local okh, hit =
+                            pcall(AB.attack_spot, uid, eid, k[1], k[2], 3, ux, uz, ex, ez, radius(u), radius(e))
+                        if okh and type(hit) == "table" and hit.x then
+                            opens[#opens + 1] =
+                                string.format("%s %s from (%s,%s)", AB.code(eid), k[1], AB.num2(hit.x), AB.num2(hit.z))
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        local tail = (#after > 0)
+                and ("; with its AP after the move it can attack what it cannot this activation without it: " .. table.concat(
+                    after,
+                    "; "
+                ))
+            or ""
+        if #opens == 0 and #after == 0 then
+            return "RELENTLESS SURGE: no enemy "
+                .. AB.code(uid)
+                .. ' cannot attack now comes into its reach with the 3" move, nor by a charge or a move and an attack '
+                .. "after it"
+        end
+        if #opens == 0 then
+            return "RELENTLESS SURGE: no enemy "
+                .. AB.code(uid)
+                .. ' cannot attack now comes into its reach with the 3" move alone'
+                .. tail
+        end
+        return 'RELENTLESS SURGE: the 3" move brings into '
+            .. AB.code(uid)
+            .. "'s attack reach: "
+            .. table.concat(opens, "; ")
+            .. tail
+    end
+
+    ---S308: the Relentless Surge move as a moved-plan condition (AB.moved_plan; the same name, words and cap as the
+    ---enemy exposure's condition, so both read one kept answer) without the "at the activation's start" mark: the
+    ---callers ask about an activation whose Surge is still to come.
+    function AB.surge_cond()
+        return {
+            name = "Relentless Surge",
+            why = "its Legacy: a card discarded as the unit activates",
+            move = true,
+            cap = 3,
+        }
     end
 
     AB.CHOICE_INFO.enforce_balance_discard = function(_item, d, ctx)
@@ -22968,6 +25891,28 @@ do
                             .. ((type(s) == "table" and s.level and s.level ~= 1) and (" " .. s.level) or "")
                     end
                 end
+                -- S317 (triage7 M6, g003p1 l177-178: "gain Nimble, Single Minded" cost the activation its Graft): Single
+                -- Minded's lock (phases.lua Phases.action_gate_refusal: "Single Minded: may only move or attack" for a
+                -- skill, a charge or a shift) on the unit's own skill actions (APSkills.DEFINITIONS)
+                local sm_note = ""
+                local gains_sm = false
+                for _, s in ipairs(sk) do
+                    gains_sm = gains_sm or (s:match("^Single Minded") ~= nil)
+                end
+                local nu = ctx.unit_id and State.units[ctx.unit_id]
+                if gains_sm and nu then
+                    local own = {}
+                    for _, s in ipairs(nu.skills or {}) do
+                        local sn = type(s) == "table" and s.name or s
+                        if type(sn) == "string" and APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[sn] then
+                            own[#own + 1] = sn
+                        end
+                    end
+                    sm_note = " (Single Minded: for the rest of this activation only move or attack actions, no skill,"
+                        .. " charge or shift"
+                        .. ((#own > 0) and ("; " .. table.concat(own, ", ") .. " cannot be used") or "")
+                        .. ")"
+                end
                 out[#out + 1] = {
                     kind = "banish",
                     card = card,
@@ -22975,6 +25920,7 @@ do
                         .. tostring(e.label)
                         .. ": gain "
                         .. ((#sk > 0) and table.concat(sk, ", ") or "no abilities"),
+                    text = (sm_note ~= "") and sm_note:sub(3, -2) or nil,
                     send = { card_name = e.name },
                 }
             end
@@ -22983,7 +25929,11 @@ do
         return out
     end
     AB.CHOICE_INFO.necrophage = function(_item, _d, ctx)
-        return "NECROPHAGE (" .. unit_tag(ctx.unit_id) .. ", activating): " .. AB.skill_text("Necrophage", ctx.unit_id)
+        -- S311 (triage6 L5, g010p2: the INFO cut at "until the end of its"): the whole text
+        return "NECROPHAGE ("
+            .. unit_tag(ctx.unit_id)
+            .. ", activating): "
+            .. AB.skill_text("Necrophage", ctx.unit_id, true)
     end
 
     ---S257: Reaper's Edge against Everlasting Heart (combat.lua Combat.ask_heart_or_reaper): whose card the defeated
@@ -23006,6 +25956,19 @@ do
     ---per option, the way AB.GIVE_UP_LAST orders the giving-up answer of other types (FULL rows keep their own
     ---order, so the ordering is done here, whatever order the context lists them in).
     ---S257: the Reaper's Edge / Everlasting Heart rows say where the card goes from the seat's side.
+    ---S311 (triage6 L4, g002p1: "Jonru's Collector (9/12) | Jonru's Collector (10/12)"): an ability_choice option
+    ---whose key is a unit id, its label with the unit's code first (unless it already starts with it).
+    function AB.unit_key_label(o)
+        local label = tostring(o.label or o.key)
+        if type(o.key) == "string" and State.units[o.key] then
+            local c = AB.code(o.key)
+            if label:sub(1, #c + 1) ~= c .. " " then
+                label = c .. " " .. label
+            end
+        end
+        return label
+    end
+
     FULL.ability_choice = function(d)
         local ctx = d.context or {}
         local out, declines = {}, {}
@@ -23020,7 +25983,7 @@ do
                 end
                 local row = {
                     kind = "choose",
-                    label = tostring(o.label or o.key) .. (o.tooltip and (": " .. tostring(o.tooltip)) or "") .. tail,
+                    label = AB.unit_key_label(o) .. (o.tooltip and (": " .. tostring(o.tooltip)) or "") .. tail,
                     send = o.key,
                 }
                 if o.decline == true then
@@ -23150,9 +26113,9 @@ do
         local fb_label = nil
         for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
             if type(o) == "table" then
-                labels[#labels + 1] = tostring(o.label or o.key)
+                labels[#labels + 1] = AB.unit_key_label(o)
                 if fb ~= nil and o.key == fb then
-                    fb_label = tostring(o.label or o.key)
+                    fb_label = AB.unit_key_label(o)
                 end
             end
         end
@@ -23161,10 +26124,20 @@ do
         if text == nil and ctx.unit_id and State.units[ctx.unit_id] then
             text = AB.skill_text(src, ctx.unit_id)
         end
+        -- S311 (triage6 L4, g000p2 / g002p1: "SALVAGE THE FLESH (M6 ...)" with M4 active): the engine's unit there is
+        -- only the default pick (the most wounded ally); the prompt is the Legacy's, about no one unit
+        local subject = (ctx.source == "Salvage the Flesh") and tostring(ctx.card_name or "your Legacy")
+            or (
+                unit_tag(ctx.unit_id)
+                .. (
+                    (State.current_activation and State.current_activation.unit_id == ctx.unit_id)
+                        and ", activating"
+                    or ""
+                )
+            )
         return string.upper(src)
             .. " ("
-            .. unit_tag(ctx.unit_id)
-            .. ((State.current_activation and State.current_activation.unit_id == ctx.unit_id) and ", activating" or "")
+            .. subject
             .. "): "
             .. tostring(text or "")
             .. ". Choose one: "
@@ -23325,6 +26298,29 @@ do
         if not u then
             return nil
         end
+        -- S294 pass 3 (triage group 23, g026p1 / g031p1: "KNOCKBACK 5 from Brutal Charge" on Thunderous
+        -- Devastation's push): the two raisers of this prompt differ -- registry.lua's Knockback passes the hit's
+        -- `pending_damage` (it pushes before damage); spells.lua's Devastation raiser pushes after the attack, by X =
+        -- the damage that attack dealt, and passes none. Its distance is `max_inches`, not a Knockback level. Read
+        -- only when the spell's push handler is live for this unit (its source id, Spells._effect_base_sid).
+        local devast = false
+        if ctx.pending_damage == nil and type(Events._handlers) == "table" then
+            local pre = "spell:thunderous_devastation:" .. tostring(aid)
+            for _, e in ipairs(Events._handlers.on_attack_resolved or {}) do
+                if type(e) == "table" and type(e.source_id) == "string" and e.source_id:sub(1, #pre) == pre then
+                    devast = true
+                end
+            end
+        end
+        if devast then
+            return "PUSH up to "
+                .. tostring(ctx.max_inches or "?")
+                .. '" of '
+                .. ((ctx.target_id and State.units[ctx.target_id]) and AB.code(ctx.target_id) or "the defender")
+                .. " away from "
+                .. AB.code(aid)
+                .. ", from Thunderous Devastation (X = the damage that attack dealt; not a Knockback)"
+        end
         local okb, base = pcall(EffectRegistry.has_skill, aid, "Knockback")
         base = (okb and tonumber(base)) or 0
         local oke, eff = pcall(EffectRegistry.effective_knockback, aid)
@@ -23423,7 +26419,7 @@ do
             local fact, dstops = AB.cast_deck_fact(d.player_key, n)
             local tr = trig[n]
             out[#out + 1] = {
-                label = "cast " .. n .. " (" .. AB.offer_price(d.player_key, n) .. ")",
+                label = AB.offer_label(d.player_key, n),
                 send = { card_name = n },
                 kind = "swift",
                 card = n,
@@ -24600,6 +27596,11 @@ do
                 act.spells_played_by[owner] = true
             end
         end
+        -- S320 (triage8 H1): a later activation meets no activation-scoped grant (Chimer Improvement's Resistance /
+        -- Berserk 2 end with the activation in progress), the active unit's own included
+        if is_later then
+            undo[#undo + 1] = AB.suspend_activation_grants(true)
+        end
         local list = State.activation_spell_effects
         if is_later and t ~= nil and type(list) == "table" and #list > 0 then
             local kept, hit = {}, false
@@ -24637,10 +27638,298 @@ do
         local ok, pr = pcall(Bot.attack_profile, a, t, kind, skill)
         restore()
         if ok and type(pr) == "table" then
+            pr = AB.view_wraps(a, t, kind, pr, function()
+                local rs = AB.foreign_spell_clear(a, whose, t)
+                local okp, p = pcall(Bot.attack_profile, a, t, kind, skill)
+                rs()
+                return okp and p or nil
+            end)
             -- round 16 (review13d H10): the target, for prof_line's Persist reading
             pr._view_t = t
         end
         return ok and pr or nil
+    end
+
+    ---S317 (triage7 H5): the view-side changes to a Bot.attack_profile result, in one place, so every profile the
+    ---view prints (the plain `profile()`, a charge's AB.charge_profile and through it AB.profile_at, AB.step_gain and
+    ---the odds' "as a charge" row) carries them: a conditional reduction that switches on at half HP (H8,
+    ---AB.with_half_hp; `again` re-reads the profile), Trapjaw Chain's pull (S314 E13) and an armed Thunderous
+    ---Devastation (S314 E1). Returns `pr` or a changed copy.
+    function AB.view_wraps(a, t, kind, pr, again)
+        if type(pr) ~= "table" then
+            return pr
+        end
+        if again then
+            local okl, lo = pcall(AB.with_half_hp, t, pr, again)
+            if okl and type(lo) == "table" then
+                pr = lo
+            end
+        end
+        -- S314 (triage6 E13): Trapjaw Chain's 3 on a ranged hit that pulls the target into engagement
+        local okj, j = pcall(AB.with_trapjaw, a, t, kind, pr)
+        if okj and type(j) == "table" then
+            pr = j
+        end
+        -- S314 (triage6 E1, the view half): an armed Thunderous Devastation on `a` upgrades its next attack
+        local okd, td = pcall(AB.with_devastation, a, pr, t)
+        if okd and type(td) == "table" then
+            pr = td
+        end
+        return pr
+    end
+
+    local HALF_CLASSES = { "crit_hit", "hit", "graze", "crit_graze" }
+
+    ---S317 (triage7 H8, g009p1 l138: "cumulative 84%" on E6 with Helm of Wrath, 36% once it was at 8 hp): a reduction
+    ---of `t` whose condition is the engine's `own_half_hp` (Templates.CARD_SKILL_OVERRIDES: Helm of Wrath's Resistance
+    ---2, "active only when unit's health is lower than or equal than half HP"; Templates.CONDITIONS.own_half_hp:
+    ---health <= floor(max_health / 2), read when the damage is about to be dealt) is off now and on once earlier damage
+    ---has brought it to half. The profile is read again (`again`) with the target's health put at that half, and the
+    ---classes it deals there ride the damage table as `_low` (at or below `_low_hp` health; AB.swing_dmg reads them in
+    ---every several-attack sum). A copy of `pr`, or nil when nothing changes.
+    function AB.with_half_hp(t, pr, again)
+        local tu = State.units[t]
+        if not (tu and type(pr) == "table" and type(pr.dmg) == "table") then
+            return nil
+        end
+        local hp, mx = tonumber(tu.health), tonumber(tu.max_health)
+        if not (hp and mx) then
+            return nil
+        end
+        local half = math.floor(mx / 2)
+        if hp <= half or half <= 0 then
+            return nil
+        end
+        local cond = false
+        local byu = EffectRegistry and EffectRegistry._by_unit and EffectRegistry._by_unit[t] or {}
+        for _, sid in ipairs(byu) do
+            local eff = EffectRegistry._effects and EffectRegistry._effects[sid]
+            if type(eff) == "table" and eff.condition == "own_half_hp" then
+                cond = true
+            end
+        end
+        if not cond then
+            return nil
+        end
+        tu.health = half
+        if Bot.eval_reset then
+            Bot.eval_reset()
+        end
+        local ok, lo = pcall(again)
+        tu.health = hp
+        if Bot.eval_reset then
+            Bot.eval_reset()
+        end
+        if not (ok and type(lo) == "table" and type(lo.dmg) == "table") then
+            return nil
+        end
+        local function with_low(d0, d1)
+            local differs = false
+            local low = {}
+            for _, cls in ipairs(HALF_CLASSES) do
+                low[cls] = tonumber(d1[cls]) or 0
+                if low[cls] ~= (tonumber(d0[cls]) or 0) then
+                    differs = true
+                end
+            end
+            if not differs then
+                return nil
+            end
+            local c = {}
+            for k, v in pairs(d0) do
+                c[k] = v
+            end
+            c._low, c._low_hp = low, half
+            return c
+        end
+        local nd = with_low(pr.dmg, lo.dmg)
+        if not nd then
+            return nil
+        end
+        local c = {}
+        for k, v in pairs(pr) do
+            c[k] = v
+        end
+        c.dmg = nd
+        if type(pr.dmg_next) == "table" and type(lo.dmg_next) == "table" then
+            c.dmg_next = with_low(pr.dmg_next, lo.dmg_next) or pr.dmg_next
+        end
+        c.half_hp = { at = half, dmg = nd._low }
+        return c
+    end
+
+    ---S317 (triage7 H8): the damage swing `s` deals in class `cls` to a target of `hp` health that has already lost
+    ---`total` of it: the half-HP classes (AB.with_half_hp) once its health is at or below their mark.
+    function AB.swing_dmg(s, cls, hp, total)
+        local d = s.dmg or {}
+        local lo = d._low
+        if type(lo) == "table" and ((tonumber(hp) or 0) - (tonumber(total) or 0)) <= (tonumber(d._low_hp) or -1) then
+            return lo[cls] or 0
+        end
+        return d[cls] or 0
+    end
+
+    ---S314 (triage6 E1, g009p2: "kills 5% / Thunderous Devastation: not in the attack model" with the spell already
+    ---cast on the attacker): a live, unused Thunderous Devastation record on `a` (effects/spells.lua: "on an ally's
+    ---next attack: a graze becomes a hit, a hit becomes a critical hit"; FAQ Jul 2026 p24: a critical graze becomes a
+    ---hit) moves the FIRST attack's graze and critical-graze chance to the hit, and its hit chance to the critical
+    ---hit; later swings keep the plain classes (`p_next`). bot.lua's own model is left as it is. A copy, or nil.
+    function AB.with_devastation(a, pr, tid)
+        if type(pr) ~= "table" or type(pr.p) ~= "table" or type(pr.dmg) ~= "table" then
+            return nil
+        end
+        local armed = false
+        for _, r in ipairs(State.activation_spell_effects or {}) do
+            local d = type(r) == "table" and r.data or nil
+            if r.kind == "thunderous_devastation" and d and d.target_id == a and not d.used then
+                armed = true
+            end
+        end
+        local t = State.units[tid or pr._view_t or ""]
+        if not armed then
+            return nil
+        end
+        local p0 = pr.p
+        local c = {}
+        for k, v in pairs(pr) do
+            c[k] = v
+        end
+        local p = {}
+        for k, v in pairs(p0) do
+            p[k] = v
+        end
+        local g, cg, h = tonumber(p0.graze) or 0, tonumber(p0.crit_graze) or 0, tonumber(p0.hit) or 0
+        p.hit = g + cg
+        p.crit_hit = (tonumber(p0.crit_hit) or 0) + h
+        p.graze, p.crit_graze = 0, 0
+        c.p = p
+        c.p_next = pr.p_next or p0
+        local hp = tonumber(t and t.health) or tonumber(pr.hp) or nil
+        if hp then
+            local pk, ed = 0, 0
+            for _, cls in ipairs({ "crit_hit", "hit", "graze", "crit_graze" }) do
+                local dm = tonumber(pr.dmg[cls]) or 0
+                local q = tonumber(p[cls]) or 0
+                if dm >= hp and hp > 0 then
+                    pk = pk + q
+                end
+                ed = ed + q * math.min(dm, hp)
+            end
+            c.p_kill, c.e_dealt = pk, ed
+        end
+        c.devastation = true
+        return c
+    end
+
+    ---S314 (triage6 E13, g011p1: "kill 5%" on hp 3 for a Cabra Mauler with Pull 6 and Trapjaw Chain): Trapjaw Chain
+    ---("Whenever an enemy becomes engaged with this unit by being pulled by it, that enemy suffers 3 damage";
+    ---effects/registry.lua _arm_trapjaw) after Pull (templates.lua: the bearer's ranged hit or critical hit, the
+    ---defender alive, a Heavy enemy ignores it). When `a` bears the chain with Pull N, `t` is an enemy not engaged with
+    ---it now and N inches toward `a` can end within 1" (rim to rim; the straight line is assumed clear), the FIRST
+    ---swing's hit and critical hit classes deal 3 more (after the target's reductions, AB.pending_net); later swings
+    ---keep the plain figures (`dmg_next`: once engaged, a pull does not "become" engaged again). A copy of `pr`, or nil.
+    function AB.with_trapjaw(a, t, kind, pr)
+        if kind ~= "ranged" or type(pr) ~= "table" or type(pr.dmg) ~= "table" then
+            return nil
+        end
+        local u, tu = State.units[a], State.units[t]
+        if not (u and tu and u.position and tu.position) or u.owner == tu.owner then
+            return nil
+        end
+        local chain = false
+        for _, att in ipairs(u.attachments or {}) do
+            chain = chain or ((type(att) == "table" and (att.name or att.card_name) or att) == "Trapjaw Chain")
+        end
+        local n = chain and AB.live_level(a, "Pull") or 0
+        if n <= 0 then
+            return nil
+        end
+        local okh, heavy = pcall(Movement.heavy_ignores, t, u.owner)
+        if okh and heavy then
+            return nil
+        end
+        local oke, eng = pcall(Engagement.is_engaged_with, a, t)
+        if oke and eng then
+            return nil
+        end
+        local d = (inches(u.position, tu.position) or 99) - radius(u) - radius(tu)
+        if d <= 1.0 or d - n > 1.0 then
+            return nil
+        end
+        -- S317 (triage7 H7, g003p1 l185: "cumulative kill 55%" with the pull row saying "moves it only 0.9 ... ends
+        -- engaged with M3: no"): the pull as the engine makes it (templates.lua _do_pull_prompt: the standoff
+        -- base + base + 0.25"; Movement.force_pull: capped at the centre distance less the standoff, then
+        -- Movement.forced_move_stop: the first base or obstacle in the line stops it), and engaged at that stop
+        -- (Movement.is_nearby, as Engagement.update reads it) or no bite
+        do
+            local ux, uz = xz(u.position)
+            local tx, tz = xz(tu.position)
+            local dx, dz = ux - tx, uz - tz
+            local len = math.sqrt(dx * dx + dz * dz)
+            if len < 0.001 then
+                return nil
+            end
+            local standoff = radius(u) + radius(tu) + 0.25
+            local cap = math.min(n, Movement.to_inches(math.max(0, len - Movement.to_tts(standoff))))
+            local oks, st = pcall(Movement.forced_move_stop, t, dx, dz, cap)
+            if not (oks and type(st) == "table" and type(st.stop_pos) == "table") then
+                return nil
+            end
+            local old = tu.position
+            probe_put(tu, { st.stop_pos[1], (old[2] or old.y or 1.1), st.stop_pos[3] })
+            local okn, near = pcall(Movement.is_nearby, a, t)
+            tu.position = old
+            if not (okn and near) then
+                return nil
+            end
+        end
+        local okn, extra = pcall(AB.pending_net, t, 3)
+        extra = (okn and tonumber(extra)) or 3
+        if extra <= 0 then
+            return nil
+        end
+        local hp = tonumber(tu.health) or 0
+        local c = {}
+        for k, v in pairs(pr) do
+            c[k] = v
+        end
+        c.dmg = {}
+        for k, v in pairs(pr.dmg) do
+            c.dmg[k] = v
+        end
+        c.dmg_next = pr.dmg_next or pr.dmg
+        local p = pr.p or {}
+        local pk, ed = tonumber(pr.p_kill) or 0, tonumber(pr.e_dealt) or 0
+        for _, cls in ipairs({ "hit", "crit_hit" }) do
+            local old = tonumber(pr.dmg[cls]) or 0
+            local new = old + extra
+            c.dmg[cls] = new
+            local q = tonumber(p[cls]) or 0
+            if old < hp and new >= hp then
+                pk = pk + q
+            end
+            ed = ed + q * (math.min(new, hp) - math.min(old, hp))
+        end
+        -- S317 (triage7 H8): the half-HP classes take the bite too, through the reductions at that health
+        if type(c.dmg._low) == "table" then
+            local lo = {}
+            for k, v in pairs(c.dmg._low) do
+                lo[k] = v
+            end
+            local h0 = tu.health
+            tu.health = tonumber(c.dmg._low_hp) or h0
+            local okl, xl = pcall(AB.pending_net, t, 3)
+            tu.health = h0
+            xl = (okl and tonumber(xl)) or extra
+            for _, cls in ipairs({ "hit", "crit_hit" }) do
+                lo[cls] = (tonumber(lo[cls]) or 0) + xl
+            end
+            c.dmg._low = lo
+        end
+        c.p_kill = math.min(1, pk)
+        c.e_dealt = ed
+        c.trapjaw = extra
+        return c
     end
 
     ---One attack's odds (Bot.attack_profile: the d20 classes and their damage after the target's reductions): each
@@ -24665,7 +27954,32 @@ do
             (pr._view_t and (tonumber(pr.p_kill) or 0) > 0 and AB.persist_ready(pr._view_t))
                     and ("0% with Persist used (" .. pct(pr.p_kill) .. " if its owner does not use it)")
                 or pct(pr.p_kill)
-        )
+        ) .. AB.prof_tails(pr)
+    end
+
+    ---S314 (triage6 E13, E1): what a view-side profile change added (Trapjaw Chain's pull, Thunderous Devastation).
+    function AB.prof_tails(pr)
+        local t = ""
+        if pr.trapjaw then
+            t = t .. " (hit and crit include +" .. pr.trapjaw .. " Trapjaw Chain on a pull into engagement)"
+        end
+        if pr.devastation then
+            t = t .. " (Thunderous Devastation armed: this attack's grazes count as hits, its hits as critical hits)"
+        end
+        -- S317 (triage7 H8): a reduction that switches on at half HP
+        if type(pr.half_hp) == "table" and type(pr.half_hp.dmg) == "table" then
+            local lo = pr.half_hp.dmg
+            t = t
+                .. string.format(
+                    " (at hp %s or lower its own reduction switches on: hit %s, graze %s, crit %s; the kill figures over"
+                        .. " several attacks read it)",
+                    tostring(pr.half_hp.at),
+                    tostring(lo.hit),
+                    tostring(lo.graze),
+                    tostring(lo.crit_hit)
+                )
+        end
+        return t
     end
 
     local CLASSES = { "crit_hit", "hit", "graze", "crit_graze" }
@@ -24741,7 +28055,7 @@ do
                         local q = pr * (s.p[cls] or 0)
                         if q > 0 then
                             local add, h2 = rend_step(s, cls, h)
-                            local dd = math.max(0, math.min((s.dmg[cls] or 0) + add, hp - total))
+                            local dd = math.max(0, math.min(AB.swing_dmg(s, cls, hp, total) + add, hp - total))
                             dealt = dealt + q * dd
                             if total + dd >= hp then
                                 killed = killed + q
@@ -24765,7 +28079,7 @@ do
                 for _, cls in ipairs(CLASSES) do
                     local q = pr * (s.p[cls] or 0)
                     if q > 0 then
-                        local dd = math.max(0, math.min(s.dmg[cls] or 0, hp - total))
+                        local dd = math.max(0, math.min(AB.swing_dmg(s, cls, hp, total), hp - total))
                         dealt = dealt + q * dd
                         if total + dd >= hp then
                             killed = killed + q
@@ -24808,7 +28122,7 @@ do
                         if q > 0 then
                             local add, h2 = rend_step(s, cls, h)
                             local t2, u2, dead = total, used, false
-                            for _, part in ipairs({ s.dmg[cls] or 0, add }) do
+                            for _, part in ipairs({ AB.swing_dmg(s, cls, hp, total), add }) do
                                 if not dead and part > 0 then
                                     local dd = math.max(0, math.min(part, hp - t2))
                                     if t2 + dd >= hp and u2 == 0 then
@@ -24845,7 +28159,7 @@ do
                 for _, cls in ipairs(CLASSES) do
                     local q = pr * (s.p[cls] or 0)
                     if q > 0 then
-                        local raw = s.dmg[cls] or 0
+                        local raw = AB.swing_dmg(s, cls, hp, total)
                         local dd = math.max(0, math.min(raw, hp - total))
                         if total + dd >= hp and dd > 0 and used == 0 then
                             -- Persist: on 1 health
@@ -24925,7 +28239,7 @@ do
                 for _, cls in ipairs(CLASSES) do
                     local q = pr * (s.p[cls] or 0)
                     if q > 0 then
-                        local dd = math.max(0, math.min(s.dmg[cls] or 0, hp - total))
+                        local dd = math.max(0, math.min(AB.swing_dmg(s, cls, hp, total), hp - total))
                         local u2 = used
                         if (cls == "hit" or cls == "crit_hit") and used < k and total + dd >= hp then
                             dd = math.max(0, math.min(s.dmg.crit_graze or 1, hp - total))
@@ -25145,7 +28459,7 @@ do
                     local add, h2 = rend_step(s, cls, h)
                     local best = nil
                     local st0 = { total = total, pu = pu, fu = fu, au = au, ab = ab }
-                    for _, y in ipairs(instance(st0, (s.dmg[cls] or 0) + add, true, s.relentless)) do
+                    for _, y in ipairs(instance(st0, AB.swing_dmg(s, cls, hp, total) + add, true, s.relentless)) do
                         local v = y.dead and 1 or value(i + 1, y.total, y.pu, y.fu, y.au, y.ab, h2)
                         if not best or v < best then
                             best = v
@@ -25184,7 +28498,10 @@ do
     local function swings_of(pr, n)
         local out = {}
         for i = 1, n do
-            out[#out + 1] = { p = pr.p, dmg = (i == 1) and pr.dmg or (pr.dmg_next or pr.dmg) }
+            out[#out + 1] = {
+                p = (i == 1) and pr.p or (pr.p_next or pr.p),
+                dmg = (i == 1) and pr.dmg or (pr.dmg_next or pr.dmg),
+            }
         end
         return out
     end
@@ -25459,13 +28776,29 @@ do
             return { error = "no attack profile for " .. AB.code(a) .. " on " .. AB.code(t) }
         end
         local now = AB.attack_ok_from(a, t, nil, kind)
+        -- S294 (info faults, group 10: the odds of an attack not legal from here were profiled where the unit stands,
+        -- missing what applies by position at the landing -- Aura of Fear's -2 ACC there): profiled at the attack
+        -- plan's landing (AB.profile_at: the unit put there), the acc from here beside it when it differs
+        local acc_txt = tostring(pr.acc)
+        if not now then
+            local okp, plan = pcall(AB.attack_plan, a, t)
+            if okp and type(plan) == "table" and plan.via ~= "now" and (plan.kind or "melee") == kind then
+                local pr2 = AB.profile_at(a, t, plan)
+                if type(pr2) == "table" and pr2.acc ~= nil then
+                    acc_txt = tostring(pr2.acc)
+                        .. " at the landing"
+                        .. ((pr2.acc ~= pr.acc) and (" (" .. tostring(pr.acc) .. " from here)") or "")
+                    pr = pr2
+                end
+            end
+        end
         lines[#lines + 1] = string.format(
             "%s on %s (%s, %s; acc %s vs def %s, %s hp): %s",
             AB.code(a),
             AB.code(t),
             kind,
             now and "legal now" or "not legal from here",
-            tostring(pr.acc),
+            acc_txt,
             tostring(pr.def),
             tostring(pr.hp),
             prof_line(pr)
@@ -25566,10 +28899,8 @@ do
         -- S292 (C5): a Single Minded unit never charges (December 2026 FAQ)
         local oksm0, sm0 = pcall(AB.single_minded, a)
         if okd and type(dest) == "table" and okme and type(me_) == "table" and me_.valid and not (oksm0 and sm0) then
-            if Bot.eval_reset then
-                Bot.eval_reset()
-            end
-            local okc, cp = pcall(Bot.attack_profile, a, t, "melee", nil, { charging = true })
+            -- S317 (triage7 H5): through AB.charge_profile (Thunderous Devastation armed, a half-HP reduction)
+            local okc, cp = pcall(AB.charge_profile, a, t)
             if okc and cp then
                 lines[#lines + 1] = "  as a charge (2 AP, charge bonuses included): " .. prof_line(cp)
             end
@@ -25923,6 +29254,16 @@ do
             if card and CARD_DB[card] and pk then
                 AB.note_known_top(pk, card, skill)
             end
+            -- S314 (triage6 L3, g019p1: "on top of its deck" after "[OPP] warding_insight -> puts the card it looked
+            -- at on the bottom of its deck"): the public bottom answer of the seat whose known top card it is (Ark's
+            -- Vision resolves first: FAQ Dec ARK OF LAMENTATION)
+            if line:find("^%[OPP%] warding_insight %->") and line:find("bottom", 1, true) then
+                local by = (type(AB.C.log_seat) == "table" and AB.C.log_seat[i]) or holder_of("Warding Insight")
+                local kt = by and AB.known_top[by]
+                if kt then
+                    kt.bottom = true
+                end
+            end
         end
         AB._known_mark = #log
     end
@@ -25992,6 +29333,9 @@ do
                 e = nil
             else
                 local where = drawn and "drawn since (in its hand unless played)" or "on top of its deck"
+                if e.bottom then
+                    where = "put on the bottom of its deck (Warding Insight)"
+                end
                 out[#out + 1] = {
                     card = e.card,
                     text = "ENEMY KNOWN CARD: "
@@ -26221,6 +29565,48 @@ do
         return "; COULD with " .. table.concat(gs, " or ") .. " for " .. table.concat(who, ", ") .. " (in reach now)"
     end
 
+    ---S314 (triage6 E4 / E3, g014p2: "no attack is legal for any of your units this round" beside a Dreadful Command
+    ---that won the game; g005p2: a Graft grant's kill no row knew): the seat's own ways to an attack that the plain
+    ---attack plans do not count, as "X (from)" words: its grants (AB.public_grants: spells in hand, its units'
+    ---skills), its public extenders that grant an attack (AB.public_extenders `attack`: Dreadful Command on the
+    ---Legacy), and each own unit with Graft that can still act this round ("... another ally ... performs an action of
+    ---up to 1AP using the chosen ability or stat", one per AP). nil when none.
+    function AB.attack_grant_words(seat)
+        local w, seen = {}, {}
+        local function put(s)
+            if not seen[s] then
+                seen[s] = true
+                w[#w + 1] = s
+            end
+        end
+        for _, g in ipairs(AB.public_grants(seat)) do
+            put(tostring(g.name) .. " (" .. tostring(g.from) .. ")")
+        end
+        for _, e in ipairs(AB.public_extenders(seat)) do
+            if e.attack then
+                put(
+                    tostring(e.name)
+                        .. " ("
+                        .. tostring(e.from)
+                        .. (AB.EXT_WHEN[e.name] and ("; " .. AB.EXT_WHEN[e.name]) or "")
+                        .. ")"
+                )
+            end
+        end
+        local act = State.current_activation
+        for _, uid in ipairs(all_ids_sorted()) do
+            local u = State.units[uid]
+            if u.owner == seat and u.position and AB.live_level(uid, "Graft") > 0 then
+                local can = (act and act.unit_id == uid) and (tonumber(ap_left()) or 0) >= 1
+                    or (not u.exhausted and not (act and act.unit_id == uid))
+                if can then
+                    put("Graft (" .. AB.code(uid) .. ": an ally's 1-AP action, banishing a unit card)")
+                end
+            end
+        end
+        return (#w > 0) and table.concat(w, ", ") or nil
+    end
+
     ---Public effects of side `pk` that give one of its units an attack (Valorous Command, Adrenaline / Unstoppable
     ---Rush, Battle Cry ...): its known spells (AB.known_spells, within its echo) with a grant_attack / grant_ap_action
     ---effect, and the skills of its units in play whose text grants an attack ("within N inches" of that unit read from
@@ -26228,9 +29614,11 @@ do
     function AB.public_grants(pk)
         local out = {}
         local echo = tonumber((State.players[pk] or {}).echo) or 0
+        -- S311 (triage6 E23): a spell is cast from the hand: none with an empty hand (the count is public)
+        local in_hand = #((State.players[pk] or {}).hand or {}) > 0
         for _, s in ipairs(AB.known_spells(pk)) do
             local eff = tostring(s.def.effect or "")
-            if (eff == "grant_attack" or eff == "grant_ap_action") and s.cost <= echo then
+            if in_hand and (eff == "grant_attack" or eff == "grant_ap_action") and s.cost <= echo then
                 out[#out + 1] = { name = s.name, from = s.from }
             end
         end
@@ -26947,6 +30335,10 @@ do
     AB.DETOUR_MIN = 2.0 -- ... and at least 2" longer than it stops a 'move toward' / 'move to reach' step
     AB.MIN_MOVE = 0.5 -- a paid move shorter than this stops
 
+    -- S311 (E20): a Last Wail unit's free-hit words
+    AB.WAIL_FREE_HIT = "; it is already defeated, acting through its Last Wail: a free hit leaves it at 1 health and it "
+        .. "finishes its action"
+
     ---Round 18 (review15d T1): the free hits an engaged `uid` draws from its engaged enemies before `action` ("move",
     ---"charge", "skill": a skill whose APSkills.DEFINITIONS entry provokes retaliation, "ranged_attack"), by the
     ---engine's own list (Engagement.get_retaliators, AB.leave_hits); refreshed or exhausted alike (rulebook p13: "A
@@ -26986,6 +30378,12 @@ do
         end
         local hp = tonumber(u.health) or 0
         local kill = (#sw > 0) and AB.swings_kill(sw, hp) or 0
+        -- S311 (triage6 E20, g006p2: "LETHAL possible" for a unit acting through its Last Wail): it is defeated
+        -- already; a retaliation never defeats it again (a free hit leaves it at 1 health and it finishes its action)
+        local wail = AB.last_wail_of(uid)
+        if wail then
+            kill = 0
+        end
         local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
         worth = (okw and tonumber(worth)) or 0
         -- S292 (D10): the defeat price by the true owner (AB.entrap_sides)
@@ -27006,10 +30404,8 @@ do
             .. ((#lh == 1) and " gets a free hit" or " each get a free hit")
             .. " before it "
             .. what
-            .. " (rules 6.6, refreshed or exhausted); together kill "
-            .. pct(kill)
-            .. " on hp "
-            .. hp
+            .. " (rules 6.6, refreshed or exhausted)"
+            .. (wail and AB.WAIL_FREE_HIT or ("; together kill " .. pct(kill) .. " on hp " .. hp))
             .. ((kill > 0) and ("; LETHAL possible: its defeat " .. cost) or "")
         return { text = text, kind = "free_hit", kill = kill, codes = lh }
     end
@@ -27115,15 +30511,31 @@ do
         if not (pr and n >= 1) then
             return nil
         end
+        local sw = AB.swings_of(pr, n)
+        -- S317 (triage7 M19, g007p1 l37: "GAIN of this charge: kill 5%" beside GAINS 82% with Fang of the Damned):
+        -- Fang's free attack ("Once during this unit's activation, it may suffer 3 damage to perform a free attack";
+        -- Actions.use_fang: 0 AP, from where the bearer stands), with the plain profile there, as AB._attack_plan
+        -- counts it
+        local fang = false
+        if AB.fang_ready(uid) then
+            probe_put(u, land)
+            local okf, fp = pcall(profile, uid, tid, kind, nil)
+            u.position = old
+            if okf and type(fp) == "table" then
+                sw[#sw + 1] = { p = fp.p_next or fp.p, dmg = fp.dmg_next or fp.dmg }
+                fang = true
+            end
+        end
         local kf = AB.persist_ready(tid) and AB.swings_kill_persist or AB.swings_kill
-        local kill = tonumber((kf(AB.swings_of(pr, n), tonumber(t.health) or 0))) or 0
+        local kill = tonumber((kf(sw, tonumber(t.health) or 0))) or 0
         local dw = AB.defeat_worth(tid) or { worth = 0, loss = 0 }
         local text = string.format(
-            "GAIN of %s: %s %s x%d from the landing, kill %d%%, worth %d",
+            "GAIN of %s: %s %s x%d%s from the landing, kill %d%%, worth %d",
             (o.kind == "charge") and "this charge" or "the attack after this move",
             AB.code(tid),
             kind,
             n,
+            fang and " + Fang of the Damned's free attack (it suffers 3)" or "",
             AB.pct_n(kill),
             dw.worth
         ) .. ((dw.loss > 0) and (", the enemy -" .. AB.floored_loss(t.owner, dw.loss) .. " (carrier)") or "")
@@ -27213,6 +30625,63 @@ do
         return ok and res or nil
     end
 
+    ---S320 (triage8 H6, g012p1 R4: Thundersteps charged a 1-hp Spirit, whose Last Wail action then killed the 4-hp
+    ---Seeker): SKILL_DB "Last Wail" ("Whenever a Spirit ally you own is defeated, before removing it from the
+    ---battlefield, you may have it perform an action that costs up to 2 AP"), on the target's owner's Legacy, for a
+    ---Spirit target: its one action on `uid` standing at `d3` (its attack plan as AB.attack_plan reads it, from where it
+    ---stands: an attack or a charge, one action, so one attack; a move then an attack is two actions). { kill, text } or
+    ---nil.
+    function AB.last_wail_strike(uid, tid, d3)
+        local u, t = State.units[uid], State.units[tid]
+        if not (u and t and u.position and t.position and type(d3) == "table") then
+            return nil
+        end
+        if not (has_subtype(tid, "Spirit") and AB.has_legacy(t.owner, "Last Wail")) then
+            return nil
+        end
+        local old, ex0 = u.position, t.exhausted
+        local rc0, ap0 = AB._rc, AB._ap_memo
+        probe_put(u, { d3[1], (old[2] or old.y or 1.1), d3[3] })
+        t.exhausted = false
+        AB._rc, AB._ap_memo = {}, nil
+        reengage()
+        local ok, res = pcall(function()
+            local plan = AB.attack_plan(tid, uid)
+            if not (plan and (plan.via == "now" or plan.via == "charge")) then
+                return nil
+            end
+            local one = {}
+            for k, v in pairs(plan) do
+                one[k] = v
+            end
+            one.n = 1
+            local pr = AB.profile_at(tid, uid, one)
+            if type(pr) ~= "table" then
+                return nil
+            end
+            local hp = tonumber(u.health) or 0
+            local k = tonumber((AB.swings_kill(AB.swings_of(pr, 1), hp))) or 0
+            return {
+                kill = k,
+                text = string.format(
+                    "if %s is defeated, its Last Wail (a Spirit; its owner's Legacy) may act once before removal: %s %s "
+                        .. "x1%s on %s (hp %d), kill %d%%",
+                    AB.code(tid),
+                    AB.code(tid),
+                    tostring(one.kind),
+                    (one.via == "charge") and " (a charge)" or "",
+                    AB.code(uid),
+                    hp,
+                    AB.pct_n(k)
+                ),
+            }
+        end)
+        u.position, t.exhausted = old, ex0
+        AB._rc, AB._ap_memo = rc0, ap0
+        reengage()
+        return ok and res or nil
+    end
+
     function AB.exposure_stop(uid, d3, enter, o)
         local u = State.units[uid]
         if not (u and d3) then
@@ -27225,6 +30694,27 @@ do
         local gain = (tgt and State.units[tgt]) and AB.step_gain(uid, tgt, d3, o) or nil
         local skip = (gain and gain.kill >= AB.STEP_KILL_SKIP) and tgt or nil
         local land = AB.exposure(uid, d3[1], d3[3], enter)
+        -- S320 (triage8 H6): the dying Spirit's Last Wail strike back, when the step's attack may defeat it
+        local wail = nil
+        if gain and gain.kill > 0 then
+            local okw, wl = pcall(AB.last_wail_strike, uid, tgt, d3)
+            wail = (okw and type(wl) == "table" and wl.kill > 0) and wl or nil
+        end
+        local st = AB._exposure_stop_at(uid, d3, enter, o, gain, skip, land, wail)
+        if not st and wail and wail.kill >= AB.EXPOSURE_STOP_KILL then
+            -- the strike back alone makes the stop (the landing's exposure figure made none)
+            st = {
+                kind = "exposure",
+                text = gain.text .. ". " .. wail.text .. ((land and land.text) and ("; " .. land.text) or ""),
+                wail_kill = wail.kill,
+            }
+        end
+        return st
+    end
+
+    ---AB.exposure_stop's figure-driven stop (its step gain, skip target, landing exposure and Last Wail strike given).
+    function AB._exposure_stop_at(uid, d3, enter, o, gain, skip, land, wail)
+        local u = State.units[uid]
         if not land then
             return nil
         end
@@ -27321,16 +30811,34 @@ do
             text = land.text
                 .. two
                 .. string.format(
-                    " (where it stands now: kill %d%% %s; ",
+                    " (%s: kill %d%% %s; ",
+                    -- S311 (triage6 E9, g020p1 / g005p2): a later leg is judged from the earlier leg's end (the unit
+                    -- put there for the check): that point, not where it stands now
+                    (o and o.from_leg)
+                            and string.format(
+                                "after the earlier move, at (%s,%s)",
+                                AB.num(r1((xz(u.position)))),
+                                AB.num(r1(select(2, xz(u.position))))
+                            )
+                        or "where it stands now",
                     AB.pct_n(kill0),
-                    (part == "now") and "this round" or "next round"
+                    ((part == "now") and "this round" or "next round")
+                        -- S317 (triage7 H2, g004p1 l128: "where it stands now: kill 0% this round" beside an
+                        -- enemy Graft's 95% at that spot): the standing spot's Graft figure, said beside it
+                        .. (
+                            (part == "now" and type(here) == "table" and tonumber(here.graft_kill))
+                                and string.format(", %d%% COULD with Graft", AB.pct_n(tonumber(here.graft_kill)))
+                            or ""
+                        )
                 )
                 .. table.concat(why, "; ")
                 .. ")"
                 .. (extras and ("; " .. extras) or "")
                 .. (gain and (". " .. gain.text) or "")
+                .. (wail and (". " .. wail.text) or "")
                 .. (lw and (". " .. lw) or "")
                 .. (bw and (". " .. bw) or ""),
+            wail_kill = wail and wail.kill or nil,
         }
     end
 
@@ -27378,6 +30886,22 @@ do
                 .. stay
                 .. " at its next activation start if it is still there"
         end
+        -- S311 (triage6 H6c, g000p1 R8 'charge E5' took 3; prev g011p2 lost a 1-hp unit): a charge whose path crosses
+        -- Hazardous terrain (Bot.hazard_cost's move part, along the charge's own route `o.path`) is a stop: a plan step
+        -- that picks the charge never shows the row's WARNING, and core.py's once-a-round Hazardous check is for moves
+        if o.kind == "charge" and enter > 0 and stay <= 0 then
+            local hp = math.floor(tonumber(u.health) or 0)
+            local left = math.max(0, hp - enter)
+            stops[#stops + 1] = code
+                .. "'s charge crosses Hazardous terrain: "
+                .. enter
+                .. " damage as it enters (hp "
+                .. hp
+                .. " -> "
+                .. left
+                .. ((left <= 0) and ": DEFEATED before it attacks" or "")
+                .. ")"
+        end
         if o.kind == "move" and not o.free and o.moved and tonumber(o.moved) < AB.MIN_MOVE then
             stops[#stops + 1] = string.format('%s moves only %.1f" for 1 AP', code, tonumber(o.moved))
         end
@@ -27418,18 +30942,26 @@ do
             ow = okw and w or {}
         end
         local owl = AB.overwatch_lines(ow)
-        if #ow > 0 then
+        -- S317 (triage7 M10, g002p1 l59-60: "1 reaction shot" from a holder with no legal shot): the stop counts only
+        -- the holders the engine finds a shot for (`kind`); the others stay in the Overwatch lines (raised, no shot)
+        local shots = {}
+        for _, x in ipairs(ow) do
+            if x.kind then
+                shots[#shots + 1] = x
+            end
+        end
+        if #shots > 0 then
             local names = {}
-            for _, x in ipairs(ow) do
+            for _, x in ipairs(shots) do
                 names[#names + 1] = AB.code(x.holder)
             end
             stops[#stops + 1] = code
                 .. " ends in the Overwatch reach of "
                 .. table.concat(names, ", ")
                 .. ": "
-                .. #ow
+                .. #shots
                 .. " reaction shot"
-                .. ((#ow == 1) and "" or "s")
+                .. ((#shots == 1) and "" or "s")
                 .. " (one per refreshed holder; see the Overwatch lines)"
         end
         if o.kind == "move" or o.kind == "shift" then
@@ -27611,7 +31143,7 @@ do
                 for _, cls in ipairs(CLASSES) do
                     local q = pr * (s.p[cls] or 0)
                     if q > 0 then
-                        local d = math.max(0, s.dmg[cls] or 0)
+                        local d = math.max(0, AB.swing_dmg(s, cls, hp, tot))
                         local take, u2, ab2 = d, used, ab
                         if d > 0 and not s.relentless and used < per_step and ab < pool then
                             local na = ab + d
@@ -27866,6 +31398,178 @@ do
         end
         return res
     end
+
+    ---S294 pass 2 (group 7, g017p2 / g020p1 / g024p1: the kill plan read each unit's reach from where it stands):
+    ---`uid`'s attack plan on `t` after a Relentless Surge move ("that ally moves up to 3 inches" as it is activated):
+    ---one capped move toward `t` (AB.toward: the engine's move check along its route), the plan judged there (the
+    ---unit put back). { plan, x, z } or nil.
+    function AB.surge_plan(uid, t)
+        local u, tu = State.units[uid], State.units[t]
+        if not (u and tu and u.position and tu.position) then
+            return nil
+        end
+        local tx, tz = xz(tu.position)
+        -- (perf) the end point only, kept per board (TP.toward_point)
+        local w = TP.toward_point(uid, tx, tz, 3, radius(u) + radius(tu) + 0.5)
+        if not (w and w.x and (tonumber(w.moved) or 0) > 0.05) then
+            return nil
+        end
+        local old, rc = u.position, AB._rc
+        probe_put(u, { w.x, old[2] or old.y or 1.1, w.z })
+        reengage()
+        AB._rc = {}
+        local okp, plan = pcall(AB.attack_plan, uid, t)
+        u.position = old
+        reengage()
+        AB._rc = rc
+        if not (okp and type(plan) == "table" and (plan.n or 0) > 0) then
+            return nil
+        end
+        return { plan = plan, x = r1(w.x), z = r1(w.z) }
+    end
+
+    ---S294 pass 2 (group 7): the kill plan's Surge line for `units` (the seat's units that cannot attack `t`), when
+    ---the seat's Legacy has Relentless Surge and it holds a card: each unit not yet activated whose Surge move opens
+    ---an attack on `t`. Not counted in the chance (the discard is the seat's choice). nil when none.
+    function AB.surge_line(seat, units, t)
+        if not (AB.has_legacy(seat, "Relentless Surge") and #hand_of(seat) > 0) then
+            return nil
+        end
+        local act = State.current_activation
+        local parts = {}
+        for _, uid in ipairs(units) do
+            local u = State.units[uid]
+            if u and not u.exhausted and not (act and act.unit_id == uid) then
+                local sp = AB.surge_plan(uid, t)
+                if sp then
+                    parts[#parts + 1] = string.format(
+                        '%s after a 3" move to (%s,%s): %s x%d (%s)',
+                        AB.code(uid),
+                        AB.num(sp.x),
+                        AB.num(sp.z),
+                        tostring(sp.plan.skill or sp.plan.kind),
+                        sp.plan.n,
+                        VIA_TXT[sp.plan.via] or tostring(sp.plan.via)
+                    )
+                end
+            end
+        end
+        if #parts == 0 then
+            return nil
+        end
+        return "  RELENTLESS SURGE (discard a card as it activates; not in the chance above): "
+            .. table.concat(parts, "; ")
+    end
+
+    ---S294 pass 2 (group 8, g099p2 / g103p2 / g113p2 / g114p2 / g116p2: Graft's attack missing from the counts):
+    ---Graft (SKILL_DB: "Banish a unit from your hand or discard pile and choose one of its abilities or stats. If you
+    ---do, another ally you own within 3 inches performs an action of up to 1AP using the chosen ability or stat")
+    ---gives side `pk` one more attack on `t` by an ally within 3" of a grafter (Movement.is_within, as the engine's
+    ---APSkills.graft_ally_ok; exhausted or not), from where that ally stands (one action of up to 1 AP: no move first).
+    ---The grafter must still act (the active unit with 1 AP, or not exhausted) and a unit card must be there to banish:
+    ---the own seat reads its hand and discard; the other seat's discard is public, its hand only by count (`maybe`).
+    ---Each { src, ally, kind, swings, pile, maybe }, the ally's OWN stats (the stat taken from the banished card is
+    ---the seat's choice and not modelled).
+    function AB.graft_attacks(pk, t)
+        local out = {}
+        if not (State.units[t] and APSkills and APSkills.graft_pile_units) then
+            return out
+        end
+        local pl = State.players[pk] or {}
+        local okd, disc = pcall(APSkills.graft_pile_units, pk, "discard")
+        local n_disc = (okd and type(disc) == "table") and #disc or 0
+        local n_hand, maybe = 0, false
+        if pk == me() then
+            local okh, hand = pcall(APSkills.graft_pile_units, pk, "hand")
+            n_hand = (okh and type(hand) == "table") and #hand or 0
+        elseif n_disc == 0 and #(pl.hand or {}) > 0 then
+            maybe = true
+        end
+        if n_disc == 0 and n_hand == 0 and not maybe then
+            return out
+        end
+        local pile = (n_disc > 0 and n_hand > 0) and "hand or discard"
+            or (n_disc > 0 and "discard")
+            or (n_hand > 0 and "hand")
+            or "hand, if it holds a unit card"
+        local act = State.current_activation
+        local range = tonumber(APSkills.GRAFT_RANGE) or 3
+        for _, gid in ipairs(AB.later_ids_sorted()) do
+            local g = State.units[gid]
+            local grafts = g and g.owner == pk and EffectRegistry.has_skill and EffectRegistry.has_skill(gid, "Graft")
+            local acts = grafts
+                and (
+                    (act and act.unit_id == gid and (tonumber(ap_left()) or 0) >= 1)
+                    or (not g.exhausted and not (act and act.unit_id == gid))
+                )
+            if acts then
+                for _, aid in ipairs(all_ids_sorted()) do
+                    local a = State.units[aid]
+                    if aid ~= gid and a.owner == pk and a.position and (tonumber(a.health) or 0) > 0 then
+                        local okw, w = pcall(Movement.is_within, gid, aid, range)
+                        if okw and w == true then
+                            for _, kind in ipairs({ "melee", "ranged" }) do
+                                if AB.attack_ok_from(aid, t, nil, kind) then
+                                    local plan = { kind = kind, via = "now", n = 1 }
+                                    local pr = profile(aid, t, kind, nil, gid)
+                                    local sw = pr and AB.plan_swings(aid, t, plan, pr) or nil
+                                    if type(sw) == "table" and sw[1] then
+                                        out[#out + 1] = {
+                                            src = gid,
+                                            ally = aid,
+                                            kind = kind,
+                                            swings = sw,
+                                            pile = pile,
+                                            maybe = maybe,
+                                        }
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return out
+    end
+
+    ---S294 pass 2 (group 8): the best Graft attack of `ga` (AB.graft_attacks) added to the swings `base` on hp `hp`:
+    ---the words "COULD with Graft: E3 (1 AP, banishing a unit card from its discard) has E1 (within 3" of E3) make one
+    ---more melee attack on M1: together kill X% (E1's own stats)", or nil when none raises the chance.
+    function AB.graft_words(ga, base, hp, t, k0)
+        local best = nil
+        for _, g in ipairs(ga or {}) do
+            local sw = {}
+            for _, s in ipairs(base or {}) do
+                sw[#sw + 1] = s
+            end
+            for _, s in ipairs(g.swings) do
+                sw[#sw + 1] = s
+            end
+            local k = AB.swings_kill(sw, hp)
+            if not best or k > best.k then
+                best = { k = k, g = g }
+            end
+        end
+        if not best or best.k <= (k0 or 0) + 0.005 then
+            return nil
+        end
+        local g = best.g
+        return string.format(
+            'COULD with Graft: %s (1 AP, banishing a unit card from its %s) has %s (within 3" of it) make one more %s '
+                .. "attack on %s: together kill %s (%s's own stats; a stat taken from the banished card may change it)",
+            AB.code(g.src),
+            g.pile,
+            AB.code(g.ally),
+            g.kind,
+            AB.code(t),
+            pct(best.k),
+            AB.code(g.ally)
+        ),
+            best.k
+    end
+
     function AB._kill_plan(t)
         local tu = State.units[t]
         local seat = me()
@@ -28474,9 +32178,11 @@ do
                     end
                 end
             end
+            local gw = AB.attack_grant_words(seat)
             lines[1] = lines[1]
                 .. ": none of your units can attack it this round"
                 .. (best and string.format(' (nearest %s %s")', AB.code(best), AB.num(r1(bd))) or "")
+                .. (gw and ("; not counted: an attack through " .. gw) or "")
         end
         -- round 13 (review10b U3, review10d X5): a relic carrier's defeat, with the owner's own claim at its spot
         if carrier(tu) and not empty then
@@ -28669,6 +32375,11 @@ do
         -- round 16 (review13a E2): Distract, a choice at the table like Protection: the figure if each refreshed holder
         -- (the target or an ally within 1") turns the first lethal hit of the plan into a critical graze
         local conditions = {}
+        -- S314 (triage6 E15, g017p2: `kill_plan all` printed the Persist-used figure alone): the figure if the
+        -- target's owner does not use Persist, as the step line gives it
+        if #order > 0 and order[#order].cum_p then
+            conditions[#conditions + 1] = pct(order[#order].cum) .. " if its owner does not use Persist"
+        end
         local distract_kill = nil
         local dh = (#order > 0) and AB.distract_holders(t) or {}
         if #dh > 0 then
@@ -28776,6 +32487,22 @@ do
         if #cannot > 0 and not empty then
             lines[#lines + 1] = "  cannot attack it this round: " .. table.concat(cannot, "; ")
         end
+        if #remaining > 0 then
+            local oks, sl = pcall(AB.surge_line, seat, remaining, t)
+            if oks and sl then
+                lines[#lines + 1] = sl
+            end
+        end
+        -- S294 pass 2 (group 8, g113p2): Graft's extra attack by an ally within 3" of a grafter
+        do
+            local okg, ga = pcall(AB.graft_attacks, seat, t)
+            local k0 = (#order > 0) and (order[#order].cum or 0) or 0
+            local gw = (okg and type(ga) == "table" and #ga > 0) and AB.graft_words(ga, acc, tu.health or 0, t, k0)
+                or nil
+            if gw then
+                lines[#lines + 1] = "  " .. gw .. " (not in the chance above)"
+            end
+        end
         -- the enemy's shown damage spells reach any of your units wherever they end (any range; its hand is unseen)
         local sp = (not empty) and AB.spell_exposure(opp_of(seat)) or nil
         if sp then
@@ -28806,8 +32533,8 @@ do
                 then
                     -- round 13 (review10c W6): Empower Spell of the unit whose activation casts it (the active one,
                     -- else each unit of yours that has it, named)
-                    local lv, by = AB.empower_now(seat)
-                    local got, _, of = AB.spell_damage_empowered(t, dmg, lv, by)
+                    local lv, by, ename = AB.empower_now(seat)
+                    local got, _, of, if_not = AB.spell_damage_empowered(t, dmg, lv, by, ename)
                     local emp_note = ""
                     if lv == 0 then
                         for _, eu in ipairs(now_ids()) do
@@ -28824,17 +32551,23 @@ do
                         end
                     end
                     local pn = AB.absorber_codes(AB.protection_absorbers(t))
+                    -- S294 (group 6): a Spell Immunity target takes 0 if its owner ignores it
+                    local takes = if_not
+                            and ("takes 0 if its owner ignores it (Spell Immunity; " .. if_not .. " of " .. of .. " if not)")
+                        or ("takes " .. got .. " of " .. of)
                     cards[#cards + 1] = card
                         .. " ("
                         .. cost_of(card)
-                        .. "): takes "
-                        .. got
-                        .. " of "
-                        .. of
+                        .. "): "
+                        .. takes
                         .. (rider and (" (" .. rider .. ")") or "")
                         .. emp_note
                         .. ((#pn > 0) and ("; PROTECTION " .. table.concat(pn, ", ") .. " may absorb it") or "")
-                        .. (AB.spell_immunity_note(t) and "; it has Spell Immunity: it may ignore it" or "")
+                        .. (
+                            (AB.spell_immunity_note(t) and not if_not)
+                                and "; it has Spell Immunity: it may ignore it"
+                            or ""
+                        )
                 elseif playable and def.effect == "apply_frailty" then
                     -- round 18b (review15a J14): the plan's figure with it cast first in one step's activation (the
                     -- active unit's step, else step 1): that step's swings +level on each damage above 0 (Frailty)
@@ -28976,7 +32709,17 @@ do
         local restore = AB.foreign_spell_clear(a, nil, t)
         local ok, cp = pcall(Bot.attack_profile, a, t, "melee", nil, { charging = true })
         restore()
-        return (ok and cp) or profile(a, t, "melee", nil)
+        if ok and type(cp) == "table" then
+            -- S317 (triage7 H5, g012p2 l59: a charge stop's "kill 5%" beside GAINS 75%): the view-side changes
+            -- (Thunderous Devastation armed, a half-HP reduction) as the plain profile has them
+            return AB.view_wraps(a, t, "melee", cp, function()
+                local rs = AB.foreign_spell_clear(a, nil, t)
+                local okp, p = pcall(Bot.attack_profile, a, t, "melee", nil, { charging = true })
+                rs()
+                return okp and p or nil
+            end)
+        end
+        return profile(a, t, "melee", nil)
     end
 
     ---What a grant spell lets its target do, worded as the granted prompt words it (grant_info): an AP grant is ONE
@@ -29012,8 +32755,9 @@ do
         return nil
     end
 
-    ---A skill's text at the unit's level (SKILL_DB levels; the first level when the unit's is not listed).
-    function AB.skill_text(name, uid)
+    ---A skill's text at the unit's level (SKILL_DB levels; the first level when the unit's is not listed). Cut at 150
+    ---characters unless `full` (S311, triage6 L5: an INFO whose meaning is in the tail).
+    function AB.skill_text(name, uid, full)
         local sk = SKILL_DB and SKILL_DB[name]
         if not (sk and type(sk.levels) == "table") then
             return ""
@@ -29027,6 +32771,9 @@ do
         local t = sk.levels[lv or 1]
         if not t then
             t = AB.lowest_level_text(sk.levels)
+        end
+        if full then
+            return tostring(t or "")
         end
         return tostring(t or ""):sub(1, 150)
     end
@@ -30183,6 +33930,65 @@ do
                 end
                 return AB.place_near(uid, idx)
             end
+            if req.op == "check_move" and type(req.from) == "table" then
+                -- S294 (group 1): the move judged from another point (`from` {x, z}: a planned earlier leg's end): the
+                -- unit put there for the check only and put back; the free move is the earlier leg's (`from_leg`)
+                local fx, fz = tonumber(req.from[1]), tonumber(req.from[2])
+                local u = State.units[uid]
+                if not (fx and fz and u and u.position) then
+                    return { error = "no such point" }
+                end
+                local old = u.position
+                local sub = {}
+                for k, v in pairs(req) do
+                    sub[k] = v
+                end
+                sub.from, sub.from_leg, sub.before = nil, true, nil
+                -- S308 (triage5 class 2, g002p1: "move 2 of 2: after this move M3 can no longer deny husk_4" about a
+                -- husk it could never reach this activation): the earlier legs' moves are spent for the check too
+                -- (`before`, default 1: each takes the free move while there is one, else 1 AP), so every reach read
+                -- from there (the deny check's "before") has only the moves really left; the activation put back
+                local act = State.current_activation
+                local act0 = nil
+                if type(act) == "table" and act.unit_id == uid then
+                    act0 = {}
+                    for k, v in pairs(act) do
+                        act0[k] = v
+                    end
+                    for _ = 1, math.max(1, math.floor(tonumber(req.before) or 1)) do
+                        local freed = false
+                        if Actions and Actions.has_free_move and Actions.has_free_move() and Actions.use_free_move then
+                            local okf, f = pcall(Actions.use_free_move)
+                            freed = okf and f == true
+                        end
+                        if not freed then
+                            local apk = (act.ap_remaining ~= nil) and "ap_remaining" or "ap"
+                            act[apk] = math.max(0, (tonumber(act[apk]) or 0) - 1)
+                        end
+                    end
+                end
+                probe_put(u, { fx, old[2] or old.y or 1.1, fz })
+                -- (the reach answers kept for the board as it stands are not this board's: a fresh set for the check)
+                local rc0, memo0 = AB._rc, AB._ap_memo
+                AB._rc, AB._ap_memo = {}, nil
+                reengage()
+                local okq, r = pcall(AB._query_raw or AB.query, sub)
+                u.position = old
+                AB._rc, AB._ap_memo = rc0, memo0
+                if act0 then
+                    for k in pairs(act) do
+                        act[k] = nil
+                    end
+                    for k, v in pairs(act0) do
+                        act[k] = v
+                    end
+                end
+                reengage()
+                if not okq then
+                    error(r, 0)
+                end
+                return r
+            end
             if req.op == "check_move" then
                 local tx, tz = pos_of(req.target)
                 if not tx then
@@ -30215,6 +34021,9 @@ do
                     and Actions.has_free_move()
                 -- a granted move spends the grant, not the unit's AP (no 1-AP tiny-move stop)
                 free = free or (grant ~= nil)
+                if req.from_leg then
+                    free = false -- S294: a later leg of a planned move: the first leg took the free move
+                end
                 if req.shift then
                     okv, v = pcall(Movement.validate_shift, uid, dest)
                     if okv and type(v) == "table" and v.valid then
@@ -30311,6 +34120,8 @@ do
                     moved = tonumber(v.path_inches),
                     target = tgt,
                     free = free,
+                    -- S311 (E9): a later leg judged from the earlier leg's end (the exposure stop's words)
+                    from_leg = req.from_leg or nil,
                     no_free_hit = grant and grant.no_retaliation or nil,
                 })
                 -- S190 (item 11): the plan's next step attacks `tgt`; from the landing an own unit blocks its line
@@ -30366,7 +34177,7 @@ do
                 if not eid then
                     return { error = "no unit " .. tostring(req.target) }
                 end
-                local rp = AB.reach_point(uid, eid)
+                local rp = AB.reach_point(uid, eid, req.kind)
                 -- round 17 (review14c L3): a unit that can shoot and fight gets the RANGED landing when one exists
                 -- that is not engaged (AB.reach_point tries melee first); `req.kind` asks for one kind; the other kind's
                 -- landing rides along (`ranged` / `melee` {x, z, engaged})
@@ -30505,11 +34316,14 @@ do
                 if res.x then
                     -- round 14 (review11a Y2): judged on the route the engine will walk (its move check's witness
                     -- path), not the straight line to the point
-                    res.warning =
-                        AB.landing_warning(uid, { res.x, 1.1, res.z }, AB.engine_path(uid, res.x, res.z), false)
+                    local epath = AB.engine_path(uid, res.x, res.z)
+                    res.warning = AB.landing_warning(uid, { res.x, 1.1, res.z }, epath, false)
                     -- the detour is the route to the GOAL by path against the straight line to it; each later leg of
                     -- 'move toward all' is its own step and is checked when it is sent (check_move)
                     local st, ow = AB.move_stops(uid, { res.x, 1.1, res.z }, {
+                        -- S317 (triage7 M11, g006p2 l86: "14 - 3 as it enters" priced on the straight chord where the
+                        -- route walked dry): Hazardous on the route the engine walks, as the WARNING reads it
+                        path = epath,
                         kind = "move",
                         moved = res.moved,
                         route = res.path_left,
@@ -30563,7 +34377,63 @@ do
                 return res
             end
             if req.all == true then
-                local ta = AB.toward_all(uid, tx, tz, stop, tonumber(req.max))
+                local ta = nil
+                -- S294 (info faults, group 2: HUSKS said "in claim range after 2 moves" by one route and 'move toward
+                -- husk_N all' walked another and ended short): a husk goal follows the husks line's own route
+                -- (AB.husk_reach `via.legs_exact`) when it takes no Hazardous terrain and no Boosting speed
+                local hka = State.husks and State.husks[tostring(req.target or "")]
+                local function husk_route_of(ex)
+                    local moves = AB.moves_left(uid)
+                    local hl = {}
+                    for _, lg in ipairs(ex) do
+                        hl[#hl + 1] = { x = lg.x, z = lg.z, moved = lg.moved }
+                    end
+                    hl[#hl].left = 0
+                    return {
+                        legs = hl,
+                        x = hl[#hl].x,
+                        z = hl[#hl].z,
+                        left = 0,
+                        moves = #hl,
+                        moves_left = math.max(0, (tonumber(moves) or #hl) - #hl),
+                        husk_route = true,
+                    }
+                end
+                local wet_route = nil
+                if hka and not req.max then
+                    local okh, hr = pcall(AB.husk_reach, uid, tostring(req.target))
+                    local v = okh and type(hr) == "table" and hr.could and hr.via or nil
+                    local ex = v and v.legs_exact
+                    if ex and #ex > 0 and not v.hazard and not v.boost then
+                        ta = husk_route_of(ex)
+                    elseif ex and #ex > 0 and v.hazard and not v.boost then
+                        wet_route = v
+                    end
+                end
+                ta = ta or AB.toward_all(uid, tx, tz, stop, tonumber(req.max))
+                -- S308 (triage5 class 3a, g017p2 / g018p1: HUSKS "in claim range after moves: M1 (through Hazardous
+                -- 3)", then the dry walk of 'move toward husk_N all' ended 0.07-0.1" short): a husk goal whose walk
+                -- ends outside claim range takes, in order, each later move by the single move's own search from where
+                -- the one before ends (the single 'move toward' reached where the walk along one route fell short),
+                -- else the husks line's own route through the Hazardous terrain (its first leg's warning says so);
+                -- else it is left short (the reply's `final_claim_rim` says by how much before anything is sent)
+                if hka and hka.position and not req.max and not ta.husk_route and type(ta.legs) == "table" then
+                    local okc, alt = pcall(AB.toward_all_claim, uid, hka, ta, tx, tz, stop)
+                    if okc and type(alt) == "table" then
+                        ta = alt
+                    elseif wet_route then
+                        local fin = ta.legs[#ta.legs]
+                        if fin and AB.claim_rim_of(uid, hka, fin) > 1.001 then
+                            ta = husk_route_of(wet_route.legs_exact)
+                            ta.hazard_route = wet_route.hazard
+                        end
+                    end
+                end
+                -- S314 (triage6 H6a): a wet last landing against a husk goal: a dry one in claim range, if one move gets
+                -- there
+                if hka and hka.position and not req.max and type(ta.legs) == "table" then
+                    pcall(AB.dry_last_leg, uid, hka, ta)
+                end
                 local l1 = ta.legs and ta.legs[1]
                 if l1 then
                     -- the first leg is the one this step sends
@@ -30582,6 +34452,75 @@ do
                     ta.exposure = f.exposure
                     ta.denier_stop = f.denier_stop
                     ta.claim_rim = f.claim_rim
+                    -- S311 (triage6 H6b, g008p2: the walk took the wet husk route, only a WARNING, 3 hp lost): the first
+                    -- leg's Hazardous damage and the hp, as check_move's reply gives them (core.py's once-a-round stop)
+                    local h1 = hazard_of(uid, { l1.x, 1.1, l1.z }, AB.engine_path(uid, l1.x, l1.z))
+                    ta.hazard = (h1 > 0) and h1 or nil
+                    ta.hp = State.units[uid] and State.units[uid].health or nil
+                end
+                -- S294 (info faults, group 1: 1136 'move toward X all' steps, the queued later leg stopped or refused
+                -- in ~17% after the first leg's AP was spent): a last leg under half an inch is dropped, and each later
+                -- leg is judged BEFORE the first is sent, by the typed move's own check (check_move, `from` the leg
+                -- before it) at the point core.py sends (to the ten-thousandth)
+                local lgs = ta.legs
+                local hkf = State.husks and State.husks[tostring(req.target or "")]
+                local function claim_rim_at(p)
+                    local okh, hr = pcall(Endgame.husk_radius, hkf)
+                    local hx, hz = xz(hkf.position)
+                    local dd = Movement.to_inches(math.sqrt((p.x - hx) ^ 2 + (p.z - hz) ^ 2))
+                    return math.max(0, dd - radius(State.units[uid]) - ((okh and tonumber(hr)) or 0.4))
+                end
+                if lgs and #lgs > 1 then
+                    -- (a husk goal keeps a short last move that is what brings it into claim range)
+                    local need = hkf and hkf.position and claim_rim_at(lgs[#lgs - 1]) > 1.001
+                    if (tonumber(lgs[#lgs].moved) or 0) < 0.5 and not need then
+                        lgs[#lgs] = nil
+                        local fin = lgs[#lgs]
+                        ta.x, ta.z, ta.left = fin.x, fin.z, fin.left
+                        ta.moves = #lgs
+                        ta.moves_left = (tonumber(ta.moves_left) or 0) + 1
+                    end
+                    local function r4(v)
+                        return math.floor(v * 10000 + 0.5) / 10000
+                    end
+                    for i = 2, #lgs do
+                        local prev, lg = lgs[i - 1], lgs[i]
+                        lg.x, lg.z = r4(lg.x), r4(lg.z)
+                        local okc, cm = pcall(AB._query_raw or AB.query, {
+                            op = "check_move",
+                            unit = req.unit,
+                            target = { lg.x, lg.z },
+                            from = { prev.x, prev.z },
+                            before = i - 1,
+                            name = goal and tostring(req.target) or nil,
+                        })
+                        lg.check = (okc and type(cm) == "table") and cm
+                            or { valid = false, reason = "the move check failed: " .. tostring(cm) }
+                    end
+                    -- the last landing against a husk goal's claim range (as stops_of's `claim_rim`)
+                    if hkf and hkf.position and #lgs > 1 then
+                        ta.final_claim_rim = claim_rim_at(lgs[#lgs])
+                    end
+                    -- S314 (triage6 H7, g017p1: "ends inside Hazardous 3: 3 now and 3 more when its next activation
+                    -- starts" for a walk whose last move ends outside): the first move's landing is not where the walk
+                    -- ends; "ends inside" is said of the last landing only (its own check's figure)
+                    if #lgs > 1 and type(ta.warning) == "string" then
+                        local w = ta.warning:gsub(";? ?ends inside Hazardous %d+: [^;]*", "")
+                        w = w:gsub("^; ", "")
+                        local lw = lgs[#lgs].check and lgs[#lgs].check.warning
+                        local st, more = tostring(lw or ""):match("ends inside Hazardous (%d+): %d+ now and (%d+) more")
+                        if st then
+                            w = ((w ~= "") and (w .. "; ") or "")
+                                .. string.format(
+                                    "move %d of %d ends inside Hazardous %s: %s more when its next activation starts",
+                                    #lgs,
+                                    #lgs,
+                                    st,
+                                    more
+                                )
+                        end
+                        ta.warning = (w ~= "") and w or nil
+                    end
                 end
                 return ta
             end
@@ -30739,6 +34678,12 @@ do
                     end
                     res.exposed = (#ex > 0) and ex or nil
                 end
+                -- S320 (triage8 M12, the Python half stops on it): a typed point inside a CLOSED POCKET (the listed
+                -- points' own check, AB.pocket_closed), said as the listed points say it
+                local okpc, pc = pcall(AB.pocket_closed, pk, entry.card_name, tx, tz, r)
+                if okpc and pc then
+                    res.pocket = AB.pocket_words(pc)
+                end
                 res.card = entry.card_name
                 -- round 17 (review14b K2): a typed point that closes in own units or the placed unit itself
                 if not res.refused then
@@ -30805,7 +34750,11 @@ do
                     return {
                         name = n,
                         type = "skill",
-                        cost = sk.ap_cost and (sk.ap_cost .. " AP") or nil,
+                        -- S311 (triage6 R19, prev g016p1: "Bombardment (skill, cost 0 AP)", the engine charges 1):
+                        -- an AP skill's cost is the engine's own (APSkills.DEFINITIONS), SKILL_DB's only for a passive
+                        cost = (APSkills and APSkills.DEFINITIONS and APSkills.DEFINITIONS[n] and tonumber(
+                            APSkills.DEFINITIONS[n].ap_cost
+                        ) and (APSkills.DEFINITIONS[n].ap_cost .. " AP")) or (sk.ap_cost and (sk.ap_cost .. " AP")) or nil,
                         text = table.concat(lv, "; "),
                     }
                 end
@@ -30938,6 +34887,17 @@ do
         return out
     end
 
+    ---S311 (triage6 H1): whether AB.husk_deny's list `dn` names a claim nobody opposes ("Ex's claim unopposed"): the
+    ---husk is then claimed whatever the entries deny (one claim is enough), so none of them is a denier of the husk.
+    function AB.claim_unopposed(dn)
+        for _, t in ipairs(type(dn) == "table" and dn or {}) do
+            if tostring(t):find("'s claim unopposed$") then
+                return true
+            end
+        end
+        return false
+    end
+
     ---Round 16 (review13d H5): the stop text for ending `uid`'s activation when it is the LAST own unit still able to
     ---deny an enemy claim this round: an enemy unit can claim the husk now (the HUSKS read: Endgame's claim check),
     ---nobody of the seat denies it as it stands now, and of the seat's deniers by an action (AB.husk_deny: a move, a
@@ -30958,7 +34918,8 @@ do
         local me_code = AB.code(uid)
         local act = State.current_activation
         for _, x in ipairs(hv) do
-            if #(x.theirs or {}) > 0 and x.deny_theirs then
+            -- S311 (triage6 H1): a husk with a claim nobody of the seat opposes is claimed whatever it denies
+            if #(x.theirs or {}) > 0 and x.deny_theirs and not AB.claim_unopposed(x.deny_theirs) then
                 local now, movers, mine = false, {}, false
                 for _, dtext in ipairs(x.deny_theirs) do
                     local code = tostring(dtext):match("^(%S+)")
@@ -31007,7 +34968,8 @@ do
         local function deniers(hv)
             local out = {}
             for _, x in ipairs(hv or {}) do
-                if #(x.theirs or {}) > 0 then
+                -- S311 (triage6 H1, g009p1 / g019p1): a husk with an unopposed claim is not denied as it stands
+                if #(x.theirs or {}) > 0 and not AB.claim_unopposed(x.deny_theirs) then
                     local own, has = 0, false
                     for _, dtext in ipairs(x.deny_theirs or {}) do
                         local c = tostring(dtext):match("^(%S+)")
@@ -31713,8 +35675,12 @@ do
     ---function every cast door prices with) and its parts: the printed cost (an X spell at X = 1), Arcane terrain under
     ---the active caster for a channel, Spell Focus, a free-cast flag; a Catalyst the engine offers at payment is said
     ---after it. Returns price, why (why nil when nothing changes the printed cost).
-    function AB.spell_price(pk, card)
-        local okc, price = pcall(Spells.get_echo_cost, pk, card)
+    ---S294 pass 2: `reaction` (a swift played in response, in a reaction window): priced by the engine's own
+    ---SpellsSwift.reaction_cost when it exists (a free cast's flag names its caster's card, never a counter inside it:
+    ---g055p2 / g049p1 showed Runefold Ward at "(0)").
+    function AB.spell_price(pk, card, reaction)
+        local rc = reaction and SpellsSwift and SpellsSwift.reaction_cost or nil
+        local okc, price = pcall(rc or Spells.get_echo_cost, pk, card)
         if not (okc and type(price) == "number") then
             return nil, nil
         end
@@ -31748,7 +35714,7 @@ do
             cost = cost - 1
             parts[#parts + 1] = "- 1 Spell Focus"
         end
-        local free = act and act._free_next_spell
+        local free = (not rc) and act and act._free_next_spell
         if free == true or free == pk then
             parts = { "free (a free-cast effect this activation)" }
             cost = 0
@@ -31799,7 +35765,7 @@ do
                 local is_spell = cd and (cd.card_type == "channel" or cd.card_type == "swift")
                 local is_cast = o.kind == "spell" or o.kind == "swift" or ty ~= "action_choose_action"
                 if is_spell and is_cast and not (o.kind == "decline" or o.kind == "cancel" or o.kind == "pass") then
-                    local price, why = AB.spell_price(item.pk, o.card)
+                    local price, why = AB.spell_price(item.pk, o.card, ty == "swift_reaction")
                     if price then
                         o.price, o.price_why = price, why
                     end
@@ -32038,10 +36004,46 @@ do
                 and tostring(x.from):find("^seen played")
                 and not AB.all_copies_gone(pk, x.name)
                 and AB.can_pay(pk, x.name)
+                -- S311 (triage6 E23, g017p1: "with Adrenaline Rush (seen played)" with the enemy's hand at 0): a copy can
+                -- be cast only from its hand (the count is public)
+                and #((State.players[pk] or {}).hand or {}) > 0
             then
                 have[x.name] = true
                 out[#out + 1] = { name = x.name, why = "seen played", move = true, ext = x }
             end
+        end
+        -- S317 (triage7 M21, g023p2 R7: a Liastrum Stride banished face up from a revealed bid, another copy on its
+        -- printed list, never reached EXPOSURE "kill 0%", then Stride + two shots killed M2): a free-move spell seen
+        -- only banished whose list says another copy is still to come (AB.known_spells "another copy may come"; the
+        -- public extenders skip banished copies), with the same gates: payable now and a card in its hand
+        if #((State.players[pk] or {}).hand or {}) > 0 and pk ~= me() then
+            local okk2, ks = pcall(AB.known_spells, pk)
+            for _, k in ipairs(okk2 and ks or {}) do
+                local cd = CARD_DB[k.name]
+                if
+                    not have[k.name]
+                    and tostring(k.from):find("^another copy may come")
+                    and cd
+                    and (cd.card_type == "channel" or cd.card_type == "swift")
+                    and AB.text_kind(cd.ability_text) == "move"
+                    and AB.can_pay(pk, k.name)
+                then
+                    have[k.name] = true
+                    out[#out + 1] = { name = k.name, why = k.from, move = true }
+                end
+            end
+        end
+        -- S294 pass 2 (group 7, g042p1): Relentless Surge ("Whenever you activate an ally you own, you may discard a
+        -- card. If you do, that ally moves up to 3 inches."): on its Legacy (public), with a card in its hand (the
+        -- count is public), each of its activations may start with a 3" move. Last, so a full free move wins
+        if AB.has_legacy(pk, "Relentless Surge") and #((State.players[pk] or {}).hand or {}) > 0 then
+            out[#out + 1] = {
+                name = "Relentless Surge",
+                why = "its Legacy: a card discarded as the unit activates",
+                move = true,
+                cap = 3,
+                at_activation = true,
+            }
         end
         return out
     end
@@ -32098,6 +36100,7 @@ do
             tostring(pl.echo),
             #(pl.deck or {}),
             e and tostring(e.card) or "",
+            #(pl.hand or {}) > 0 and "h" or "", -- (S294 pass 2: Relentless Surge needs a card to discard)
         }, ",")
     end
 
@@ -32110,8 +36113,11 @@ do
             return nil
         end
         local c0 = nil
+        local act = State.current_activation
         for _, c in ipairs(conds) do
-            if not c0 and (not c.ext or AB.extender_ok(c.ext, eid)) then
+            -- (S294 pass 2) a move at the activation's start (Relentless Surge) is past for the unit acting now
+            local past = c.at_activation and act and act.unit_id == eid
+            if not c0 and not past and (not c.ext or AB.extender_ok(c.ext, eid)) then
                 c0 = c
             end
         end
@@ -32122,12 +36128,30 @@ do
         local stop = radius(e) + radius(u) + ((rng > 1) and math.max(0.5, rng - 1) or 0.5)
         local dd = inches(e.position, u.position)
         local spd = tonumber(spd_of(eid)) or 0
-        if not dd or spd <= 0 or dd - stop <= 0.05 or dd - stop > 3 * spd + 1 then
+        -- (S294 pass 2) a capped move (Relentless Surge's 3") adds its cap, never a full move
+        local extra = c0.cap and math.min(c0.cap, spd) or spd
+        if not dd or spd <= 0 or dd - stop <= 0.05 or dd - stop > extra + 2 * spd + 1 then
             return nil
         end
+        -- (perf) one answer per decision and exact board: an exposure asks the same moved plan for its "now" and
+        -- "next" parts when nothing differs between them, and each kill step's exposure asks it again (TP.memo)
+        local mk = TP.memo_key("mp", eid, uid, c0.name, c0.why, c0.cap)
+        local hit = TP.memo_get(mk)
+        if hit ~= nil then
+            return hit or nil
+        end
+        local res = AB._moved_plan_at(eid, uid, c0, stop)
+        TP.memo_put(mk, res or false)
+        return res
+    end
+
+    ---AB.moved_plan's search, its condition `c0` and stop distance chosen.
+    function AB._moved_plan_at(eid, uid, c0, stop)
+        local e, u = State.units[eid], State.units[uid]
         local tx, tz = xz(u.position)
-        local okt, t = pcall(AB.toward, eid, tx, tz, nil, stop, { wet_ok = true })
-        if not (okt and type(t) == "table" and t.x) then
+        -- (perf) the end point only, kept per board (TP.toward_point)
+        local t = TP.toward_point(eid, tx, tz, c0.cap, stop, { wet_ok = true })
+        if not (t and t.x) then
             return nil
         end
         local old = e.position
@@ -32260,10 +36284,15 @@ do
     ---relic carrier or the Seeker the price of its defeat. Also the exposure itself.
     function AB.kill_step_exposure(uid, p, exposed, enter)
         local land
+        -- S311 (triage6 E6, g002p2: Shielded 2 kept on for a step's unit): the step activates it, so it is exhausted
+        -- for the rest of this round (the active unit already is)
+        local act = State.current_activation
+        local u0 = State.units[uid]
+        local acts = (u0 and not u0.exhausted and not (act and act.unit_id == uid)) or nil
         if p.via ~= "now" and p.x then
-            land = AB.exposure(uid, p.x, p.z, enter)
+            land = AB.exposure(uid, p.x, p.z, enter, nil, acts)
         else
-            land = AB.exposure(uid)
+            land = AB.exposure(uid, nil, nil, nil, nil, acts)
         end
         local reach = (#exposed > 0) and table.concat(exposed, ", ") or nil
         local s = reach or ((land and land["next"]) and "none this round" or "none")
@@ -32847,6 +36876,9 @@ do
         if type(list) ~= "table" or #list == 0 then
             return function() end
         end
+        -- S320 (triage8 H1, g004p2 R8: EXPOSURE "kill 96%" read as 1% with the active unit's own Chimer Resistance): the
+        -- activation-scoped grants too (the records' builders only ungrant them at on_activation_end), every unit's
+        local undo_grants = AB.suspend_activation_grants(true)
         local saved_ev, saved_src = {}, {}
         for _, rec in ipairs(list) do
             local sid = type(rec) == "table" and rec.sid or nil
@@ -32893,6 +36925,7 @@ do
                 end
             end
             State.activation_spell_effects = list
+            undo_grants()
         end
     end
 
@@ -32919,7 +36952,10 @@ do
         return res
     end
 
-    function AB.exposure(uid, x, z, loss, skip)
+    ---S311 (triage6 E6): `acts` (optional): the unit activates before this round's later attacks on it (a kill-plan
+    ---step's unit): it is read exhausted for the rest of this round (Shielded: "while this unit is refreshed") and
+    ---refreshed for the next activations (the Refresh comes first).
+    function AB.exposure(uid, x, z, loss, skip, acts)
         local u = State.units[uid]
         if not (u and u.position and (tonumber(u.health) or 0) > 0) then
             return nil
@@ -32939,6 +36975,7 @@ do
             .. "|"
             .. AB.exposure_cond_key(opp_of(u.owner))
             .. (skip and ("|-" .. tostring(skip)) or "")
+            .. (acts and "|A" or "")
         local hit = AB._exp_cache.v[ck]
         if hit ~= nil then
             return hit or nil
@@ -32950,6 +36987,7 @@ do
         local rc0, memo0, act0 = AB._rc, AB._ap_memo, State.current_activation
         AB._ap_memo = nil
         local ex_saved = {}
+        local ex_self = u.exhausted
         local ok, res = pcall(function()
             reengage()
             local hp = math.max(0, (tonumber(u.health) or 0) - loss)
@@ -33021,9 +37059,29 @@ do
                 -- S189 (item 4a): the enemy the step attacks and likely defeats is left out (MoonSharp has no goto)
                 if eid ~= skip then
                     AB._rc = {}
-                    local plan = AB.attack_plan(eid, uid)
-                    if plan then
-                        add("now", eid, plan)
+                    -- S294 pass 2 (rules check C6, g028p1: Brutal Outburst's "+3 ACC during this activation" on E2,
+                    -- cast in Red's activation, counted in E2's own later attacks): an enemy not acting now attacks in
+                    -- its own later activation, after every activation effect of this one has ended
+                    local later_act = not (act0 and act0.unit_id == eid)
+                    local undo0 = later_act and AB.activation_effects_off() or nil
+                    if acts then
+                        u.exhausted = true
+                    end
+                    local okadd0, aerr0 = pcall(function()
+                        local plan = AB.attack_plan(eid, uid)
+                        if plan then
+                            add("now", eid, plan)
+                        end
+                    end)
+                    if acts then
+                        u.exhausted = false
+                    end
+                    if undo0 then
+                        undo0()
+                        AB._rc = {}
+                    end
+                    if not okadd0 then
+                        error(aerr0, 0)
                     end
                     if #moves_c > 0 then
                         moved.now[eid] = AB.moved_plan(eid, uid, moves_c)
@@ -33062,7 +37120,18 @@ do
                     end
                 end
             end
-            if parts.now.n == 0 and parts.next.n == 0 then
+            -- S320 (triage8 H4, g014p1 l52: E1, still to activate this round, surged and charged; its Relentless Surge
+            -- row was in "next round" only, as no enemy could attack without a move "now"): a part with no plain
+            -- attack still stands when a move condition gives an enemy one there
+            local function moved_any(k)
+                for _, m in pairs(moved[k] or {}) do
+                    if type(m) == "table" and m.plan and (m.plan.n or 0) > 0 then
+                        return true
+                    end
+                end
+                return false
+            end
+            if parts.now.n == 0 and parts.next.n == 0 and not moved_any("now") and not moved_any("next") then
                 return false
             end
             local out = { unit = AB.code(uid), hp = hp, loss = (loss > 0) and loss or nil, no_next_round = end_r }
@@ -33070,11 +37139,59 @@ do
             local texts, bodies = {}, {}
             local hp_words = (loss > 0) and string.format("hp %d (%d - %d as it enters Hazardous)", hp, hp + loss, loss)
                 or ("hp " .. hp)
+            -- S311 (triage6 E2, g012p2: "together kill 100%" beside a Martyr's Vexillum bearer that absorbed every
+            -- hit): the unit's absorbers (AB.protection_absorbers: Protection, Martyr's Vexillum) as the kill plan
+            -- counts them (AB.swings_kill_defended: each enemy's attacks its own step, every absorbable hit absorbed
+            -- while the pooled health lasts, the case the enemy controls); the figure with none absorbed beside it
+            local oka, abs = pcall(AB.protection_absorbers, uid)
+            abs = (oka and type(abs) == "table") and abs or {}
+            local function absorbed_kill(k, p)
+                local per, left = 0, 0
+                for _, a in ipairs(abs) do
+                    per = per + (tonumber(a.level) or 0)
+                    left = left + (tonumber(a.left) or tonumber(a.level) or 0)
+                end
+                local sw2, nowx = {}, nil
+                for i, pe in ipairs(p.per or {}) do
+                    for _, sv in ipairs(pe.sw or {}) do
+                        local c = {}
+                        for kk, vv in pairs(sv) do
+                            c[kk] = vv
+                        end
+                        c.step = i
+                        sw2[#sw2 + 1] = c
+                    end
+                    if k == "now" and act0 and act0.unit_id == pe.eid then
+                        nowx = { step = i, per = left }
+                    end
+                end
+                return AB.swings_kill_defended(sw2, hp, { per = per, pool = AB.absorber_pool(abs), now = nowx })
+            end
             for _, k in ipairs({ "now", "next" }) do
                 local p = parts[k]
                 if p.n > 0 then
                     local killed = (hp <= 0) and 1 or AB.swings_kill(p.sw, hp)
+                    local free_kill = nil
+                    if #abs > 0 and hp > 0 then
+                        local okk, ka = pcall(absorbed_kill, k, p)
+                        if okk and tonumber(ka) then
+                            free_kill, killed = killed, tonumber(ka)
+                        end
+                    end
                     out[k] = { attacks = p.n, mean = r1(p.mean), kill = r1(killed), pkill = killed, by = p.by }
+                    out[k].kill_unabsorbed = free_kill and r1(free_kill) or nil
+                    local abs_w = nil
+                    if free_kill then
+                        local names = {}
+                        for _, a in ipairs(abs) do
+                            names[#names + 1] = AB.absorber_words(a)
+                        end
+                        abs_w = string.format(
+                            " while %s may absorb (%d%% if none absorbs)",
+                            table.concat(names, ", "),
+                            AB.pct_n(free_kill)
+                        )
+                    end
                     bodies[k] = table.concat(p.by, ", ")
                         .. string.format(
                             " = %d attack%s, mean %s dmg on %s, together kill %d%%",
@@ -33084,12 +37201,25 @@ do
                             hp_words,
                             AB.pct_n(killed)
                         )
+                        .. (abs_w or "")
                     -- round 18b: each condition's own figure, said beside the part (never folded in)
                     local ct = AB.exposure_cond_text(uid, hp, p, moved[k], conds, out[k])
                     if ct then
                         bodies[k] = bodies[k] .. "; " .. ct
                     end
+                elseif moved_any(k) then
+                    -- S320 (triage8 H4): no plain attack in this part, but a move condition gives one
+                    out[k] = { attacks = 0, mean = 0, kill = 0, pkill = 0, by = {} }
+                    local ct = AB.exposure_cond_text(uid, hp, p, moved[k], conds, out[k])
+                    if ct then
+                        bodies[k] = "no attack without a move; " .. ct
+                    else
+                        out[k] = nil
+                    end
                 end
+            end
+            if not out.now and not out["next"] then
+                return false
             end
             if bodies.now and bodies.now == bodies["next"] then
                 -- S273 (triage #6): the same figures for each part alone, never the two added ("each of"; the old words
@@ -33107,6 +37237,21 @@ do
                 texts[#texts + 1] = "(no next round: the R"
                     .. end_r
                     .. " Refresh ends the game, so the next activations' part is not played)"
+            end
+            -- S294 pass 2 (group 8, g099p2 / g114p2 / g116p2): the enemy's Graft this round (one more attack by an
+            -- ally within 3" of a grafter that can still act), its own figure beside the part, never folded in
+            do
+                local okg, ga = pcall(AB.graft_attacks, opp_of(u.owner), uid)
+                local gw, gk = nil, nil
+                if okg and type(ga) == "table" and #ga > 0 then
+                    gw, gk = AB.graft_words(ga, parts.now.sw, hp, uid, out.now and out.now.pkill or 0)
+                end
+                if gw then
+                    texts[#texts + 1] = gw
+                    out.graft = gw
+                    -- S317 (triage7 H2): its figure, for a stop that quotes this spot's kill this round
+                    out.graft_kill = gk
+                end
             end
             -- what its defeat costs
             local okw, worth = pcall(Combat.defeat_mastery, u.card_name)
@@ -33226,7 +37371,17 @@ do
             end
             out.worth = worth
             out.cost = table.concat(cost, ", ")
-            out.defeatable = ((out.now and out.now.mean >= hp) or (out.next and out.next.mean >= hp)) or nil
+            -- S311 (triage6 P4, g000p1 R8: the end stop fired in the last round on the next part): with no next round
+            -- (the next Refresh ends the game) only this round's part counts
+            -- S311 (E2): with absorbers the mean is no reach (an absorbed hit never lands): the part counts when its
+            -- absorbed kill is even odds or more
+            local function reaches(part)
+                if not (part and part.mean >= hp) then
+                    return false
+                end
+                return part.kill_unabsorbed == nil or (tonumber(part.pkill) or 0) >= 0.5
+            end
+            out.defeatable = (reaches(out.now) or (not end_r and reaches(out.next))) or nil
             -- S270: what the kill figure is, in one clause (the same enemies may be listed on other units too)
             local NEXT_WORDS = "; 'their next activations' = next round, if it still stands there, not this round"
             local cav = AB.extra_attack_caveat(opp_of(u.owner))
@@ -33259,6 +37414,7 @@ do
         for eid, v in pairs(ex_saved) do
             State.units[eid].exhausted = v
         end
+        u.exhausted = ex_self
         u.position = old
         reengage()
         AB._rc, AB._ap_memo = rc0, memo0
@@ -33419,7 +37575,7 @@ do
         end
         if self_closed then
             res.closes_self = true
-            parts[#parts + 1] = "the placed unit itself would have no legal move from here"
+            parts[#parts + 1] = AB.SELF_CLOSED_WORDS
         end
         res.closes_text = (#parts > 0) and table.concat(parts, "; ") or nil
     end
@@ -33508,6 +37664,103 @@ do
         return out, self_closed, self_unchecked
     end
 
+    ---S294 (info faults, group 3: Ambush / deploy points inside the small Deathshroud Mire listed with no warning, or
+    ---"not checked (budget spent)"; the unit then never left it): the terrain piece (State.terrain_pieces) whose circle
+    ---holds (px, pz), else nil, with its index.
+    function AB.piece_at(px, pz)
+        for i, tp in ipairs(State.terrain_pieces or {}) do
+            local cx, cz = xz(type(tp) == "table" and tp.position)
+            if cx then
+                local rr = Movement.to_inches(tonumber(tp.radius) or Movement.to_tts(3))
+                local dd = inches({ px, 1.1, pz }, { cx, 1.1, cz })
+                if dd and dd < rr then
+                    return tp, i
+                end
+            end
+        end
+        return nil
+    end
+
+    ---S294 / S299: run `fn` with the temporary probe base `unit` in State.units under the private id `pid` (an id no
+    ---activation can name), and take it off after `fn` -- also when `fn` throws (the error is raised again). One removal
+    ---site for every route probe (AB.pocket_closed, AB.deploy_place_claims): the probe is never the active unit, so the
+    ---teardown is a no-op; it is called anyway so every State.units removal keeps one shape (s45 fence).
+    function AB.with_probe(pid, unit, fn)
+        State.units[pid] = unit
+        local ok, res = pcall(fn)
+        State.end_activation_if_active(pid, State.units[pid])
+        State.units[pid] = nil
+        if not ok then
+            error(res, 0)
+        end
+        return res
+    end
+
+    ---S294: is the terrain piece holding (px, pz) a CLOSED POCKET for staged card `card` of seat `pk` (base radius
+    ---`r`): from that point, a probe of the card (its SPD) finds no route (AB.route) to any of 8 points just outside the
+    ---piece within 2 moves. Kept per board, piece, card and radius (the board rarely changes in setup): the first point
+    ---asked about in a piece answers for the piece. Returns the piece's name when closed, else nil.
+    function AB.pocket_closed(pk, card, px, pz, r)
+        local tp, ti = AB.piece_at(px, pz)
+        if not tp then
+            return nil
+        end
+        local okm, ms = pcall(Bridge._map_card_stats, CARD_DB[card] or {})
+        local spd = (okm and type(ms) == "table" and tonumber(ms.spd)) or 0
+        if spd <= 0 then
+            return nil
+        end
+        r = tonumber(r) or 0.75
+        local key = board_key(pk)
+        -- (S294 pass 2: kept inside the deploy leave cache -- same board key, same lifetime -- so the view adds no
+        -- root field the snapshot has no rule for: s178_r4 EB1)
+        if not (AB._leave_cache and AB._leave_cache.key == key) then
+            AB._leave_cache = { key = key, can = {} }
+        end
+        local pocket = AB._leave_cache.pocket or {}
+        AB._leave_cache.pocket = pocket
+        local ck = string.format("%d|%s|%.2f", ti, tostring(card), r)
+        local hit = pocket[ck]
+        if hit == nil then
+            local cx, cz = xz(tp.position)
+            local rr = Movement.to_inches(tonumber(tp.radius) or Movement.to_tts(3))
+            local pid = "__ab_pocket_probe"
+            local open = AB.with_probe(pid, {
+                unit_id = pid,
+                owner = pk,
+                card_name = card,
+                position = { px, 1.1, pz },
+                base_radius = r,
+                health = 1,
+                max_health = 1,
+                stats = ms,
+            }, function()
+                local out_r = Movement.to_tts(rr + r + 0.5)
+                for k = 0, 7 do
+                    local a = 2 * math.pi * k / 8
+                    local route = AB.route(pid, cx + math.cos(a) * out_r, cz + math.sin(a) * out_r, 0, {
+                        bound = 2 * spd + 0.05,
+                    })
+                    if route and (tonumber(route.len) or 99) <= 2 * spd + 0.05 then
+                        return true
+                    end
+                end
+                return false
+            end)
+            hit = false
+            if not open then
+                hit = tostring(tp.card_name ~= "" and tp.card_name or "this terrain piece")
+            end
+            pocket[ck] = hit
+        end
+        return hit or nil
+    end
+
+    ---S294: the words for a CLOSED POCKET point (AB.pocket_closed).
+    function AB.pocket_words(name)
+        return "CLOSED POCKET: no way out of " .. tostring(name) .. " within 2 moves from here"
+    end
+
     ---Round 16b (review13d H14): for an Ambush card of seat `pk` at the staging step, where it may deploy inside
     ---Concealing terrain (rules: "Ambush: Can deploy on concealing terrain ... Cannot deploy partially inside"; FAQ p18:
     ---engaged allowed): per Concealing piece the points the deploy door accepts now (AB.place_ok_entry, the same grid
@@ -33554,8 +37807,10 @@ do
                             best, bd = eid, dd - radius(e)
                         end
                     end
+                    -- S294 (group 3): a piece a unit placed inside cannot leave within 2 moves
+                    local okpc, pc = pcall(AB.pocket_closed, pk, card, first[1], first[2], br)
                     parts[#parts + 1] = string.format(
-                        "%s: %d of 17 points checked legal now, e.g. (%s,%s)%s",
+                        "%s: %d of 17 points checked legal now, e.g. (%s,%s)%s%s",
                         nm,
                         n,
                         AB.num(r1(first[1])),
@@ -33566,7 +37821,8 @@ do
                                     AB.code(best),
                                     AB.num(r1(math.max(0, bd - br)))
                                 )
-                            or ""
+                            or "",
+                        (okpc and pc) and ("; " .. AB.pocket_words(pc)) or ""
                     )
                 else
                     parts[#parts + 1] = nm .. ": no legal point now"
@@ -33722,7 +37978,18 @@ do
         local need = tonumber(me_r.need)
         -- round 18b (review15b R5): a side already ahead at the shared short Refresh (its need there 0) has only the
         -- need to the win total; the old floor of 1 made every defeat "meet the race need (1)"
-        if type(me_r.decided_at) == "table" and (tonumber(me_r.decided_at.need) or 0) > 0 then
+        -- S320 (triage8 M5c, g011p1 / g022p1: "its defeat alone meets your race need (1)" while RACE says needs 40):
+        -- the shared deck-end need only when that Refresh is near (within 2 rounds: core.py / game_plan
+        -- DECK_END_NEAR), and named as the deck end's
+        local need_at = nil
+        if
+            type(me_r.decided_at) == "table"
+            and (tonumber(me_r.decided_at.need) or 0) > 0
+            and (tonumber(me_r.decided_at.round) or math.huge) - (tonumber(State.round) or 1) <= 2
+        then
+            if tonumber(me_r.decided_at.need) < (need or math.huge) then
+                need_at = tonumber(me_r.decided_at.round)
+            end
             need = math.min(need or math.huge, tonumber(me_r.decided_at.need))
         end
         -- round 18b (review15b R5 / M10): the caster's Empower Spell on the damage (the active unit's, as the target
@@ -33736,7 +38003,13 @@ do
                 local cand = {}
                 for _, it in ipairs(items) do
                     if legal[it.card][tid] then
-                        local got = AB.spell_damage_empowered(tid, it.dmg, emp_lv, emp_by)
+                        -- S311 (triage6 E10a, g018p1: "Liastrum Discharge 2" after a hit on it this activation): the
+                        -- card's own rider for this target now (AB.spell_dmg_for)
+                        local base = it.dmg
+                        if not it.area then
+                            base = AB.spell_dmg_for(it.def, tid) or it.dmg
+                        end
+                        local got = AB.spell_damage_empowered(tid, base, emp_lv, emp_by)
                         if got > 0 then
                             cand[#cand + 1] = { it = it, d = got }
                         end
@@ -33842,6 +38115,33 @@ do
             if area_hit then
                 tags[#tags + 1] = "Death's Call hits every non-Fallen unit, yours too"
             end
+            -- S311 (triage6 E10b, g018p1 / g023p1: "(1 short)" between activations with an Empower Spell unit still to
+            -- activate): its +N per spell cast in its own activation (one channel there, two with Dual Spell)
+            if emp_lv == 0 then
+                local eu, el = nil, 0
+                for _, uid in ipairs(ids) do
+                    local u = State.units[uid]
+                    if u and u.owner == seat and u.position and not u.exhausted then
+                        local lv = live_level(uid, "Empower Spell")
+                        if lv > el then
+                            eu, el = uid, lv
+                        end
+                    end
+                end
+                if eu then
+                    local okd, dual = pcall(EffectRegistry.has_skill, eu, "Dual Spell")
+                    local n_in = math.min(nch, (okd and dual) and 2 or 1) + (#steps - nch)
+                    local more = r.best.t + el * n_in
+                    tags[#tags + 1] = string.format(
+                        "+%d per spell cast in %s's activation (Empower Spell; %d of these there: %d%s)",
+                        el,
+                        AB.code(eu),
+                        n_in,
+                        more,
+                        (not r.kill and more >= r.hp) and ", a kill" or ""
+                    )
+                end
+            end
             local text = string.format(
                 "%s (hp %d, worth %d): %s = %d%s; %d of your %d echo at printed prices; %d channel%s (one per "
                     .. "activation: %d left this round)%s",
@@ -33856,7 +38156,13 @@ do
                 nch,
                 (nch == 1) and "" or "s",
                 chan,
-                r.decides and string.format("; its defeat alone meets your race need (%d)", need) or ""
+                r.decides
+                        and (need_at and string.format(
+                            "; its defeat alone meets your race need at the R%d Refresh (%d)",
+                            need_at,
+                            need
+                        ) or string.format("; its defeat alone meets your race need (%d)", need))
+                    or ""
             ) .. ((#tags > 0) and ("; " .. table.concat(tags, "; ")) or "")
             out[#out + 1] = {
                 target = AB.code(r.tid),
@@ -35723,7 +40029,8 @@ do
         -- a bid card is banished face up once both bids are shown: public from here on (rules: the bid reveal)
         AV.journal_note(p.player_key, "result", tostring(p.player_key) .. " bid " .. p.card_name .. " (revealed)")
         local list = AV.bids and AV.bids[p.player_key]
-        if list then
+        -- S294 (group 12): the Events.fire hook (install_claim_log) already recorded this very event, with its role
+        if list and not p._av_bid_noted then
             list[#list + 1] = {
                 round = tonumber(State.round) or 1,
                 card = p.card_name,
@@ -35755,6 +40062,14 @@ do
             local list = AV.private[pk]
             list[#list + 1] = "[private " .. pk .. "] " .. own
         elseif t then
+            AV.journal_note(nil, "result", t)
+        end
+    end
+
+    -- S294 pass 3: Chaotic Impulse with no activation (AB.impulse_no_activation_line; public, names no card)
+    function H.on_cards_peeked(p)
+        local t = AV.impulse_no_activation_line(p)
+        if t then
             AV.journal_note(nil, "result", t)
         end
     end
@@ -35795,6 +40110,7 @@ do
         "on_card_banished",
         "on_cards_banished",
         "on_card_discarded",
+        "on_cards_peeked",
         "on_game_over",
     }
 
@@ -36035,6 +40351,9 @@ do
         end
     end
     AV._view_raw, AV._rows_raw = AV.view, AV.rows
+    -- S294: the query inside a query (check_move `from`, the later legs of 'move toward all'), with no entry's probe
+    -- recovery (it would put back the probe the caller made)
+    AV._query_raw = AV.query
     AV.view = entry(AV.view)
     AV.query = entry(AV.query, true)
     AV.rows = entry(AV.rows)

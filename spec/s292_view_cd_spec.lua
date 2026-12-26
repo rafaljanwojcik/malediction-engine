@@ -616,8 +616,9 @@ describe("S292 verifier: the win-by-defeats floor holds for a pair too (C8)", fu
 
     it("a pair one of whose attacks this round is under the floor is no win line", function()
         card_unit("m", "player1", { 0, 1, 0 }, MASHR)
-        card_unit("e", "player2", { 0, 1, 1.7 }, MASHR)
-        card_unit("f", "player2", { 1.7, 1, 0 }, MASHR)
+        -- S311 (triage6 E7): 2 health each, so M1's attack split between the two (one each) is above the floor too
+        card_unit("e", "player2", { 0, 1, 1.7 }, MASHR, 2)
+        card_unit("f", "player2", { 1.7, 1, 0 }, MASHR, 2)
         activate("m")
         State.players.player1.mastery, State.players.player2.mastery = 36, 10
         local AV = view("player1")

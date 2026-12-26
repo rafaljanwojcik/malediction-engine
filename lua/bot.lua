@@ -1778,6 +1778,11 @@ do
         d.phasing = _live_level(t, "Phasing") > 0
         d.reduce = _live_level(t, "Resistance") + _live_level(t, "Shielded")
         local aura = Templates and Templates.DEFINITIONS and Templates.DEFINITIONS["_GuardiansAegis_ResistAura"]
+        -- S312 (triage6 R3a, game_rules.md section 13): the aura is Resistance 1 -- nothing on top of a live
+        -- Resistance as high, and one aura however many Aegis bearers reach `t` (the engine's handler).
+        if aura and _live_level(t, "Resistance") >= (aura.reduction or 0) then
+            aura = nil
+        end
         if aura then
             local ids = {}
             for uid in pairs(State.units or {}) do
@@ -1793,6 +1798,7 @@ do
                     and Movement.is_within(uid, t, aura.range)
                 then
                     d.reduce = d.reduce + aura.reduction
+                    break
                 end
             end
         end
@@ -20298,7 +20304,38 @@ do
             out = P.point_answers(d, ctx.card_name, plan.point_plan, "spell")
         end
         if ctx.mandatory then
-            table.insert(out, _v({ destination = { 0, 1, 0 } }, "battlefield centre"))
+            -- S321 (owner ruling 2026-12-26): Mind Harvest's taken unit deploys by the normal deploy rules, so the
+            -- centre is refused there unless it is legal; the seat's own legal deploy points (zone fan, finer zone
+            -- fan, reinforcement anchors), each passed by the prompt's own check, come first. The centre stays
+            -- last (and is the only answer wherever the check takes it, as before).
+            local centre = { 0, 1, 0 }
+            local check = ctx.check
+            local centre_ok = true
+            if type(check) == "function" then
+                local okc, legal = pcall(check, centre)
+                centre_ok = okc and legal and true or false
+            end
+            if not centre_ok then
+                local pk = d.player_key
+                local rq = Bot.HARD.ANCHOR_PLACED_RADIUS
+                local cands = {}
+                for _, p in ipairs(Bot.deploy_points(pk, nil, 3)) do
+                    cands[#cands + 1] = p
+                end
+                for _, p in ipairs(Bot._zone_fine_points(pk, nil, rq, nil, nil, 1)) do
+                    cands[#cands + 1] = p
+                end
+                for _, p in ipairs(Bot._anchor_points(pk, nil, rq, nil, nil, 3)) do
+                    cands[#cands + 1] = p
+                end
+                for _, p in ipairs(cands) do
+                    local okc, legal = pcall(check, p)
+                    if okc and legal then
+                        table.insert(out, _v({ destination = { p[1], p[2] or 1, p[3] } }, "a legal deploy point"))
+                    end
+                end
+            end
+            table.insert(out, _v({ destination = centre }, "battlefield centre"))
         end
         return out
     end

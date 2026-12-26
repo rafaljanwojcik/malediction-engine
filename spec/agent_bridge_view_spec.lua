@@ -464,7 +464,8 @@ describe("agent bridge: the seat's view", function()
                 local x = reach_of(e.attacker, e.target)
                 assert(x, "reach lists " .. AB.code(e.target) .. " for " .. AB.code(e.attacker))
                 local ok = (e.via == "now" and x.now ~= nil)
-                    or (e.via == "charge" and x.charge == true)
+                    -- (round 8, H3) a free move and then a charge is a charge threat: reach names it in charge_dash
+                    or (e.via == "charge" and (x.charge == true or x.charge_dash ~= nil))
                     or (e.via == "move" and x.after_move ~= nil)
                 assert.is_true(
                     ok,

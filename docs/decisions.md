@@ -2747,6 +2747,34 @@ the whole-plan reprint each round of 2026-12-22.
 
 How it is built: docs/dev/agent_game_plan.md, docs/dev/agent_bridge.md ("The game plan rework").
 
+## The per-Seeker combo blocks are on for players (2026-12-26)
+
+The per-Seeker combo blocks (`scripts/agent_bridge/DECKS_TUNED.md`) are on for players as suggestions, for
+Griza, Jonru, Kar-Mamok (Liena), Londriel, Nar'Tak, Sigrith, Thundersteps and Vorendal: the plays the recorded games showed the agent rarely or
+never makes (among them Thundersteps' Cleave chain, never played in 84 games, and Kar-Mamok's Mystic
+Reverberation, never repeated in 44). A seat with the lookups on reads the released section instead (its combo
+sheet is the home of its combos there, and both together pass the handbook's size limit). A 12-game test showed the agent carries out a concrete entry (Sigrith's Answer the Call +
+Smite) but no gain in results. They are kept on by the owner's decision, because the Hard opponent otherwise never
+plays its Seeker's signature combo. Off switch: `AGENT_BRIDGE_TUNED_GUIDES=0` (`serve --released-guides`,
+`mcp_server.py --released-guides`). How it is built: docs/dev/agent_game_plan.md ("The tuned deck guides").
+
+## Owner rulings from the plan and notes test rounds (2026-12-24 to 2026-12-26)
+
+- **Mind Harvest**: the unit taken is deployed by the opponent under the normal deploy rules.
+- **Spell Recall** (Ring of Time): a spell played through it is played, so the opponent's counters get their
+  window. This replaces the older line above that a Spell Recall cast never opens it.
+- **Answer the Call**: the reinforcement rule's "from a previous round" condition does not apply to it; any
+  engaged ally can anchor the deploy.
+- **Single Minded gained in the middle of an activation** (Necrophage, an item) gives no free action in that
+  activation.
+- **A skill with no printed cost** costs 1 AP.
+- **A push always uses the damage actually dealt.**
+
+Open, with the engine's current behaviour kept until there is a text or a ruling: Devastation's push on spell
+attacks; whether Brutal Charge's +2 POW applies to Cleave's free attack after a charge kill (engine: no);
+whether Kar-Mamok counts as exhausted during his own activation for Mystic Reverberation (engine: yes); whether
+Dreadful Command fires when the damage spell hits your own unit (engine: yes).
+
 ## Warding Insight after Ark's Vision drew the card: it stops there (2026-12-23)
 
 The texts (Ark of Lamentation): Warding Insight, "Whenever a spell you play prevents, cancels, or redirects an effect,

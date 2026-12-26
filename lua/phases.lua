@@ -2293,7 +2293,7 @@ function Phases.action_gate_refusal(unit_id, action)
     -- happens on the success paths (free-consume in Actions.use_free_move /
     -- perform_attack, and the charge callback), not here — so a rejected action
     -- leaves the unit uncommitted.
-    if act and act.single_minded and action ~= "undo" and action ~= "end" and action ~= "spell" then
+    if act and Phases.single_minded_restricts(act) and action ~= "undo" and action ~= "end" and action ~= "spell" then
         local kind
         if action == "move" then
             kind = "move"
@@ -2312,6 +2312,27 @@ function Phases.action_gate_refusal(unit_id, action)
         end
     end
     return nil, nil
+end
+
+---S295 (g102p1): is the activation `act` under Single Minded's RESTRICTION ("it can only perform either move or
+---attack actions")? The activation-start flag (`act.single_minded`, Templates set_flag) or the active unit holding the
+---skill NOW -- a mid-activation grant (Necrophage, Soul Tethering ...) comes after that flag was set, and left every
+---gate open: the unit could charge. Only the restriction and its move/attack lock read this; the "free action of that
+---kind" keeps reading `act.single_minded` alone (whether a mid-activation gain brings it is an open question).
+---@param act table|nil
+---@return boolean
+function Phases.single_minded_restricts(act)
+    if type(act) ~= "table" then
+        return false
+    end
+    if act.single_minded then
+        return true
+    end
+    if act.unit_id and EffectRegistry and EffectRegistry.has_skill then
+        local ok, lvl = pcall(EffectRegistry.has_skill, act.unit_id, "Single Minded")
+        return (ok and lvl) and true or false
+    end
+    return false
 end
 
 ---S97 (review MAJOR 1): can the active unit pay for a move? nil when a free
@@ -2820,10 +2841,18 @@ function Phases._apply_move_clamps(uid, dest, max_inches, opts)
         local eff_spd = (Combat and Combat.effective_stat and Combat.effective_stat(uid, "spd")) or unit.stats.spd
         local clamped, was_clamped = Movement.clamp_to_speed(unit.position, dest, eff_spd)
         if was_clamped and clamped then
+            -- S318 (triage7 B18): by how much (a few hundredths read as a refused move)
+            local cut = nil
+            if type(dest[1]) == "number" and type(clamped[1]) == "number" then
+                local dx = dest[1] - clamped[1]
+                local dz = (tonumber(dest[3]) or 0) - (tonumber(clamped[3]) or 0)
+                cut = math.sqrt(dx * dx + dz * dz)
+            end
             dest = clamped
             flags.spd_clamped = true
             if loud and printToAll then
-                printToAll("Move clamped to SPD limit", { r = 0.7, g = 0.9, b = 1 })
+                local by = cut and string.format(' (%.2f" short of the point asked)', cut) or ""
+                printToAll("Move clamped to SPD limit" .. by, { r = 0.7, g = 0.9, b = 1 })
             end
         end
     end
@@ -2991,7 +3020,7 @@ function Phases._action_move(uid, dest)
     -- Single Minded: a successful move commits the activation to move-kind.
     -- Redundant with the use_free_move commit, but covers the paid-first edge
     -- (free already spent, or no free) so the lock still latches.
-    if State.current_activation and State.current_activation.single_minded then
+    if State.current_activation and Phases.single_minded_restricts(State.current_activation) then
         State.current_activation.sm_choice = "move"
     end
 
@@ -4093,7 +4122,7 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
         -- (user decision — charge counts as an attack action). A charge does
         -- NOT consume the SM free attack (it has its own bundled attack), so a
         -- post-charge free attack remains available.
-        if State.current_activation.single_minded then
+        if Phases.single_minded_restricts(State.current_activation) then
             State.current_activation.sm_choice = "attack"
         end
     end
@@ -5902,6 +5931,28 @@ function Phases._skill_position_status(uid, skill_name, destination)
     return "ok", dest, nil, nudged_flag, pulled_flag
 end
 
+---S321 (triage8 T8-L-E5): the point nearest `destination` (rings 0.5" to 4" out, 16 bearings, nearest first) that
+---the skill position door would accept, or nil. Pure (Phases._skill_position_status); never throws.
+---@return table|nil dest
+function Phases.skill_position_nearest(uid, skill_name, destination)
+    local ok_xyz, px, py, pz = pcall(Movement.finite_xyz, destination)
+    if not (ok_xyz and px) then
+        return nil
+    end
+    for ring = 1, 8 do
+        local d = Movement.to_tts and Movement.to_tts(ring * 0.5) or ring * 0.5
+        for k = 0, 15 do
+            local a = k * math.pi / 8
+            local cand = { px + d * math.cos(a), py, pz + d * math.sin(a) }
+            local ok, status, dest = pcall(Phases._skill_position_status, uid, skill_name, cand)
+            if ok and status == "ok" and type(dest) == "table" then
+                return dest
+            end
+        end
+    end
+    return nil
+end
+
 ---Would the skill position door accept `destination` for `uid`'s
 ---`skill_name` right now? Never throws (a fault reads as a refusal), never
 ---mutates. The third return is the point the resolver would be handed.
@@ -5983,6 +6034,9 @@ end
 -- closures made; the agent bridge's mirror makes them again from the name and the arguments.
 Events.RECIPES.skill_position_check = function(A, dest)
     return Phases.skill_position_check(A.uid, A.skill_name, dest)
+end
+Events.RECIPES.call_spellbound_position_check = function(A, dest)
+    return APSkills.call_spellbound_position_check(A.uid, A.card_name, dest)
 end
 Events.RECIPES.spell_position_check = function(A, dest)
     return Phases.spell_position_check(A.slot, dest, A.answers, A.per_slot, A.pk, A.tc)
@@ -6133,8 +6187,15 @@ function Phases._prompt_skill_position(uid, skill_name, def)
                 end
                 if status == "room" or status == "reach" then
                     if printToAll then
+                        -- S321 (triage8 T8-L-E5): a point refused for room names the nearest one the same
+                        -- check takes (Phases.skill_position_nearest).
+                        local near = (status == "room")
+                                and Phases.skill_position_nearest(uid, skill_name, choice.destination)
+                            or nil
+                        local hint = near and string.format(" (nearest legal point about %.1f,%.1f)", near[1], near[3])
+                            or ""
                         printToAll(
-                            _safe_scalar(skill_name) .. ": " .. tostring(why) .. " — drop again.",
+                            _safe_scalar(skill_name) .. ": " .. tostring(why) .. hint .. " — drop again.",
                             REFUSAL_AMBER
                         )
                     end
@@ -7472,14 +7533,23 @@ end
 ---unrecognised resolve therefore falls back to the hand branch rather than
 ---stranding the pick (and rather than freezing on a prompt with no exit).
 ---
----Deploy places the summoned unit 1" from the caster (trivially inside the
----6" allowance) and claims a real standee for it; the model is left unlocked
----so the player can drag it wherever they like inside the range. A
----player-driven position pick is the carry-over.
+---Deploy with no point places the summoned unit 1" from the caster (trivially
+---inside the 6" allowance) and claims a real standee for it; the model is left
+---unlocked so the player can drag it wherever they like inside the range.
+---S321 (triage8 T8-M7): "deploy it within 6 inches" makes the place the
+---player's, so a `{ mode = "deploy", position = {x, y, z} }` answer deploys it
+---there. `context.check(dest)` -> ok, reason, settled point is the same check
+---the callback runs (APSkills.call_spellbound_position_check: 6" rim to rim
+---of the caster, in LoE, room for the base). An illegal point is refused BEFORE
+---anything is spent and this prompt is raised again (bounded: past the cap the
+---point is dropped and the engine picks the spot, as with no point). The seat's
+---HUD Deploy button sends no point (a drag-to-place pick there is a UI
+---carry-over).
 ---@param uid string Caster unit_id
 ---@param skill_name string "Call Spellbound"
 ---@param card_name string The Spellbound card picked at step 1
 function Phases._prompt_skill_call_spellbound_mode(uid, skill_name, card_name)
+    _note_prompt_raised("action_select_skill_call_spellbound_mode")
     local unit = State.units[uid]
     local owner = unit and unit.owner or State.active_player
     local card = CARD_DB and CARD_DB[card_name]
@@ -7509,6 +7579,8 @@ function Phases._prompt_skill_call_spellbound_mode(uid, skill_name, card_name)
             card_name = card_name,
             deployable = deployable,
             deploy_cost = deploy_cost,
+            -- S321 (T8-M7): check(dest) -> ok, reason, the point the unit would be deployed at
+            check = Events.named("call_spellbound_position_check", { uid = uid, card_name = card_name }),
         },
         callback = function(choice)
             Phases._action_mode = nil
@@ -7517,7 +7589,27 @@ function Phases._prompt_skill_call_spellbound_mode(uid, skill_name, card_name)
             if mode ~= "deploy" or not deployable then
                 mode = "hand"
             end
-            Phases._action_skill(uid, skill_name, { card_name, mode })
+            local position = (mode == "deploy" and type(choice) == "table") and choice.position or nil
+            if position ~= nil then
+                local ok, why, settled = APSkills.call_spellbound_position_check(uid, card_name, position)
+                if not ok then
+                    local line = tostring(card_name) .. ": that point is not legal (" .. tostring(why) .. ")"
+                    if
+                        _bounded_reraise(
+                            "action_select_skill_call_spellbound_mode",
+                            choice,
+                            line .. '; the card allows any point within 6" of the caster'
+                        )
+                    then
+                        Phases._prompt_skill_call_spellbound_mode(uid, skill_name, card_name)
+                        return
+                    end
+                    position = nil
+                else
+                    position = settled
+                end
+            end
+            Phases._action_skill(uid, skill_name, { card_name, mode, position })
         end,
     })
 end
@@ -10749,15 +10841,47 @@ function Phases._walk_target_slots(pk, card_name, def, opts)
                 ---placement choice, not the caster the cast -- commit the
                 ---battlefield centre, the same default the resolvers already
                 ---apply to a nil position, and say so loudly.
+                ---S321 (owner ruling 2026-12-26, Mind Harvest deploys by the normal deploy rules): the centre
+                ---is the default only while the slot's own check takes it; else the legal point nearest the
+                ---centre (a 1" lattice over the battlefield, by the same check). With no legal point at all the
+                ---centre is committed as before (the resolver then refuses it: an open owner question).
                 local function forfeit_to_default()
+                    local point, where = { 0, 1, 0 }, "the battlefield centre"
+                    if not Phases.spell_position_check(slot, point, answers, per_slot, pk, trigger_context) then
+                        local bb = Config.BATTLEFIELD_BOUNDS
+                        local cands = {}
+                        for gx = math.ceil(bb.min_x), math.floor(bb.max_x) do
+                            for gz = math.ceil(bb.min_z), math.floor(bb.max_z) do
+                                cands[#cands + 1] = { gx, 1, gz, gx * gx + gz * gz }
+                            end
+                        end
+                        table.sort(cands, function(a, b)
+                            if a[4] ~= b[4] then
+                                return a[4] < b[4]
+                            end
+                            if a[1] ~= b[1] then
+                                return a[1] < b[1]
+                            end
+                            return a[3] < b[3]
+                        end)
+                        for _, c in ipairs(cands) do
+                            local p = { c[1], 1, c[3] }
+                            if Phases.spell_position_check(slot, p, answers, per_slot, pk, trigger_context) then
+                                point, where = p, "the legal point nearest the battlefield centre"
+                                break
+                            end
+                        end
+                    end
                     if printToAll then
                         printToAll(
                             tostring(card_name)
-                                .. ": the compelled seat gave up placement — deployed at the battlefield centre.",
+                                .. ": the compelled seat gave up placement — deployed at "
+                                .. where
+                                .. ".",
                             { r = 1, g = 0.3, b = 0.3 }
                         )
                     end
-                    accept({ { 0, 1, 0 } })
+                    accept({ point })
                 end
 
                 -- S180 (owner): a slot naming `drag_unit_slot` (Dimension
@@ -12157,8 +12281,10 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
                 printToAll(label .. ": no enemy in melee reach — no extra attack.", { r = 1, g = 0.8, b = 0.4 })
             else
                 -- S292 (F.md F13): the kill DID trigger Cleave; there is no one to hit.
+                -- S312 (triage6 L13): names the bearer (after a Last Wail attack the line read as the Spirit's)
                 printToAll(
-                    "Cleave triggered by the kill, but no other enemy is within melee reach: no free attack.",
+                    tostring(unit.card_name or uid)
+                        .. ": Cleave triggered by the kill, but no other enemy is within melee reach: no free attack.",
                     { r = 1, g = 0.8, b = 0.4 }
                 )
             end
@@ -12338,8 +12464,12 @@ function Phases._drain_retaliation_cleave(retaliator_id, after_fn, opts)
         -- "immediately — not deferred": no enemy in melee range now → the free
         -- attack is lost rather than banked for a later action.
         if printToAll then
+            -- S312 (triage6 L13): names the bearer
+            local ru = State.units[retaliator_id]
             printToAll(
-                (plain and "Cleave" or "Cleave (retaliation)")
+                tostring((ru and ru.card_name) or retaliator_id)
+                    .. ": "
+                    .. (plain and "Cleave" or "Cleave (retaliation)")
                     .. " triggered by the kill, but no other enemy is within melee reach: no free attack.",
                 { r = 1, g = 0.8, b = 0.4 }
             )
@@ -16943,6 +17073,29 @@ function Phases._deploy_swap_execute(pk, a_id, b_id, move)
             line = pk .. " swaps attachments: " .. a_name .. " hands " .. chosen.give_name .. " to " .. b_name
         end
         printToAll(line, { r = 0.6, g = 1, b = 0.6 })
+    end
+
+    -- S301 (record only): one event per card moved, relics included. EffectRegistry.equip_attachment fires
+    -- on_item_equipped for items only (Hammerhaft's Heritage listens there), so a relic's new carrier was in no
+    -- record. No rules code listens to `on_attachment_swapped`; the match recorder writes a "swap" row from it.
+    if Events and Events.fire then
+        local function swapped(name, from_id, to_id)
+            local c = CARD_DB and CARD_DB[name]
+            Events.fire("on_attachment_swapped", {
+                owner = pk,
+                from_unit = from_id,
+                to_unit = to_id,
+                name = name,
+                card_type = c and c.card_type or nil,
+                reason = "swap",
+            })
+        end
+        for _, name in ipairs(give_a) do
+            swapped(name, a_id, b_id)
+        end
+        for _, name in ipairs(give_b) do
+            swapped(name, b_id, a_id)
+        end
     end
 
     if UI_Engine and UI_Engine.update then

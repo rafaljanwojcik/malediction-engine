@@ -352,10 +352,11 @@ class TestText(unittest.TestCase):
             "first_short": "both",
             "both_short_round": 13,
         }
-        ad = Fake([dict(menu(1), round=9)])
-        ad.view_data = view(round=9, clock=clock, me=dict(VIEW["me"], mastery=26), opp=dict(VIEW["opp"], mastery=34))
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R9) for the R13 Refresh
+        ad = Fake([dict(menu(1), round=11)])
+        ad.view_data = view(round=11, clock=clock, me=dict(VIEW["me"], mastery=26), opp=dict(VIEW["opp"], mastery=34))
         c = Core(ad)
-        c.mastery_by_round = {7: 23, 8: 26}
+        c.mastery_by_round = {9: 23, 10: 26}
         self.assertIn("!!! DECK: you and the enemy come up short at the R13 Refresh", c.wait_for_turn(1))
 
     def test_q19_rounds_left_and_the_new_deck_end_facts(self):
@@ -379,11 +380,12 @@ class TestText(unittest.TestCase):
             "first_short": "both",
             "both_short_round": 13,
         }
-        ad = Fake([dict(menu(1), round=9)])
-        ad.view_data = view(round=9, race=rc, clock=clock)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R9) for the R13 Refresh
+        ad = Fake([dict(menu(1), round=11)])
+        ad.view_data = view(round=11, race=rc, clock=clock)
         out = Core(ad).wait_for_turn(1)
         de = next(x for x in out.splitlines() if x.startswith("DECK END"))
-        self.assertIn("R9: 4 rounds left to score (R9-R12)", de)
+        self.assertIn("R11: 2 rounds left to score (R11-R12)", de)
         self.assertIn("E16 5: M2 kill 25%", de)
         self.assertIn("castable kills: Unmake kills E16 (4 hp)", de)
         self.assertIn("within two rounds of moves: E3 carrier by M5, M7", de)
@@ -570,7 +572,9 @@ class TestLiveDrive1DeckAlarm(unittest.TestCase):
         out = self._out("setup", 0, 0)
         self.assertNotIn("DECK END", out)
         self.assertNotIn("!!! DECK:", out)
-        self.assertIn("BOTH short at the R13 Refresh", out, "the plain clock line stays")
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; at setup the R13 Refresh is far: the neutral line
+        self.assertNotIn("R13", out)
+        self.assertIn("DECK CLOCK (2/Refresh): you deck 30 | enemy deck 30", out)
 
     def test_level_after_scoring_is_the_plain_clock(self):
         out = self._out("action", 12, 12, rnd=11)
@@ -581,11 +585,12 @@ class TestLiveDrive1DeckAlarm(unittest.TestCase):
         self.assertIn("(mastery now: you 12, enemy 12)", out)
 
     def test_behind_at_a_shared_refresh_and_short_first_keep_it(self):
-        out = self._out("action", 11, 12, rnd=4)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R4 and R2) for the R13 Refresh
+        out = self._out("action", 11, 12, rnd=11)
         self.assertIn("!!! DECK: you and the enemy come up short at the R13 Refresh", out)
         self.assertIn("DECK END", out)
         first = dict(self.BOTH, first_short="me", both_short_round=None, margin_rounds=1)
-        out2 = self._out("action", 0, 0, clock=first, rnd=2)
+        out2 = self._out("action", 0, 0, clock=first, rnd=11)
         self.assertIn("!!! DECK: you come up short at the R13 Refresh before the enemy", out2)
         self.assertIn("DECK END", out2)
         # short first, but in setup: nothing yet (no unit on the board, nothing can be scored)

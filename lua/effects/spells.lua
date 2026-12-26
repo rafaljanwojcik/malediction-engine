@@ -763,8 +763,9 @@ Spells.DEFINITIONS = {
                         return false
                     end
                     for _, da in ipairs(act.defeated_allies) do
-                        -- S220: not a defeat whose card went to hand (Everlasting Heart).
-                        if da.card_name == name and da.owner == pk and not da.to_hand then
+                        -- S220: not a defeat whose card went to hand (Everlasting Heart). S295: nor one
+                        -- Reaper's Edge banished.
+                        if da.card_name == name and da.owner == pk and not da.to_hand and not da.banished then
                             return true
                         end
                     end
@@ -796,7 +797,16 @@ Spells.DEFINITIONS = {
         spell_type = "swift",
         echo_cost = 2,
         effect = "graze_and_move",
-        timing = { window = "hit_scored" },
+        -- S295 (g085p2): "that hit becomes a graze. If it does, ..." -- once a Disembody answered in this window
+        -- has converted the blow, there is no hit left to convert. The window's chain re-check read no filter,
+        -- so a second copy was offered and cast for the same blow (a card and its echo spent, a second move
+        -- queued). The resolver refuses the same case (spells_swift.lua graze_and_move).
+        timing = {
+            window = "hit_scored",
+            filter = function(ctx)
+                return not (type(ctx) == "table" and ctx.converted_to_graze == true)
+            end,
+        },
     },
 
     -- ===== Phase 2F-1: Counter-Spells (Swift) =====
@@ -3010,16 +3020,9 @@ Spells.DEFINITIONS = {
                 -- battlefield, not just the centre +/- 0.5" (the walk's
                 -- clause). Headless radius: the standee is not claimed yet.
                 -- The compelled forfeit commits {0,1,0}, which passes.
-                position_filter = function(dest)
-                    if not Movement.base_in_bounds(dest, Spells._unclaimed_base_radius()) then
-                        return false, "Mind Harvest: that point is not fully on the battlefield"
-                    end
-                    -- S113: nor into an obstacle (the resolver repeats it).
-                    local obstacle = Movement.base_obstacle_reason(dest, Spells._unclaimed_base_radius())
-                    if obstacle then
-                        return false, "Mind Harvest: that point " .. obstacle
-                    end
-                    return true
+                -- S321 (owner ruling 2026-12-26): and the NORMAL deploy rules (Spells.mind_harvest_point_ok).
+                position_filter = function(dest, answers, _per_slot, pk)
+                    return Spells.mind_harvest_point_ok(pk, answers and answers[1], dest)
                 end,
             },
         },
@@ -3138,18 +3141,19 @@ Spells.DEFINITIONS = {
                 kind = "card_name",
                 source = "deck",
                 source_owner = "caster",
-                prompt = "Rippling Potential -- and a second, DIFFERENT channel",
-                -- 🔴 MANDATORY, AND THE PRINTED "UP TO TWO" IS EXACTLY WHY THIS
-                -- COMMENT EXISTS. `optional` on a MIDDLE slot inserts nothing
-                -- when it skips, so every later answer shifts down one index:
-                -- slot 3's card name would arrive as targets[2], the resolver
-                -- would read it as `card2`, and `card_to_play` would be nil --
-                -- a 5-echo no-op. The resolver already refuses one card
-                -- (`if not card1 or not card2 then return end`), so a mandatory
-                -- slot 2 merely surfaces that same rule BEFORE the echo is
-                -- spent. Honouring the printed "up to two" means changing the
-                -- resolver first, and then this slot second.
-                --
+                prompt = "Rippling Potential -- and a second, DIFFERENT channel? (Cancel = only the first)",
+                -- S295 (g098p2): the printed "UP TO two". This slot used to be
+                -- mandatory because the resolver refused one card, so declining
+                -- the second pick cancelled the whole cast, and a deck with one
+                -- eligible channel could not cast it at all. The resolver takes
+                -- one card now (an empty `card2`), and the slot is a "you may"
+                -- skip with the "" placeholder (the Deadly Bargain pattern), so
+                -- slot 3's answer keeps index 3 -- the arity shift the old
+                -- comment warned about cannot happen. An empty slot (one
+                -- eligible channel) skips with the same placeholder.
+                optional = true,
+                decline_skips = true,
+                skip_value = "",
                 -- The `name ~= answers[1]` clause is not UX: the resolver drops
                 -- the WHOLE cast when card1 == card2, so offering the first
                 -- card again is a 5-echo dead end.
@@ -3184,10 +3188,12 @@ Spells.DEFINITIONS = {
                 -- slot would abort the whole cast by name.
                 prompt = "Rippling Potential -- which revealed spell is cast free?",
                 options = function(answers)
-                    return {
-                        { value = answers[1], label = answers[1] },
-                        { value = answers[2], label = answers[2] },
-                    }
+                    -- S295: the second pick may have been skipped (""): offer only what was revealed.
+                    local out = { { value = answers[1], label = answers[1] } }
+                    if type(answers[2]) == "string" and answers[2] ~= "" then
+                        out[#out + 1] = { value = answers[2], label = answers[2] }
+                    end
+                    return out
                 end,
             },
         },
@@ -3583,6 +3589,12 @@ end
 ---Only the seat it discounts spends it (S74, register S-21).
 ---@param player_key string
 function Spells.consume_spell_focus(player_key)
+    local act = State.current_activation
+    -- S318 (triage7 M29): which seat's cast this was spent on, for the price note read after the payment
+    -- (Spells.discount_note); every cast door's consume rewrites it, so only the cast that just paid reads it.
+    if act then
+        act._spell_focus_paid_by = Spells.spell_focus_applies(player_key) and player_key or nil
+    end
     if Spells.spell_focus_applies(player_key) then
         State.current_activation.spell_focus_active = false
     end
@@ -3722,28 +3734,37 @@ end
 ---(normal cost + 1, Legacies._runefold_commit), which then runs the cast free.
 ---Set just before that nested Spells.play_spell, taken (and cleared) at its
 ---payment by `take_runefold_paid`, cleared by the door's tail either way.
----@type table|nil { player_key, card_name, amount }
+---S321 (triage8 T8-L-E1): Liastrum Transmuter's door uses it too (it pays
+---the cut price itself and runs the cast free); `via` names the door.
+---@type table|nil { player_key, card_name, amount, via }
 Spells._runefold_paid = nil
 
 ---@param player_key string
 ---@param card_name string
 ---@param amount number
-function Spells.mark_runefold_paid(player_key, card_name, amount)
-    Spells._runefold_paid = { player_key = player_key, card_name = card_name, amount = tonumber(amount) or 0 }
+---@param via string|nil the paying door (nil: "Runefold Acquisition")
+function Spells.mark_runefold_paid(player_key, card_name, amount, via)
+    Spells._runefold_paid = {
+        player_key = player_key,
+        card_name = card_name,
+        amount = tonumber(amount) or 0,
+        via = via or "Runefold Acquisition",
+    }
 end
 
----The echo the Runefold door paid for THIS cast (`player_key` playing
----`card_name`), once; nil when this cast is not a Runefold one.
+---The echo the Runefold (or Transmuter) door paid for THIS cast
+---(`player_key` playing `card_name`), once; nil when this cast is not one.
 ---@param player_key string
 ---@param card_name string
----@return number|nil
+---@return number|nil amount
+---@return string|nil via the paying door's name
 function Spells.take_runefold_paid(player_key, card_name)
     local m = Spells._runefold_paid
     if type(m) ~= "table" or m.player_key ~= player_key or m.card_name ~= card_name then
         return nil
     end
     Spells._runefold_paid = nil
-    return m.amount
+    return m.amount, m.via
 end
 
 ---S199 fix round (F8): why a spell `player_key` plays now costs more, for a
@@ -3757,7 +3778,7 @@ end
 ---@return string|nil
 function Spells.disruptor_note(player_key, card_name, price)
     price = tonumber(price)
-    if not price or price <= 0 then
+    if not price or price < 0 then
         return nil
     end
     local act = State.current_activation
@@ -3767,6 +3788,10 @@ function Spells.disruptor_note(player_key, card_name, price)
     end
     local total, list = Spells.disruptor_surcharge(player_key)
     if total <= 0 then
+        -- S318 (triage7 M29): no Disruptor -- a price CUT by Arcane terrain or Spell Focus is said too
+        return Spells.discount_note(player_key, card_name, price)
+    end
+    if price <= 0 then
         return nil
     end
     local def = Spells.DEFINITIONS[card_name]
@@ -3775,6 +3800,50 @@ function Spells.disruptor_note(player_key, card_name, price)
         return "price " .. price .. ": " .. printed .. " + " .. _disruptor_words(list)
     end
     return "price " .. price .. ", including " .. _disruptor_words(list)
+end
+
+---S318 (triage7 M29: the agent's ECHO line read an Arcane cut as "+1 not itemised"): why a spell `player_key` plays
+---costs LESS than its printed cost, for a human -- "price 1: 2 - 1 Arcane terrain", "price 0: 2 - 1 Arcane terrain - 1
+---Spell Focus"; "price P, including - 1 Spell Focus" when the parts do not add up to the price (a floor at 0, another
+---cut). Nil for an X-cost spell, a price not below the printed cost, or no named cut. Arcane: a channel cast by the
+---active unit's owner while that unit is on Arcane terrain (Spells.get_echo_cost's own test). Spell Focus: still
+---armed, or spent by this seat's cast that has just paid (Spells.consume_spell_focus marks it) -- the cast door reads
+---the note after the payment.
+---@param player_key string
+---@param card_name string
+---@param price number
+---@return string|nil
+function Spells.discount_note(player_key, card_name, price)
+    local def = Spells.DEFINITIONS[card_name]
+    local printed = def and not def.x_cost and tonumber(def.echo_cost) or nil
+    if not printed or price >= printed then
+        return nil
+    end
+    local act = State.current_activation
+    local parts, cut = {}, 0
+    if def.spell_type == "channel" and act then
+        local caster = State.units[act.unit_id]
+        if caster and caster.owner == player_key and Terrain and Terrain.get_terrain_with_skill then
+            local ok, arcane = pcall(Terrain.get_terrain_with_skill, act.unit_id, "Arcane")
+            if ok and arcane then
+                parts[#parts + 1] = "- 1 Arcane terrain"
+                cut = cut + 1
+            end
+        end
+    end
+    if act and (Spells.spell_focus_applies(player_key) or act._spell_focus_paid_by == player_key) then
+        if printed - cut > price then
+            parts[#parts + 1] = "- 1 Spell Focus"
+            cut = cut + 1
+        end
+    end
+    if #parts == 0 then
+        return nil
+    end
+    if math.max(0, printed - cut) == price then
+        return "price " .. price .. ": " .. printed .. " " .. table.concat(parts, " ")
+    end
+    return "price " .. price .. ", including " .. table.concat(parts, " ")
 end
 
 ---S199 fix round (F8): for a prompt that offers spells without quoting their
@@ -5338,8 +5407,27 @@ local function _spell_attack(attacker_id, target_id, attack_type, kind, roll_ctx
             ctx.target_card = tu.card_name or tid
         end
         local function on_roll(die, acc_bonus)
-            local opts = (acc_bonus and acc_bonus ~= 0) and { acc_bonus = acc_bonus } or nil
+            -- S301: `log_tag` names the attack in the game log's roll line (and the agent view's, which reads the
+            -- same opts); Combat.resolve_attack reads only preview / retaliation / acc_bonus for the rules.
+            local opts = { log_tag = kind }
+            if acc_bonus and acc_bonus ~= 0 then
+                opts.acc_bonus = acc_bonus
+            end
             local result = Combat.resolve_attack(attacker_id, tid, attack_type, die, opts)
+            -- S301 (record / display only): the roll's result line, as every other attack pipeline prints, and a
+            -- record event for the match recorder. NOT on_attack_result: that is a rules seam (Thunderous
+            -- Devastation's upgrade and others) whose scope a spell's attack does not join without a ruling.
+            -- `on_spell_attack_result` has no rules listener; fired before the hit window, as on_attack_result is.
+            if Combat.announce_attack then
+                Combat.announce_attack(attacker_id, tid, result, kind)
+            end
+            Events.fire("on_spell_attack_result", {
+                attacker_id = attacker_id,
+                target_id = tid,
+                attack_type = attack_type,
+                result = result,
+                source = kind,
+            })
             if Actions and Actions.hit_scored_then then
                 Actions.hit_scored_then(attacker_id, tid, attack_type, result, nil, function()
                     hit(result, tid, absorber_id)
@@ -5804,14 +5892,38 @@ _resolvers["trial_of_stone"] = function(_def, targets, player_key, resolver_done
         fire_outcomes()
         local ally_dealt = ally_tally.damage
         local defender_damage = defender_tally.damage
+        -- S318 (triage7 D9): the comparison and the draw were silent; a public line (the card drawn is not named)
+        local function say_draw(drawer)
+            if not printToAll then
+                return
+            end
+            local text
+            if drawer then
+                local p = State.players[drawer]
+                text = "Trial of Stone: "
+                    .. tostring((p and p.color) or drawer)
+                    .. " draws a card (damage dealt "
+                    .. tostring(ally_dealt)
+                    .. " by the ally, "
+                    .. tostring(defender_damage)
+                    .. " back)."
+            else
+                text = "Trial of Stone: no one draws (damage dealt " .. tostring(ally_dealt) .. " each way: a tie)."
+            end
+            pcall(printToAll, text, { r = 0.8, g = 0.8, b = 0.9 })
+        end
         if ally_dealt > defender_damage then
             if Phases and Phases.draw_card then
+                say_draw(player_key)
                 Phases.draw_card(player_key)
             end
         elseif defender_damage > ally_dealt then
             if defender_owner and Phases and Phases.draw_card then
+                say_draw(defender_owner)
                 Phases.draw_card(defender_owner)
             end
+        else
+            say_draw(nil)
         end
         hand_back()
     end)
@@ -9872,6 +9984,54 @@ end
 -- Phase 2F-3 Batch 3: Complex Channel resolvers
 -- =========================================================
 
+---S321 (owner ruling 2026-12-26): where Mind Harvest's taken unit may deploy. The card ("your opponent must deploy
+---it exhausted without spending echo") names no place, so the NORMAL deploy rules apply -- fully within the
+---deploying seat's zone, or from round 2 a reinforcement point (Ambush's Concealing terrain for an Ambush unit) --
+---by the engine's own deploy predicate, Bridge.validate_placement (stacking, obstacles, zone, Ambush,
+---reinforcement), judged for the deploying seat (the caster's opponent) at the unclaimed base radius. Ending
+---engaged is allowed (December 2026 FAQ, DEPLOY). The board-bounds and obstacle reads come first (their own words).
+---Dimension Breach ("anywhere on the battlefield") does not use this.
+---@param caster_pk string the seat that cast Mind Harvest
+---@param card_name string|nil the taken unit card
+---@param dest any the point
+---@return boolean ok
+---@return string|nil reason
+function Spells.mind_harvest_point_ok(caster_pk, card_name, dest)
+    local r = Spells._unclaimed_base_radius()
+    if not Movement.base_in_bounds(dest, r) then
+        return false, "Mind Harvest: that point is not fully on the battlefield"
+    end
+    -- S113: nor into an obstacle.
+    local obstacle = Movement.base_obstacle_reason(dest, r)
+    if obstacle then
+        return false, "Mind Harvest: that point " .. obstacle
+    end
+    if Bridge and Bridge.validate_placement then
+        local deployer = (caster_pk == "player1") and "player2" or "player1"
+        local x = tonumber(type(dest) == "table" and (dest.x or dest[1]))
+        local z = tonumber(type(dest) == "table" and (dest.z or dest[3]))
+        local y = tonumber(type(dest) == "table" and (dest.y or dest[2])) or 1
+        local ok_call, valid, why = pcall(
+            Bridge.validate_placement,
+            deployer,
+            { x, y, z },
+            nil,
+            type(card_name) == "string" and card_name or nil,
+            r
+        )
+        if not ok_call then
+            return false, "Mind Harvest: the deploy check faulted: " .. tostring(valid)
+        end
+        if not valid then
+            return false,
+                "Mind Harvest: the unit deploys by the normal deploy rules (its owner's zone, or from round 2 a "
+                    .. "reinforcement point): "
+                    .. tostring(why or "that point is not a legal deploy point")
+        end
+    end
+    return true, nil
+end
+
 -- Mind Harvest: browse opponent hand, choose unit, deploy under opponent's control, gain echo
 _resolvers["mind_harvest"] = function(_def, targets, player_key)
     local unit_card_name = targets[1]
@@ -9899,19 +10059,16 @@ _resolvers["mind_harvest"] = function(_def, targets, player_key)
     -- S62 (register B-17): a numeric point whose base would hang over the
     -- edge is refused, not deployed off-board. Mirrors the slot's
     -- position_filter; a scripted point lands here and is told why. Before
-    -- any mutation (the steal below is the first).
-    if position and not Movement.base_in_bounds(position, Spells._unclaimed_base_radius()) then
-        if printToAll then
-            printToAll("Mind Harvest: that point is not fully on the battlefield", _REFUSE_COLOR)
+    -- any mutation (the steal below is the first). S321 (owner ruling
+    -- 2026-12-26): the slot's whole check, the normal deploy rules included.
+    if position and type(unit_card_name) == "string" and unit_card_name ~= "" then
+        local ok_pt, why_pt = Spells.mind_harvest_point_ok(player_key, unit_card_name, position)
+        if not ok_pt then
+            if printToAll then
+                printToAll(tostring(why_pt), _REFUSE_COLOR)
+            end
+            return
         end
-        return
-    end
-    local obstacle = position and Movement.base_obstacle_reason(position, Spells._unclaimed_base_radius())
-    if obstacle then
-        if printToAll then
-            printToAll("Mind Harvest: that point " .. obstacle, _REFUSE_COLOR)
-        end
-        return
     end
     -- "" is the no-steal placeholder (decline_skips + skip_value on slot 1:
     -- a decline, or an empty/no-unit revealed window). It passes this truthy
@@ -10838,7 +10995,13 @@ function Spells.spell_target_live(pk, name)
         if not ok then
             return true
         end
-        return answerable and true or false
+        if not answerable then
+            return false
+        end
+        -- S295 (g105p2): and the mandatory UNIT slots after it, given an answer to the slots before. Trial of
+        -- Stone's slot 1 (any ally that may attack) always had a candidate, so it was offered with no enemy in
+        -- melee reach of any ally -- its slot 2 -- and the cast could only be cancelled.
+        return Spells._unit_slots_answerable(pk, name, def)
     end
     if def.target_filter and Phases._get_valid_spell_targets then
         local ok, list = pcall(Phases._get_valid_spell_targets, pk, def)
@@ -10848,6 +11011,57 @@ function Spells.spell_target_live(pk, name)
         return #list > 0
     end
     return true
+end
+
+---S295: can the leading run of mandatory UNIT slots of `def` be answered in order -- some candidate for slot 1 such
+---that slot 2 has a candidate given it, and so on? Each slot's candidates are the walk's own (Phases._unit_slot_synth +
+---Phases._get_valid_spell_targets, the answers so far in scope). The walk stops (answerable) at the first slot that is
+---not a unit slot, is optional or carries `skip`: those are never probed here, as Phases._slot_has_candidates treats
+---them. Anything the engine cannot evaluate falls open (true), the probe's documented direction.
+---@param pk string
+---@param name string
+---@param def table
+---@return boolean
+function Spells._unit_slots_answerable(pk, name, def)
+    local slots = def.target_slots
+    if not (Phases and Phases._unit_slot_synth and Phases._get_valid_spell_targets) then
+        return true
+    end
+    local budget = 400
+    local function walk(i, answers)
+        local slot = slots[i]
+        if type(slot) ~= "table" or slot.kind ~= "unit" or slot.optional or slot.skip ~= nil then
+            return true
+        end
+        local oks, synth = pcall(Phases._unit_slot_synth, name, def, slot, i, answers, {}, nil, pk)
+        if not (oks and type(synth) == "table") then
+            return true
+        end
+        local okt, list = pcall(Phases._get_valid_spell_targets, pk, synth)
+        if not (okt and type(list) == "table") then
+            return true
+        end
+        for _, x in ipairs(list) do
+            local uid = type(x) == "table" and (x.unit_id or x.id) or x
+            if type(uid) == "string" then
+                budget = budget - 1
+                if budget <= 0 then
+                    return true
+                end
+                local nxt = {}
+                for k, v in ipairs(answers) do
+                    nxt[k] = v
+                end
+                nxt[i] = uid
+                if walk(i + 1, nxt) then
+                    return true
+                end
+            end
+        end
+        return false
+    end
+    local ok, r = pcall(walk, 1, {})
+    return (not ok) or (r and true or false)
 end
 
 ---S215 Reclaim Spell: the offer, raised from the defeat's drain of an enemy defeated during the bearer `bid`'s
@@ -10928,7 +11142,12 @@ _resolvers["rippling_potential"] = function(_def, targets, player_key, on_comple
     local card1 = targets[1]
     local card2 = targets[2]
     local card_to_play = targets[3]
-    if not card1 or not card2 then
+    -- S295 (g098p2): "Search your deck for UP TO two different ... channels" -- one card is a legal search. A
+    -- skipped second pick arrives as the slot's "" placeholder (or nil from a scripted caller).
+    if card2 == "" then
+        card2 = nil
+    end
+    if not card1 or card1 == "" then
         return
     end
 
@@ -10937,16 +11156,19 @@ _resolvers["rippling_potential"] = function(_def, targets, player_key, on_comple
         local c = CARD_DB and CARD_DB[cn]
         return c and c.card_type == "channel" and (c.rank == "basic" or c.rank == "elite")
     end
-    if not valid_channel(card1) or not valid_channel(card2) then
+    if not valid_channel(card1) or (card2 ~= nil and not valid_channel(card2)) then
         return
     end
     if card1 == card2 then
         return
     end
+    if card_to_play == "" then
+        card_to_play = nil
+    end
 
     -- Remove both from deck
     local r1 = Phases._remove_from_deck(player_key, card1)
-    local r2 = Phases._remove_from_deck(player_key, card2)
+    local r2 = card2 ~= nil and Phases._remove_from_deck(player_key, card2) or nil
     if not r1 and not r2 then
         return
     end
@@ -15876,7 +16098,7 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
     -- S292 (ring F23): a Runefold Acquisition cast is priced 0 here (the door
     -- charged cost + 1 itself, Legacies._runefold_commit); what it paid, for
     -- the cancel line below. Taken at payment, this cast's own.
-    local runefold_paid = Spells.take_runefold_paid(player_key, card_name)
+    local runefold_paid, paid_via = Spells.take_runefold_paid(player_key, card_name)
 
     -- S273: a cast whose walk is held in front of a committing slot
     -- (Phases.slot_commits_cast). S276 (owner ruling 2026-12-21): the counter
@@ -16010,6 +16232,10 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                     -- S236 (owner's ruling): a cancelled spell's card is discarded (Cursed Resolve pays)
                     cancelled = spell_cancelled and true or nil,
                 })
+                -- S318 (triage7 M26): a Reversion-cancelled card leaves the discard again at once
+                if spell_cancelled then
+                    Spells.hold_reverted_card(card_name)
+                end
 
                 -- `cancelled` is ADDITIVE (S28 Stage E fix round). A countered
                 -- cast has always reported `valid = true` -- it WAS legally
@@ -16134,8 +16360,17 @@ _cast_after_payment = function(player_key, card_name, targets, callback, card, d
                 local rf_echo = "its echo is spent"
                 if runefold_paid and runefold_paid > 0 then
                     paid = true
-                    rf_echo = "its " .. tostring(runefold_paid) .. " echo (paid through Runefold Acquisition) is spent"
-                    spent = "the card goes back to the discard pile, not banished; " .. rf_echo
+                    rf_echo = "its "
+                        .. tostring(runefold_paid)
+                        .. " echo (paid through "
+                        .. tostring(paid_via or "Runefold Acquisition")
+                        .. ") is spent"
+                    if paid_via == nil or paid_via == "Runefold Acquisition" then
+                        spent = "the card goes back to the discard pile, not banished; " .. rf_echo
+                    else
+                        -- S321 (T8-L-E1): Liastrum Transmuter paid its cut price at its own door
+                        spent = "the card is spent; " .. rf_echo
+                    end
                 end
                 -- S279 (faults7 #13): a Reversion cancel returns the card to its owner's hand at the end of the
                 -- activation (its armed `reversion` record, effects/spells_swift.lua): not spent. Words only.
@@ -16442,6 +16677,39 @@ function Spells.drop_activation_effect(sid)
         end
     end
     _forget_sid(sid)
+end
+
+---S318 (triage7 M26): Reversion -- "Instead of placing that spell in the discard pile, return it to its owner's hand
+---at the end of the activation." A cast door calls this right after it settled a CANCELLED card in a discard pile
+---(the pile is where every reader expects the card for the moment, and on_card_discarded has fired as before, so
+---Cursed Resolve and the physical mover see no change). When an armed `reversion` record names this card and has
+---not taken its card yet, the copy is taken back OUT of the owner's discard (the newest copy of that name) and the
+---record marks it `held`: from now until the activation ends the card is in no pile, so Runefold, Resonant Guard's X,
+---Spell Recall and every other reader of the discard no longer see it. The record's return puts it in the hand.
+---Never throws; false when nothing was held.
+---@param card_name string
+---@return boolean held
+function Spells.hold_reverted_card(card_name)
+    local ok, held = pcall(function()
+        for _, rec in ipairs(State.activation_spell_effects or {}) do
+            local d = type(rec) == "table" and rec.kind == "reversion" and type(rec.data) == "table" and rec.data or nil
+            if d and d.card_name == card_name and not d.held then
+                local p = State.players[d.owner]
+                local pile = p and p.discard
+                if type(pile) == "table" then
+                    for i = #pile, 1, -1 do
+                        if pile[i] == card_name then
+                            table.remove(pile, i)
+                            d.held = true
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end)
+    return ok and held == true
 end
 
 ---@param msg string

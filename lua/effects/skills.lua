@@ -1252,6 +1252,25 @@ _skill_resolvers["pray_aoe"] = function(def, unit_id, level, _targets, callback)
             State.current_activation.skill_usage["Pray"] = { uses = 0 }
         end
         State.current_activation.skill_usage["Pray"].uses = State.current_activation.skill_usage["Pray"].uses + count
+        -- S318 (triage7 M29): the gain is public; said in the echo-gain shape ("<seat> gains N echo")
+        if printToAll then
+            local p = State.players[unit.owner]
+            printToAll(
+                "Pray: "
+                    .. tostring(unit.card_name or unit_id)
+                    .. " -- "
+                    .. tostring((p and p.color) or unit.owner)
+                    .. " gains "
+                    .. tostring(count)
+                    .. " echo ("
+                    .. tostring(count)
+                    .. ((count == 1) and " other ally" or " other allies")
+                    .. " within "
+                    .. tostring(def.range)
+                    .. '").',
+                { r = 0.7, g = 0.85, b = 1 }
+            )
+        end
     end
 
     callback({ valid = true, count = count })
@@ -1477,6 +1496,17 @@ local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback
     local function on_roll(die_value, acc_bonus)
         local bonus_opts = (acc_bonus ~= 0) and { acc_bonus = acc_bonus } or nil
         local result = Combat.resolve_attack(unit_id, target_id, attack_type, die_value, bonus_opts)
+        -- S312 (triage6 R1a): a skill attack is "an ally's attack" (S258, owner 2026-12-16: "any attack is an
+        -- attack"), so the sync result-mutation seam fires here as at actions.lua's four sites, before the hit
+        -- window reads the result: Thunderous Devastation ("on an ally's next attack") upgrades and is spent by it
+        -- instead of skipping to the ally's next plain attack. Its push rides this attack's on_attack_resolved
+        -- (_skill_attack_tail).
+        Events.fire("on_attack_result", {
+            attacker_id = unit_id,
+            target_id = target_id,
+            attack_type = attack_type,
+            result = result,
+        })
         local a = {
             unit_id = unit_id,
             target_id = target_id,
@@ -2393,6 +2423,7 @@ end
 local SUMMON = {
     BASE_RADIUS_INCHES = 0.75,
     MAX_RIM_INCHES = 1,
+    CALL_RANGE_INCHES = 6, -- S321: Call Spellbound "deploy it within 6 inches"
     RIM_GAPS = { 0.25, 0.6, 1.0 },
     BEARINGS = {
         { 1, 0 },
@@ -2518,19 +2549,11 @@ end
 ---reason this runs first in both resolvers. Placing the unit anyway is what the
 ---old code did, and with a real model bound it means a physical collider on top
 ---of another one.
----@param unit table Caster's State.units entry
----@param requested table|nil Explicit spot (Call Spellbound's targets[3]); tried
----  first, with no "nearby" constraint — the card allows 6", and an explicit
----  request is the player's choice. Falls through to the ring search if illegal.
----@param card_name string|nil S113: the summoned card -- its REAL base radius
----  (Bridge.modelless_place_radius, the deploy door's one read) is what the spot is
----  judged at; nil or unreadable keeps SUMMON.BASE_RADIUS_INCHES
----@return table|nil position {x, y, z} array form, or nil when nothing is legal
-local function _summon_position(unit, requested, card_name)
-    local ux, uy, uz = Movement.xyz(unit.position)
-    if not ux then
-        return nil
-    end
+---The summoned card's base radius (S113: Bridge.modelless_place_radius, the
+---deploy door's one read); SUMMON.BASE_RADIUS_INCHES when unreadable.
+---@param card_name string|nil
+---@return number inches
+local function _summon_radius(card_name)
     local r = SUMMON.BASE_RADIUS_INCHES
     if card_name and Bridge and Bridge.modelless_place_radius then
         local ok_r, rr = pcall(Bridge.modelless_place_radius, { card_name = card_name })
@@ -2538,15 +2561,122 @@ local function _summon_position(unit, requested, card_name)
             r = rr
         end
     end
+    return r
+end
+
+---S321 (triage8 T8-M7): Call Spellbound's player-chosen deploy point. SKILL_DB
+---"You may play it and deploy it within 6 inches" -- the place is the player's
+---within 6" (rim to rim) of the unit using the skill, in line of effect (RB p11:
+---"Whenever a spell, action, ability, or effect requires a measurement, it also
+---requires LoE"; the ring search below applies the same). The base is settled as
+---every summon spot is (bounds, the overlap nudge, no obstacle). PURE.
+---@param unit table the caster's State.units entry
+---@param requested any {x, y, z} / {x=, y=, z=} (y may be omitted)
+---@param card_name string|nil the summoned card (its base radius)
+---@param uid string|nil the caster's unit id (for the LoE read)
+---@return table|nil settled {x, y, z} the point the unit is deployed at
+---@return string|nil reason the refusal, when nil
+local function _call_spellbound_spot(unit, requested, card_name, uid)
+    local ux, uy, uz = Movement.xyz(unit and unit.position)
+    if not ux then
+        return nil, "the caster has no position"
+    end
+    local rx, ry, rz
+    if type(requested) == "table" then
+        rx = tonumber(requested.x or requested[1])
+        rz = tonumber(requested.z or requested[3])
+        ry = tonumber(requested.y or requested[2])
+    end
+    if not (rx and rz) or rx ~= rx or rz ~= rz or math.abs(rx) == math.huge or math.abs(rz) == math.huge then
+        return nil, "not a position {x, z}"
+    end
+    local r = _summon_radius(card_name)
+    local px, pz = _clamp_base_into_bounds(rx, rz, r)
+    local probe = { px, ry or uy, pz }
+    if Movement.base_obstacle_reason then
+        local why = Movement.base_obstacle_reason(probe, r)
+        if why then
+            return nil, "its base " .. tostring(why)
+        end
+    end
+    local settled = _settle_summon_spot(probe, r)
+    if not settled then
+        return nil, "no room for its base there (it would stack on another unit)"
+    end
+    local caster_r = Movement.base_radius_of(unit, SUMMON.BASE_RADIUS_INCHES)
+    local dx, dz = settled[1] - ux, settled[3] - uz
+    local rim = _summon_to_inches(math.sqrt(dx * dx + dz * dz)) - caster_r - r
+    if rim > SUMMON.CALL_RANGE_INCHES + 0.001 then
+        return nil,
+            string.format(
+                '%.2f" from %s rim to rim; the card allows %d"',
+                rim,
+                tostring(unit.card_name or "the caster"),
+                SUMMON.CALL_RANGE_INCHES
+            )
+    end
+    if Movement.unit_point_in_loe and uid and State.units[uid] then
+        if not Movement.unit_point_in_loe(uid, settled, r) then
+            return nil, "no line of effect from " .. tostring(unit.card_name or "the caster") .. " to that point"
+        end
+    end
+    return settled, nil
+end
+
+---S321 (T8-M7): would Call Spellbound deploy `card_name` at `dest` for `uid`?
+---The mode prompt's `context.check` and its callback read this one function.
+---Never throws.
+---@param uid string the unit using Call Spellbound
+---@param card_name string the found card
+---@param dest any the requested point
+---@return boolean ok
+---@return string|nil reason
+---@return table|nil settled the point the unit would be deployed at
+function APSkills.call_spellbound_position_check(uid, card_name, dest)
+    local unit = State.units and State.units[uid]
+    if not unit then
+        return false, "the caster is gone", nil
+    end
+    local ok, settled, why = pcall(_call_spellbound_spot, unit, dest, card_name, uid)
+    if not ok then
+        return false, "the check faulted: " .. tostring(settled), nil
+    end
+    if not settled then
+        return false, why, nil
+    end
+    return true, nil, settled
+end
+
+---@param unit table Caster's State.units entry
+---@param requested table|nil Explicit spot (Call Spellbound's targets[3]); tried
+---  first. S321 (T8-M7): judged by _call_spellbound_spot (6" rim to rim, LoE,
+---  room); an illegal one falls through to the ring search, and says so.
+---@param card_name string|nil S113: the summoned card -- its REAL base radius
+---  (Bridge.modelless_place_radius, the deploy door's one read) is what the spot is
+---  judged at; nil or unreadable keeps SUMMON.BASE_RADIUS_INCHES
+---@param uid string|nil the caster's unit id (the requested spot's LoE read)
+---@return table|nil position {x, y, z} array form, or nil when nothing is legal
+local function _summon_position(unit, requested, card_name, uid)
+    local ux, uy, uz = Movement.xyz(unit.position)
+    if not ux then
+        return nil
+    end
+    local r = _summon_radius(card_name)
 
     if requested then
-        local rx, ry, rz = Movement.xyz(requested)
-        if rx then
-            local px, pz = _clamp_base_into_bounds(rx, rz, r)
-            local settled = _settle_summon_spot({ px, ry or uy, pz }, r)
-            if settled then
-                return settled
-            end
+        local settled, why = _call_spellbound_spot(unit, requested, card_name, uid)
+        if settled then
+            return settled
+        end
+        if printToAll then
+            printToAll(
+                "[Call Spellbound] the point asked is not legal now ("
+                    .. tostring(why)
+                    .. "): the unit is deployed beside "
+                    .. tostring(unit.card_name or "the caster")
+                    .. " instead.",
+                { 1, 0.7, 0.4 }
+            )
         end
     end
 
@@ -3329,7 +3459,7 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
             targets = spell_targets,
             -- Always false ON THIS PATH (S73 fix round: what `cancelled` means
             -- at each emitter; a Spellbreaker cancel takes `cancel_recall`,
-            -- below, which reports true): a recall opens no counter window, and a recall voided
+            -- below, which reports true; S312: so does a counter's cancel), and a recall voided
             -- by Spell Immunity reads `dispatched_targets = {}` / an empty
             -- `affected` -- the channel door's reading of a void.
             cancelled = false,
@@ -3351,7 +3481,9 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
     -- physical card never left it), the 2 AP stay spent, `on_spell_resolved`
     -- reports `cancelled = true`, and Molech's Augury ("after you resolve")
     -- does not fire. One-shot with the resolution's tail (`tail_ran`).
-    local function cancel_recall()
+    -- S312: `countered` -- cancelled in the counter window (open_counter_window, below): once the card is home in
+    -- its pile, the queued after-cancel step (Expropriate's replay: Spells.run_after_cancel) runs before the callback.
+    local function cancel_recall(countered)
         if tail_ran then
             return
         end
@@ -3381,6 +3513,16 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
                 Spells.close_cast_tail(recall_tail)
             end
             table.insert(State.players[from_player].discard, spell_name)
+            -- S318 (triage7 M26): a Reversion-cancelled card leaves the discard again at once
+            if countered and Spells.hold_reverted_card then
+                Spells.hold_reverted_card(spell_name)
+            end
+            if countered and Spells.run_after_cancel then
+                Spells.run_after_cancel(caster_pk, spell_name, from_player, function()
+                    callback({ valid = true, cancelled = true })
+                end)
+                return
+            end
             callback({ valid = true, cancelled = true })
         end)
     end
@@ -3494,9 +3636,10 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
     -- discard pile"), so the spell-played reactions (Spellbreaker: "Whenever an
     -- opponent plays a spell") are asked -- here, once the 2 AP are spent, the
     -- card has left the discard, on_spell_played has fired and the frame and the
-    -- tail record are open, and before the spell resolves. The recall still
-    -- opens no counter-swift window (the engine's precedent, unchanged). With no
-    -- reaction the seam answers synchronously and the recall runs as before.
+    -- tail record are open, and before the spell resolves. S312: then the
+    -- counter-swift window (open_counter_window, below; the old precedent of no
+    -- window is overturned by card text). With no reaction the seam answers
+    -- synchronously and the recall runs as before.
     -- S273 (rules 7.3, the cost first) and S276 (owner ruling 2026-12-21): a
     -- recalled spell whose walk stopped in front of a committing slot (Dilemma
     -- of Fate's opponent's choice, a look at the deck top, a die roll --
@@ -3521,6 +3664,60 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
         end
         resolve_recalled()
     end
+    -- S312 (triage6 R12, owner's direction 2026-12-25, by card text): a recalled spell is PLAYED, and the counters
+    -- trigger "As a spell is played, cancel it before resolving its effects" (Reversion, Runefold Ward; Expropriate
+    -- "As a spell is played, banish a card of its rank ..."; Neutralizing Ward "As a channel is played"). So, after the
+    -- spell-played reactions and before any held slot or the resolver, the caster's opponent gets the `spell_play`
+    -- counter window, as for a cast (S289: no targets in it). `card_owner` names the pile's seat, so Reversion
+    -- returns the card to its OWNER's hand. A countered recall settles as cancel_recall (not banished: it resolved
+    -- nothing, the S28 Stage E / S206 F3 rule), then Expropriate's replay step runs once the card is home.
+    local function reversions_now()
+        local n = 0
+        for _, rec in ipairs(State.activation_spell_effects or {}) do
+            local d = type(rec) == "table" and rec.kind == "reversion" and rec.data or nil
+            if d and d.card_name == spell_name and d.owner == from_player then
+                n = n + 1
+            end
+        end
+        return n
+    end
+    local function open_counter_window()
+        if not (SpellsSwift and SpellsSwift.check_timing_window) then
+            go_on()
+            return
+        end
+        local rev_before = reversions_now()
+        local answered = false
+        SpellsSwift.check_timing_window("spell_play", {
+            player_key = caster_pk,
+            card_name = spell_name,
+            card_type = card.card_type,
+            card_owner = from_player,
+        }, function(res)
+            if answered then
+                return
+            end
+            answered = true
+            if not (type(res) == "table" and res.cancelled) then
+                go_on()
+                return
+            end
+            if held_walk then
+                Phases.drop_deferred_walk(spell_targets)
+            end
+            if printToAll then
+                local where = (reversions_now() > rev_before)
+                        and "Reversion returns the card to its owner's hand at the end of this activation"
+                    or "it stays in the discard pile it was recalled from, not banished"
+                printToAll(
+                    tostring(spell_name) .. " (Spell Recall) is cancelled -- it does not resolve (" .. where .. ").",
+                    { r = 1, g = 0.8, b = 0.4 }
+                )
+            end
+            cancel_recall(true)
+        end)
+    end
+
     local function ask_reactions()
         if not Spells.spell_played_reactions then
             -- a partially loaded spec (no seam): the recall as before
@@ -3543,7 +3740,7 @@ _skill_resolvers["spell_recall"] = function(_def, unit_id, _level, targets, call
                 cancel_recall()
                 return
             end
-            go_on()
+            open_counter_window()
         end)
     end
 
@@ -3624,11 +3821,13 @@ _skill_resolvers["call_spellbound"] = function(_def, unit_id, _level, targets, c
         repeat
             new_id = card_name .. "_called_" .. tostring(math.random(1000, 9999))
         until not State.units[new_id]
-        -- targets[3] is an explicit spot (no UI supplies one today; the picker
-        -- chain sends {card_name, mode}). It is a REQUEST, not a command — it
-        -- goes through the same clamp as the searched fallback, and an illegal
-        -- one falls back to the search rather than dropping a model on someone.
-        pos = _summon_position(unit, targets[3], card_name)
+        -- targets[3] is an explicit spot: S321 (T8-M7) the mode prompt's
+        -- `{ mode = "deploy", position = ... }` answer, checked there first
+        -- (APSkills.call_spellbound_position_check). It is a REQUEST, not a
+        -- command — judged again here (the provoked free hits ran since), and
+        -- an illegal one falls back to the search rather than dropping a model
+        -- on someone.
+        pos = _summon_position(unit, targets[3], card_name, unit_id)
         if not pos then
             callback({ valid = false, reason = "no legal space to deploy the called unit nearby" })
             return
@@ -3950,7 +4149,8 @@ function APSkills.graft_uses(name)
                 kind = "passive",
                 skill = s.name,
                 level = level,
-                label = shown .. " (passive, on an action of up to 1 AP)",
+                -- S318 (triage7 A5f): the action may be an attack (Graft: "performs an action of up to 1AP")
+                label = shown .. " (passive, on an action of up to 1 AP, an attack included)",
             }
         end
     end

@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
+import hashlib
 import json
 import lzma
 import math
@@ -163,6 +165,14 @@ def load(path: str | Path, seat: str | None = None) -> dict:
         except ValueError:
             row = None
     rec = {"name": p.name, "entries": entries, "trail": trail, "seats": list(seats)}
+    if df.exists():
+        rec["decision_seq"] = decision_seq(df, seats[2])
+    rows = _record_rows(p / "decisions" / "game_0.jsonl")
+    if rows is not None:
+        rec["record_rows"] = rows
+    mrows = _mech_rows(p / "decisions" / "game_0.jsonl")  # S323: the mechanism counts' rows
+    if mrows is not None:
+        rec["mech_rows"] = mrows
     # a replay: the folder names the game id it replaces (eval_pairs.game_id) in a file `replay_of`
     rp = p / "replay_of"
     if rp.is_file():
@@ -176,17 +186,347 @@ def load(path: str | Path, seat: str | None = None) -> dict:
             ),
             None,
         )
+        # S302 (M15): the seat's summary file (calls, deciding seconds, the notes shown, the notes store's hash)
+        sf = p / f"summary_{seat}.json"
+        if sf.is_file():
+            with contextlib.suppress(ValueError):
+                rec["summary"] = json.loads(sf.read_text(encoding="utf-8"))
         rec["two_seat"] = {
             "seat": seats[2],
             "game_plan": sw.get("game_plan") if isinstance(sw, dict) else None,
             "lessons": sw.get("lessons") if isinstance(sw, dict) else None,
+            "arm": arm_of(sw),
             "seed": row.get("seed") if isinstance(row, dict) else None,
         }
     return rec
 
 
+def _h(obj) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+
+def decision_seq(path: Path, seat: str) -> list:
+    """S318 (fix round 7, the per-decision behaviour measures): the seat's decisions in decisions.jsonl, in order, each
+    [kind, board, answer, first]: the decision type (or the item kind: placement, confirm_drop), a short hash of the
+    position the seat saw, a short hash of its answer, and whether the answer is the built-in bot's first choice
+    (bot_answers[0]; None without a bot list). decisions.jsonl records no menu order, so the bot's first choice is the
+    reference "first option". Read whole; a bad line is skipped."""
+    out: list = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("kind") != "decision" or r.get("me") != seat:
+            continue
+        d = r.get("decision") if isinstance(r.get("decision"), dict) else {}
+        kind = d.get("type") or r.get("item_kind") or "?"
+        ba = r.get("bot_answers") if isinstance(r.get("bot_answers"), list) else []
+        ans = r.get("answer")
+        first = (_h(ans) == _h(ba[0])) if ba else None
+        out.append([str(kind), _h(r.get("position")), _h(ans), first])
+    return out
+
+
+RECORD_KINDS = ("claim", "swap", "defeat")  # S300: the match recorder's rows the relic track reads
+
+
+def _record_rows(path: Path) -> list | None:
+    """The match recorder's claim / swap / defeat rows (decisions/game_0.jsonl, both seats), or None without it."""
+    if not path.is_file():
+        return None
+    out = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not any(k in line for k in ('"claim"', '"swap"', '"defeat"')):
+            continue  # a cheap filter before parsing (the file is large; compact JSON)
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if o.get("kind") in RECORD_KINDS:
+            out.append(o)
+    return out
+
+
+# S323: the recorder's rows the mechanism counts read, each cut to the fields they use (both seats)
+MECH_KINDS = ("deploy", "spell", "skill", "attack", "dmg", "claim", "swap", "defeat", "round_end", "result")
+_MECH_KEEP = {
+    "deploy": ("owner", "unit", "card", "round", "source"),
+    "spell": ("seat", "card", "round"),
+    "skill": ("seat", "unit", "skill", "round"),
+    "attack": ("seat", "attacker", "target", "damage", "round", "act"),
+    "dmg": ("amount", "by", "owner", "target", "round"),
+    "claim": ("owner", "unit", "card", "relic", "round"),
+    "swap": ("from_unit", "to_unit", "card", "card_type", "round"),
+    "defeat": ("owner", "unit", "card", "killer", "killer_owner", "round"),
+    "round_end": ("round",),
+    "result": ("round",),
+    "answer": ("seat", "unit", "a_kind", "menu", "type", "target", "round"),
+    "decision": ("seat", "unit", "menu_seq", "round"),
+}
+
+
+def _mech_row(o: dict) -> dict | None:
+    """One recorder row cut for the mechanism counts, or None when they do not read it: an answer only when it is a
+    charge (`a_kind` or its value's action), a decision with its acting unit's engagement (dfeat.engaged_now) and the
+    Seeker card of each seat (position.players), a spell's and a round end's unit ids as plain lists."""
+    k = o.get("kind")
+    if k == "answer":
+        val = o.get("value") if isinstance(o.get("value"), dict) else {}
+        if o.get("a_kind") != "charge" and val.get("action") != "charge":
+            return None
+    elif k not in MECH_KINDS and k != "decision":
+        return None
+    out = {"kind": k, **{f: o.get(f) for f in _MECH_KEEP[k] if f in o}}
+    if k == "answer":
+        out["a_kind"] = "charge"
+    elif k == "decision":
+        df = o.get("dfeat") if isinstance(o.get("dfeat"), dict) else {}
+        if "engaged_now" in df:
+            out["engaged"] = df["engaged_now"]
+        pl = ((o.get("position") or {}) if isinstance(o.get("position"), dict) else {}).get("players")
+        sk = {s: v.get("seeker") for s, v in (pl or {}).items() if isinstance(v, dict) and v.get("seeker")}
+        if sk:
+            out["seekers"] = sk
+    elif k == "spell":
+        us = (o.get("targets") or {}).get("units") if isinstance(o.get("targets"), dict) else None
+        out["targets"] = [str(x) for x in us] if isinstance(us, list) else []
+    elif k in ("round_end", "result"):
+        out["units"] = [str(u.get("id")) for u in o.get("units") or [] if isinstance(u, dict) and u.get("id")]
+    return out
+
+
+def _mech_rows(path: Path) -> list | None:
+    """S323: the match recorder's rows the mechanism counts read (decisions/game_0.jsonl, both seats, in order, each
+    cut by _mech_row), or None without the file."""
+    if not path.is_file():
+        return None
+    out = []
+    keep = (*MECH_KINDS, "answer", "decision")
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not any(f'"kind":"{k}"' in line or f'"kind": "{k}"' in line for k in keep):
+            continue
+        if ('"kind":"answer"' in line or '"kind": "answer"' in line) and "charge" not in line:
+            continue  # the many answers: only a charge is read (a cheap filter before parsing)
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        r = _mech_row(o) if isinstance(o, dict) else None
+        if r is not None:
+            out.append(r)
+    return out
+
+
+def _norm_name(s) -> str:
+    return re.sub(r"[^a-z]", "", str(s or "").lower())
+
+
+def mechanism(rows: list, seat: str, seeker_key: str | None = None) -> dict:
+    """S323: per seat-game, the counts that show whether a tuned guide's plays happened, from the recorder's rows
+    (_mech_rows), each defined for any deck:
+    - seeker_first_deploy_round: the round of the seat's Seeker's first deploy (None: never deployed);
+      seeker_deployed_by_spell: 1 when that deploy came from a spell that plays a unit (`source` spell_deploy, e.g.
+      Answer the Call), else 0 (None: never deployed). The Seeker card is the seat's `seeker` in the decisions'
+      position, else the deployed card whose name holds the Seeker key.
+    - sacrifice_defeats: the seat's spells after which an own unit the spell targets was defeated with no enemy killer
+      before the next spell or round end (a self-damage or sacrifice spell's defeat: Somber Surrender, Pact of Demise).
+    - carrier_banish_casts: own relic carriers (claim / swap / defeat rows) that left the table with no defeat row, each
+      booked to the seat's last spell targeting it before the round end that no longer lists it (Deadly Bargain).
+    - seeker_charges: the seat's charge answers (a charge, a charge skill such as Rushdown) by its Seeker;
+      seeker_chained_charges: those whose decision shows the Seeker already engaged (so with another enemy: a charge
+      never targets an enemy it is engaged with); a charge with no decision row is not counted as chained.
+    - largest_hit: the largest single damage the seat dealt to an enemy unit: an attack row's damage, or a dmg row on
+      an enemy unit by an own unit (`by`), or with no `by` after the seat's own spell, skill or attack row (a skill
+      attack such as Smite records no attack row); 0 when none.
+    - seeker_skill:<name>: the Seeker's uses of each skill (skill rows by its unit).
+    - best_activation_damage: the most attack damage one of the seat's units dealt in one activation (attack rows
+      summed per activation `act` and attacker; 0 when none); activations_3plus_attacks: the activations in which one
+      of its units made 3 or more attacks (Liastrum Mindcage's Single Minded, Onslaught, Sweep chains)."""
+    rows = [r for r in rows or [] if isinstance(r, dict)]
+    owner: dict = {}
+    for r in rows:
+        if r.get("kind") == "deploy" and r.get("unit"):
+            owner[str(r["unit"])] = r.get("owner")
+    cards = {str((r.get("seekers") or {}).get(seat)) for r in rows if (r.get("seekers") or {}).get(seat)}
+    key = _norm_name(seeker_key)
+
+    def is_seeker_card(card) -> bool:
+        if cards:
+            return str(card) in cards
+        return bool(key) and key in _norm_name(card)
+
+    seeker_units = {
+        str(r["unit"])
+        for r in rows
+        if r.get("kind") == "deploy" and r.get("owner") == seat and r.get("unit") and is_seeker_card(r.get("card"))
+    }
+    first = next(
+        (
+            r
+            for r in rows
+            if r.get("kind") == "deploy" and r.get("owner") == seat and str(r.get("unit")) in seeker_units
+        ),
+        None,
+    )
+    out: dict = {
+        "seeker_first_deploy_round": first.get("round") if first else None,
+        "seeker_deployed_by_spell": (1 if first.get("source") == "spell_deploy" else 0) if first else None,
+    }
+    # sacrifice defeats
+    sac = 0
+    for i, r in enumerate(rows):
+        if r.get("kind") != "spell" or r.get("seat") != seat:
+            continue
+        mine_t = {t for t in r.get("targets") or [] if owner.get(t) == seat}
+        for x in rows[i + 1 :]:
+            if x.get("kind") in ("spell", "round_end", "result"):
+                break
+            if (
+                x.get("kind") == "defeat"
+                and str(x.get("unit")) in mine_t
+                and x.get("owner") == seat
+                and x.get("killer_owner") in (None, seat)
+            ):
+                sac += 1
+                break
+    out["sacrifice_defeats"] = sac
+    # relic carriers that left without a defeat, booked to the seat's last spell on them
+    held: set = set()
+    defeated = {str(r.get("unit")) for r in rows if r.get("kind") == "defeat"}
+    last_spell: dict = {}
+    seen_on_table: set = set()
+    banish = 0
+    for i, r in enumerate(rows):
+        k = r.get("kind")
+        if k == "claim" and r.get("owner") == seat:
+            held.add(str(r.get("unit")))
+        elif k == "swap" and r.get("card_type") == "relic":
+            if str(r.get("from_unit")) in held:
+                held.discard(str(r.get("from_unit")))
+                if owner.get(str(r.get("to_unit"))) == seat:
+                    held.add(str(r.get("to_unit")))
+        elif k == "defeat":
+            held.discard(str(r.get("unit")))
+        elif k == "spell" and r.get("seat") == seat:
+            for t in r.get("targets") or []:
+                if t in held:
+                    last_spell[t] = i
+        elif k in ("round_end", "result"):
+            now = set(r.get("units") or [])
+            for u in sorted(set(last_spell)):
+                if u not in now and u not in defeated:
+                    banish += 1
+                    held.discard(u)
+                    del last_spell[u]
+            seen_on_table |= now
+    out["carrier_banish_casts"] = banish
+    # charges by the Seeker, chained when its decision shows it engaged
+    engaged = {r.get("menu_seq"): r.get("engaged") for r in rows if r.get("kind") == "decision" and "engaged" in r}
+    charges = [
+        r for r in rows if r.get("kind") == "answer" and r.get("seat") == seat and str(r.get("unit")) in seeker_units
+    ]
+    out["seeker_charges"] = len(charges)
+    out["seeker_chained_charges"] = sum(1 for r in charges if engaged.get(r.get("menu")))
+    # the largest single damage dealt to an enemy unit
+    best, actor = 0, None
+    for r in rows:
+        k = r.get("kind")
+        if k in ("spell", "skill", "attack"):
+            actor = r.get("seat")
+        if k == "attack" and r.get("seat") == seat and isinstance(r.get("damage"), int | float):
+            best = max(best, r["damage"])
+        elif k == "dmg" and r.get("owner") not in (None, seat) and isinstance(r.get("amount"), int | float):
+            by = r.get("by")
+            if (owner.get(str(by)) == seat) if by else actor == seat:
+                best = max(best, r["amount"])
+    out["largest_hit"] = best
+    per_act: dict = collections.defaultdict(lambda: [0, 0])  # (act, attacker) -> [damage, attacks]
+    for r in rows:
+        if r.get("kind") == "attack" and r.get("seat") == seat and r.get("act") is not None:
+            c = per_act[(r["act"], str(r.get("attacker")))]
+            c[0] += r["damage"] if isinstance(r.get("damage"), int | float) else 0
+            c[1] += 1
+    out["best_activation_damage"] = max((c[0] for c in per_act.values()), default=0)
+    out["activations_3plus_attacks"] = len({a for (a, _u), c in per_act.items() if c[1] >= 3})
+    skills = collections.Counter(
+        str(r.get("skill")) for r in rows if r.get("kind") == "skill" and str(r.get("unit")) in seeker_units
+    )
+    for name, n in sorted(skills.items()):
+        out[f"seeker_skill:{name}"] = n
+    return out
+
+
+def relic_track(rows: list, seat: str) -> dict:
+    """S300: the relic carriers from the recorder's rows, in order: a claim gives its unit the relic (S301 rows name
+    the card, relic and husk; older rows the unit only), a deploy swap of a relic moves it to the receiving unit, a
+    defeat drops it. {claims: [{round, side, unit, card, relic, husk}], swaps (relic swaps), deaths: [{round, side,
+    unit, card, carrier, relic}]} with side "me" for the seat's own. A death is a carrier's when the recorder flagged it
+    (its own `carrier`, written only when true; an old record without swap rows would otherwise keep a relic on a
+    unit that handed it over, planeval2 033); the relic named is the track's."""
+    held: dict = {}  # unit id -> relic name (None: a claim whose relic the row does not name)
+    claims, deaths, swaps = [], [], 0
+
+    def side(owner) -> str:
+        return "me" if owner == seat else "opp"
+
+    for r in rows or []:
+        k = r.get("kind")
+        if k == "claim":
+            held[r.get("unit")] = r.get("relic")
+            claims.append(
+                {
+                    "round": r.get("round"),
+                    "side": side(r.get("owner")),
+                    "unit": r.get("unit"),
+                    "card": r.get("card"),
+                    "relic": r.get("relic"),
+                    "husk": r.get("husk"),
+                }
+            )
+        elif k == "swap" and r.get("card_type") == "relic":
+            swaps += 1
+            fu = r.get("from_unit")
+            relic = held.pop(fu, r.get("card")) if fu in held else r.get("card")
+            held[r.get("to_unit")] = relic or r.get("card")
+        elif k == "defeat":
+            u = r.get("unit")
+            relic = held.pop(u, None)
+            relic = relic if r.get("carrier") else None
+            deaths.append(
+                {
+                    "round": r.get("round"),
+                    "side": side(r.get("owner")),
+                    "unit": u,
+                    "card": r.get("card"),
+                    "carrier": bool(r.get("carrier")),
+                    "relic": relic,
+                }
+            )
+    return {"claims": claims, "swaps": swaps, "deaths": deaths}
+
+
+def arm_of(sw: dict | None) -> str | None:
+    """S298: a seat's measurement arm: as recorded (`arm` in its seat_switches row), else from its switches (an older
+    record): "plan" (plan and lessons), "notes" (lessons only), "plan_only", "control"; None when not recorded."""
+    if not isinstance(sw, dict):
+        return None
+    if sw.get("arm"):
+        return str(sw["arm"])
+    gp, le = sw.get("game_plan"), sw.get("lessons")
+    if gp is None and le is None:
+        return None
+    return {(True, True): "plan", (False, True): "notes", (True, False): "plan_only"}.get(
+        (bool(gp), bool(le)), "control"
+    )
+
+
 def records(path: str | Path, seat: str | None = None) -> list:
-    """The records of one folder or packed file: a two-agent game's folder gives one per seat (or the seat named)."""
+    """The records of one folder or packed file: a two-agent game's folder gives one per seat (or the seat named).
+    S320 (triage8 L-P18: mine_out.txt's phantom "1*" and "2*" rows, an unexpanded pattern mined as an empty game): a
+    path that is neither a folder nor a file is refused (ValueError)."""
+    if not Path(path).exists():
+        raise ValueError(f"no game folder or record at {str(path)!r}")
     if seat is None and two_seat_folder(path):
         return [load(path, s) for s in SEATS]
     return [load(path, seat)]
@@ -495,6 +835,95 @@ def through_game(g: Game) -> dict:
 # --- B. the mastery ledger ----------------------------------------------------------------------------------------
 
 CAUSES = ("relic_claim", "husk_reclaim", "unit_defeat", "seeker_defeat", "carrier_lost", "other")
+# S300: spells whose removal of a unit is not a defeat (Demanifest: "Return a non-Seeker unit ... to its owner's hand.
+# It loses any equipped relic.") and whose defeat gives the other side half its worth (Gift of Flesh: "your opponents
+# gain half the mastery (rounded down) they would normally gain")
+RETURN_TO_HAND = ("Demanifest",)
+HALF_WORTH = ("Gift of Flesh",)
+CAST_TARGETS_RE = re.compile(r"\b([ME]\d+) \(")
+# S318 (fix round 7, triage7 M1: the view's L1 fix moved a channel's targets out of the cast line, so a Demanifest in
+# planeval5 023 was booked as a defeat worth +5): "[spell] Red (you)'s Demanifest targets E2 (Warden's Lancer)"
+CAST_TARGETS_LINE_RE = re.compile(r"^\[(spell|swift)\] (Red|Blue)(?: \((?:you|enemy)\))?'s (.+?) targets (.+)$")
+
+
+def _casts_on(evs: list) -> dict:
+    """{unit code: [spells cast on it]} from the '[spell] / [swift] ... casts X (channel) on M3 (card), ...' lines and
+    (S318) the separate '[spell] ... 's X targets E2 (card), ...' lines (each spell once per unit)."""
+    out: dict = {}
+    for e in evs:
+        t = e["text"]
+        m = CAST_RE.match(t)
+        if m and " on " in t:
+            spell, rest = m.group(3), t.split(" on ", 1)[1]
+        else:
+            m = CAST_TARGETS_LINE_RE.match(t)
+            if not m:
+                continue
+            spell, rest = m.group(3), m.group(4)
+        for code in CAST_TARGETS_RE.findall(rest):
+            if spell not in out.get(code, []):
+                out.setdefault(code, []).append(spell)
+    return out
+
+
+DEPLOY_RE = re.compile(r"^(player[12]|Red|Blue)(?: \((?:you|enemy)\))? deploys (.+?)\.?$")
+RAW_ID_RE = re.compile(r"\b(deployed_\w+) \(([^()]+)\)")
+_COSTS: dict | None = None
+
+
+def _printed_cost(card: str) -> int | None:
+    """A card's printed echo cost (data/card_database.json), which is its defeat's worth (Combat.defeat_mastery)."""
+    global _COSTS
+    if _COSTS is None:
+        try:
+            db = json.loads((HERE.parents[1] / "data" / "card_database.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            db = {}
+        _COSTS = {
+            str(c.get("name")): int(c["echo_cost"])
+            for c in (db.get("cards") or [] if isinstance(db, dict) else [])
+            if isinstance(c, dict) and isinstance(c.get("echo_cost"), int | float) and c["echo_cost"] > 0
+        }
+    return _COSTS.get(card)
+
+
+def _deployed_and_gone(evs: list, ua: dict, ub: dict, mine_seat: str, banished: list) -> list:
+    """S320 (triage8 (f)): units deployed between two views that the later view does not hold: [(the side the defeat
+    scores for, card, worth, the engine's raw id or None)]. A deploy is matched against the later view's NEW units of
+    that side and card; a banished card (BANISH_RE) or one a Demanifest named is not a defeat."""
+    deployed: list = []
+    for e in evs:
+        m = DEPLOY_RE.match(e["text"])
+        if m:
+            seat = m.group(1) if m.group(1).startswith("player") else ("player1" if m.group(1) == "Red" else "player2")
+            deployed.append(("me" if seat == mine_seat else "opp", m.group(2).strip()))
+    if not deployed:
+        return []
+    new = collections.Counter()
+    for uid, u in ub.items():
+        if uid not in ua:
+            new[("me" if (bool(u.get("mine")) or uid.startswith("M")) else "opp", u.get("card"))] += 1
+    returned = set()
+    raw: dict = {}
+    for e in evs:
+        t = e["text"]
+        for rid, card in RAW_ID_RE.findall(t):
+            raw.setdefault(card, rid)
+            if any(f"{c} targets" in t or f"casts {c}" in t for c in RETURN_TO_HAND):
+                returned.add(card)
+    left = list(banished)
+    out = []
+    for side, card in deployed:
+        if new[(side, card)] > 0:
+            new[(side, card)] -= 1
+            continue
+        if card in left:
+            left.remove(card)
+            continue
+        if card in returned:
+            continue
+        out.append(("opp" if side == "me" else "me", card, _printed_cost(card), raw.get(card)))
+    return out
 
 
 def ledger(g: Game) -> dict:
@@ -556,6 +985,7 @@ def ledger(g: Game) -> dict:
         ua, ub = g.units(va), g.units(vb)
         banished = [m.group(3) for e in evs for m in [BANISH_RE.match(e["text"])] if m]
         banished_carriers: list = []
+        casts = _casts_on(evs)
         for uid, u in ua.items():
             card = u.get("card")
             if uid in ub or back_later(uid, card, b):
@@ -587,7 +1017,42 @@ def ledger(g: Game) -> dict:
             m = DEF_RE.search(str(u.get("defeat") or ""))
             worth = int(m.group(2)) if m else None
             pen = int(m.group(4)) if (m and m.group(4)) else 0
-            seeker = card in (g.seeker_card("me"), g.seeker_card("opp"))
+            on_it = casts.get(uid) or []
+            if any(c in RETURN_TO_HAND for c in on_it):
+                # S300 (planeval2 049/060/063): returned to its owner's hand: no mastery to the other side (the relic's
+                # 10 the owner loses still shows in the views, so the defeat text's penalty stays booked)
+                rows.append(
+                    {
+                        "round": rnd,
+                        "side": gain_side,
+                        "cause": "returned to hand (no mastery)",
+                        "points": 0,
+                        "unit": uid,
+                    }
+                )
+                if pen:
+                    explained[loss_side]["carrier_lost"] -= pen
+                    rows.append({"round": rnd, "side": loss_side, "cause": "carrier_lost", "points": -pen, "unit": uid})
+                defeats.append(
+                    {
+                        "round": rnd,
+                        "unit": uid,
+                        "card": card,
+                        "own": own,
+                        "returned_to_hand": True,
+                        "seeker": False,
+                        "carrier": bool(u.get("carrier")) or bool(pen),
+                        "worth": 0,
+                        "item": b,
+                        "last_view": a,
+                    }
+                )
+                continue
+            if worth is not None and any(c in HALF_WORTH for c in on_it):
+                worth //= 2  # S300 (082/086/091): Gift of Flesh: the other side gains half, rounded down
+            # S300 (033: the enemy Seeker's defeat booked as unit_defeat): the view flags a Seeker unit; an older
+            # record without the flag falls back on the Seeker card the view names (its own side's only)
+            seeker = bool(u.get("seeker")) or card in (g.seeker_card("me"), g.seeker_card("opp"))
             cause = "seeker_defeat" if seeker else "unit_defeat"
             if worth is not None:
                 explained[gain_side][cause] += worth
@@ -608,8 +1073,19 @@ def ledger(g: Game) -> dict:
                     "last_view": a,
                 }
             )
+        gone_new = _deployed_and_gone(evs, ua, ub, g.mine_seat, banished)
         for s, (x, y) in (("me", (ma[0], mb[0])), ("opp", (ma[1], mb[1]))):
             rest = (y - x) - sum(explained[s].values())
+            # S320 (triage8 (f), 012p1 l97-l104: the enemy deployed Tragedy of the Wronged and sacrificed it with Pact
+            # of Demise between two of the seat's views): a unit deployed and gone before any view showed it, booked
+            # at its printed worth only where this side's mastery shows that much unexplained
+            for gain_side, card, worth, rid in gone_new:
+                if gain_side == s and worth and 0 < worth <= rest:
+                    explained[s]["unit_defeat"] += worth
+                    rest -= worth
+                    rows.append(
+                        {"round": rnd, "side": s, "cause": "unit_defeat", "points": worth, "unit": rid, "card": card}
+                    )
             # a banished relic carrier: the older engine took the owner's 10 (base_pol_s3, plan_pol_s5), the run-3 one
             # did not (h3p_s8); booked only where the owner's mastery shows it
             for side, uid in banished_carriers:
@@ -807,6 +1283,13 @@ PAID_RE = re.compile(r"^\[([^\]]+)\] (.+?) takes (\d+) damage instead of (\d+) e
 # a damage source naming the unit it comes from ('Rend of E2 (Auric Evenhand)', 'Noxious Fumes of M4 (Revalis
 # Penitent)', 'Death Throes of E3 (...)'; agent_view.lua AB.damage_source)
 SRC_UNIT_RE = re.compile(r"\b(?:of|by) (M|E)\d+ \((.+?)\)")
+# S300: a spell's own attack ('Rebounding Throw's attack by E1 (Auric Evenhand)'); bare enemy-side skills; Death Throes
+SPELL_ATTACK_RE = re.compile(r"'s attack by (?:M|E)\d+\b")
+# a spell's attack line label names the spell ("Rebounding Throw attack"); "free attack", "granted attack" and
+# "skill attack" are lower case
+SPELL_LABEL_RE = re.compile(r"^[A-Z][^()]* attack$")
+ENEMY_SKILLS = ("Dire",)
+DEATH_THROES = ("death_throes", "Death Throes")
 
 
 def _damage_class(g: Game, k: int, card: str, src: str) -> str:
@@ -826,6 +1309,20 @@ def _damage_class(g: Game, k: int, card: str, src: str) -> str:
     if src.startswith("its own"):
         return "own effect"
     own = "Red" if g.mine_seat == "player1" else "Blue"
+    if SPELL_ATTACK_RE.search(src):
+        return "attack"  # S300 (rules_checks_3 item 1): a spell's attack (Rebounding Throw, Trial of Stone) is rolled
+    if src in ENEMY_SKILLS:
+        return "effect (no roll)"  # S300 (080/086): Dire hurts the enemy that activates engaged with its holder
+    if src in DEATH_THROES:
+        # S300: the Death Throes of the unit that fell: the target of the nearest attack line before (an own
+        # attacker's target is the enemy's unit); no attack line: the enemy's
+        j = k - 1
+        while j >= 0 and g.items[j]["k"] == "E":
+            m = ATTACK_RE.match(g.items[j]["text"])
+            if m:
+                return "effect (no roll)" if m.group(1) == own else "own effect"
+            j -= 1
+        return "effect (no roll)"
     su = SRC_UNIT_RE.search(src)
     if su and su.group(1) == "M":
         return "own effect"
@@ -836,6 +1333,8 @@ def _damage_class(g: Game, k: int, card: str, src: str) -> str:
         t = g.items[j]["text"]
         m = ATTACK_RE.match(t)
         if m:
+            if m.group(4) == card and SPELL_LABEL_RE.match(str(m.group(5) or "")):
+                return "attack"  # S301 records: a spell's attack line, labelled "(Rebounding Throw attack)"
             if m.group(4) == card and (su is None or su.group(2) == m.group(2)):
                 return "attack rider"
             if su is None and m.group(2) == card and m.group(1) == own:
@@ -881,6 +1380,11 @@ def _cast_removes(g: Game, k: int, unit: str, card: str) -> bool:
     return True
 
 
+# S300: "As an ally would suffer lethal damage, choose another ally within 6 inches to be defeated" (the cast line
+# names the saved ally, then the chosen one)
+SACRIFICE_SECOND = ("Price of Devotion",)
+
+
 def _killer(g: Game, unit: str, card: str, lo: int, hi: int, removal_only: bool = False) -> dict:
     """The last event in items lo..hi that hurt or removed the unit (`removal_only`: an effect that defeats outright,
     with no damage: a cast naming it, the caster's side deciding own / enemy)."""
@@ -890,6 +1394,12 @@ def _killer(g: Game, unit: str, card: str, lo: int, hi: int, removal_only: bool 
         if it["k"] != "E":
             continue
         t = it["text"]
+        m = CAST_RE.match(t)
+        if m and m.group(3) in SACRIFICE_SECOND and " on " in t:
+            # S300 (016/018/...: 'not found in the events'): the second ally named is the one defeated
+            codes = CAST_TARGETS_RE.findall(t.split(" on ", 1)[1])
+            if len(codes) >= 2 and codes[1] == unit:
+                return {"how": "own effect", "by": f"own sacrifice ({m.group(3)})", "item": k}
         m = PLAIN_CAST_RE.match(t)
         if m and _cast_removes(g, k, unit, card):
             if m.group(1) == own:
@@ -951,6 +1461,11 @@ def _last_view_with(g: Game, unit: str, before: int, alive: bool = False) -> int
     return None
 
 
+def not_defeated(x: dict) -> bool:
+    """A losses row that is no defeat: banished, or (S300) returned to its owner's hand."""
+    return bool(x.get("banished") or x.get("returned_to_hand"))
+
+
 def losses(g: Game, led: dict, acts: list, expo: list) -> list:
     """Each own unit defeated (a banished unit is listed with `banished`, not as a defeat): the round, its worth to the
     enemy, carrier or not, what killed it (the last event before its defeat that hurt or removed it), its hp in the
@@ -962,6 +1477,17 @@ def losses(g: Game, led: dict, acts: list, expo: list) -> list:
             continue
         if d.get("banished"):
             out.append({"round": d["round"], "unit": d["unit"], "card": d["card"], "banished": True})
+            continue
+        if d.get("returned_to_hand"):
+            out.append(
+                {
+                    "round": d["round"],
+                    "unit": d["unit"],
+                    "card": d["card"],
+                    "carrier": d.get("carrier"),
+                    "returned_to_hand": True,
+                }
+            )
             continue
         # a unit at 0 health can stay on the board for a while (Last Wail's action before its removal): the damage
         # came after the last view that showed it alive, and the first 'Mx defeated' alarm after that view ends it
@@ -1357,7 +1883,7 @@ def last_round_husk(g: Game, led: dict, ls: list) -> list:
     )
     out = []
     for x in ls:
-        if x["round"] == last and not x.get("banished") and x["carrier"]:
+        if x["round"] == last and not not_defeated(x) and x["carrier"]:
             out.append(
                 {
                     "round": last,
@@ -1790,7 +2316,13 @@ def mine(rec_or_path) -> dict:
         "setup": setup_measures(g, led, th, res),
         "play": play_measures(g, th, acts),
         "replay_of": rec.get("replay_of"),
+        # S300: per-claim records and the carrier at each death, from the match recorder's rows (None without them)
+        "relics": relic_track(rec["record_rows"], g.mine_seat) if rec.get("record_rows") is not None else None,
+        # S323: the mechanism counts (a tuned guide's plays), from the recorder's rows (None without them)
+        "mechanism": mechanism(rec["mech_rows"], g.mine_seat, g.seats[0]) if rec.get("mech_rows") is not None else None,
     }
+    out["connector"] = connector_measures(g, rec)
+    out["behaviour"] = behaviour(rec)  # S318: per-decision rows for the twin comparison (eval_pairs analyze)
     ts = rec.get("two_seat")
     if isinstance(ts, dict):
         # a two-agent game, mined for one seat: which seat, its switches (None: not recorded), the game's seed
@@ -1798,10 +2330,140 @@ def mine(rec_or_path) -> dict:
         out["seat"] = ts.get("seat")
         out["game_plan"] = ts.get("game_plan")
         out["lessons"] = ts.get("lessons")
+        out["arm"] = ts.get("arm")
         if ts.get("seed") is not None:
             out["seed"] = ts.get("seed")
     out["scalars"] = scalars(out)
     return out
+
+
+# S302 (M15): the rows and reply texts of a plan-caused stop (the plan rework removed them all: expected 0)
+STOP_EVENTS = ("step_act_stop", "first_act_stop", "check_stop", "rule_override")
+STOP_TEXTS = ("not sent: a plan step",)  # the old PLAN_STEP_REFUSED; the new text says the game steps were sent
+
+
+def connector_measures(g: Game, rec: dict) -> dict:
+    """S302 (M15): per seat-game, what the connector did for the seat: its calls and deciding seconds (the seat's
+    summary file; None without it), the plan's re-shows by trigger (check_shown rows), the rule reminders (rule_nudge
+    rows; the setup bid's rule 0 apart as reminders_setup), the notes shown at plan time (ids), the decision notes
+    (ids), the plan fields a write dropped (`dropped` on game_write / setup_write rows; re-shows count every trigger,
+    `hold` included), whether the threat list was said, the notes store's short hash and live-note count (the host's
+    notes_store row, else summary.notes, else the trail's notes rows), the rule stops (STOP_EVENTS rows plus act
+    replies with a STOP_TEXTS text: expected 0) and the seat's arm. A two-agent record only reads its own seat's."""
+    summ = rec.get("summary") if isinstance(rec.get("summary"), dict) else {}
+    plan = [a for _i, a in _plan_events(g)]
+    trig: collections.Counter = collections.Counter()
+    for a in plan:
+        if a["event"] == "check_shown":
+            for k in a.get("trigger") or ["(none recorded)"]:
+                trig[str(k)] += 1
+    nudges = [a for a in plan if a["event"] == "rule_nudge"]
+    # S303: a plan write stores what parses and names the fields that did not (`dropped`; older rows: none)
+    dropped = [
+        str(x)
+        for a in plan
+        if a["event"] in ("game_write", "setup_write")
+        for x in (
+            a.get("dropped") if isinstance(a.get("dropped"), list) else [a["dropped"]] if a.get("dropped") else []
+        )
+    ]
+    notes = [t.get("args") for t in g.trail if t.get("kind") == "notes" and isinstance(t.get("args"), dict)]
+    store = next(
+        (
+            (t.get("args") or {}).get("notes_store")
+            for t in g.trail
+            if t.get("kind") == "notes_store" and isinstance(t.get("args"), dict)
+        ),
+        None,
+    ) or summ.get("notes_store")
+    sn = summ.get("notes") if isinstance(summ.get("notes"), dict) else {}
+    shown_rows = [a for a in notes if a.get("event") == "shown"]
+    shown = sn.get("shown")
+    if shown is None and shown_rows:
+        shown = [i for a in shown_rows for i in a.get("ids") or []]
+    at = sn.get("at")
+    if at is None and notes:
+        at = [a.get("id") for a in notes if a.get("event") == "at"]
+    threats = sn.get("threats_said")
+    if threats is None and notes:
+        threats = any(a.get("event") == "threats" and a.get("shown") for a in notes)
+    sha = (store or {}).get("sha") or sn.get("file") or next((a.get("file") for a in shown_rows if a.get("file")), None)
+    stop_rows = collections.Counter(a["event"] for a in plan if a["event"] in STOP_EVENTS)
+    stop_replies = sum(
+        1 for t in g.trail if t.get("kind") == "act" and any(x in str(t.get("reply") or "").lower() for x in STOP_TEXTS)
+    )
+    ts = rec.get("two_seat") if isinstance(rec.get("two_seat"), dict) else {}
+    timed, per_round = note_uptake(g.trail)
+    return {
+        "notes_timed": timed,
+        "notes_per_round": per_round,
+        "arm": ts.get("arm"),
+        "calls": summ.get("calls"),
+        "deciding_s": summ.get("deciding_s"),
+        "reshows": sum(trig.values()),
+        "reshows_by_trigger": dict(sorted(trig.items())),
+        "plan_fields_dropped": len(dropped),
+        "plan_fields_dropped_names": dropped,
+        "reminders": sum(1 for a in nudges if not _is_setup_rule(a)),
+        "reminders_setup": sum(1 for a in nudges if _is_setup_rule(a)),
+        "notes_shown": list(shown) if shown is not None else None,
+        "notes_at": list(at) if at is not None else None,
+        "threats_said": bool(threats) if threats is not None else None,
+        "notes_file_sha": sha,
+        "notes_live": (store or {}).get("live"),
+        "rule_stop_rows": dict(sorted(stop_rows.items())),
+        "rule_stops": sum(stop_rows.values()) + stop_replies,
+    }
+
+
+def _act_text(row: dict) -> str:
+    """An act's steps as sent and the reply's step lines ("step 1 '2': claim ... with M3": the label a bare number
+    stood for)."""
+    a = row.get("args")
+    steps = a.get("plan") if isinstance(a, dict) else a
+    steps = [str(x) for x in steps] if isinstance(steps, list) else [str(steps or "")]
+    said = [ln.strip() for ln in str(row.get("reply") or "").split("\n") if ln.strip().startswith("step ")]
+    return " | ".join(steps + said)
+
+
+def note_uptake(trail: list) -> tuple:
+    """S318 (fix round 7): ([{id, round, kind, took}], {round: notes shown}). Each timed note shown (a `timed` notes
+    row): `took` is whether the seat's next act (the answer to that decision) took what the note's `favours` favours
+    (mine_lessons.favours_took: a match found / an avoid not found), None for a note without `favours` or with no act
+    after it. Per round: every note line the seat was shown (the plan-time block's notes, `at`, `now_true` and `timed`
+    notes), by the round of its row."""
+    import mine_lessons as ML  # noqa: PLC0415
+
+    out: list = []
+    per_round: collections.Counter = collections.Counter()
+    for i, t in enumerate(trail):
+        a = t.get("args")
+        if t.get("kind") != "notes" or not isinstance(a, dict):
+            continue
+        ev, rnd = a.get("event"), a.get("round")
+        if ev == "shown":
+            per_round[str(rnd)] += len(a.get("ids") or [])
+        elif ev in ("at", "now_true", "timed"):
+            per_round[str(rnd)] += 1
+        if ev != "timed":
+            continue
+        took = None
+        if a.get("favours"):
+            nxt = next((x for x in trail[i + 1 :] if x.get("kind") == "act"), None)
+            if nxt is not None:
+                took = ML.favours_took(a["favours"], _act_text(nxt))
+        out.append({"id": a.get("id"), "round": rnd, "kind": a.get("kind"), "took": took})
+    return out, dict(sorted(per_round.items(), key=lambda kv: (len(kv[0]), kv[0])))
+
+
+def behaviour(rec: dict) -> dict | None:
+    """S318: the seat's decisions for the twin comparison (decision_seq rows) and the share of them that are the
+    built-in bot's first choice; None for a record without decisions.jsonl."""
+    seq = rec.get("decision_seq")
+    if seq is None:
+        return None
+    firsts = [x[3] for x in seq if x[3] is not None]
+    return {"decisions": seq, "first_choice_share": _rate(sum(firsts), len(firsts))}
 
 
 def _rate(num: int, den: int):
@@ -1813,7 +2475,7 @@ def scalars(m: dict) -> dict:
     th, led, rs = m["through"], m["ledger"], m["resources"]
     t = (led.get("totals") or {}) if led.get("available") else {}
     rounds = th.get("rounds") or 0
-    ls = [x for x in m["losses"] or [] if not x.get("banished")]
+    ls = [x for x in m["losses"] or [] if not not_defeated(x)]
     kc, cc, sm = m["kill_chances"], m["claim_chances"], m["spirit_master"]
     cc_known = [c for c in cc if c["claimed_by_me"] is not None]
     # a kill the unit could still choose: it activated after the view and the target was still there
@@ -1886,6 +2548,17 @@ def scalars(m: dict) -> dict:
         s[k] = int(v) if isinstance(v, bool) else v
     for k in PLAY_SCALARS:
         s[k] = pl.get(k)
+    # S302 (M15): the connector's measures, per seat-game (None: not in this record)
+    c = m.get("connector") or {}
+    s["calls"] = c.get("calls")
+    s["deciding_s"] = c.get("deciding_s")
+    s["reshows"] = c.get("reshows")
+    s["reminders"] = c.get("reminders")
+    s["plan_fields_dropped"] = c.get("plan_fields_dropped")
+    s["notes_shown_n"] = len(c["notes_shown"]) if c.get("notes_shown") is not None else None
+    s["notes_at_n"] = len(c["notes_at"]) if c.get("notes_at") is not None else None
+    s["threats_said"] = int(c["threats_said"]) if c.get("threats_said") is not None else None
+    s["rule_stops"] = c.get("rule_stops")
     # the counts per round (a raw count grows with the game's length)
     for k in PER_ROUND:
         v = s.get(k)
@@ -1949,7 +2622,12 @@ def _mean_sd(xs: list) -> tuple:
 
 
 def plan_group(g: dict) -> str:
-    """`--by plan`: "plan" (the seat had the game plan), "control" (it had not), "unrecorded" (no per-seat record)."""
+    """`--by plan`: the seat's arm (S302: "plan", "notes", "plan_only" or "control", as recorded; a notes seat is never
+    filed under control); an older record without an arm: "plan" (the seat had the game plan) or "control";
+    "unrecorded" (no per-seat record)."""
+    arm = g.get("arm")
+    if arm:
+        return str(arm)
     gp = g.get("game_plan")
     return "unrecorded" if gp is None else ("plan" if gp else "control")
 
@@ -2077,7 +2755,7 @@ def summary_md(games: list) -> str:
             c["... the unit died"] += bool(x["died"])
         c["ended with an attack on the menu"] += len(gm["ap_left_with_attack"])
         for x in gm["losses"] or []:
-            if not x.get("banished"):
+            if not not_defeated(x):
                 kills[s][x["killed_by"]] += 1
     rows = list(dict.fromkeys(k for s in sets for k in pool[s]))
     lines += ["", "Pooled occasions (each a row in the JSON; counts over the ten games of a set):", ""]
@@ -2118,7 +2796,21 @@ def main(argv=None) -> int:
         if a.pack:
             pack(load(a.folders[0], a.seat), Path(a.pack))
             return 0
-        recs = [r for f in a.folders for r in records(f, a.seat)]
+        recs = []
+        missing = 0
+        for f in a.folders:
+            # S320 (triage8 L-P18): a shell that does not expand a pattern ('games/1*' in PowerShell) passes it as
+            # it is: expanded here; a pattern or path that names no game is said and skipped, never mined empty
+            paths = [f]
+            if any(ch in f for ch in "*?[") and not Path(f).exists():
+                pf = Path(f)
+                paths = sorted(str(x) for x in pf.parent.glob(pf.name)) if pf.parent.is_dir() else []
+            if not paths or not all(Path(x).exists() for x in paths):
+                print(f"error: no game folder or record matches {f!r} (skipped)", file=sys.stderr)
+                missing += 1
+                continue
+            for x in paths:
+                recs += records(x, a.seat)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -2142,7 +2834,7 @@ def main(argv=None) -> int:
         Path(a.summary).write_text(md, encoding="utf-8")
     if a.json:
         Path(a.json).write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
-    return 0
+    return 2 if missing else 0
 
 
 if __name__ == "__main__":

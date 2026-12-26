@@ -111,7 +111,9 @@ class TestRound9Core(unittest.TestCase):
 
     def test_the_deck_clock_line_and_its_alarm(self):
         ad = Fake([menu(1)])
-        ad.view_data = self._clock("me", 6, "player2", 20)
+        # AMENDED S319 (triage7 item 1): a deck end more than 2 rounds away is one neutral clock line, so the round is
+        # moved within 2 rounds of the R13 short Refresh (was R6)
+        ad.view_data = self._clock("me", 11, "player2", 20)
         out = Core(ad).wait_for_turn(1)
         self.assertIn("you deck 12, short at the R13 Refresh (R12 after 1 extra draw)", out)
         self.assertIn("you come up short first, 1 Refresh(es) before the enemy", out)
@@ -129,9 +131,9 @@ class TestRound9Core(unittest.TestCase):
             ("opp", "player2", None, 20, False),
         ):
             core = Core(Fake([menu(1), menu(2)]))
-            core.adapter.view_data = self._clock(first, 4, ini, mastery, both)
+            core.adapter.view_data = self._clock(first, 9, ini, mastery, both)
             core.wait_for_turn(1)
-            core.adapter.view_data = self._clock(first, 6, ini, mastery, both)
+            core.adapter.view_data = self._clock(first, 11, ini, mastery, both)
             out = core.act(["move 1,2"])
             self.assertEqual("!!! DECK:" in out, fires, (first, ini, out))
             if first == "me":
@@ -139,8 +141,8 @@ class TestRound9Core(unittest.TestCase):
                 # short first, WHATEVER it scored lately (the old "two rounds without scoring" gate is gone on
                 # purpose); scoring since two rounds ago no longer silences it.
                 core2 = Core(Fake([menu(1)]))
-                core2.mastery_by_round = {4: 10}
-                core2.adapter.view_data = self._clock(first, 6, ini, mastery, both)
+                core2.mastery_by_round = {9: 10}
+                core2.adapter.view_data = self._clock(first, 11, ini, mastery, both)
                 self.assertIn("!!! DECK:", core2.wait_for_turn(1))
         self.assertEqual(removed_in(out), [])
 

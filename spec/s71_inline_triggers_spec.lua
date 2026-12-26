@@ -425,6 +425,9 @@ describe("S71 the inline triggers queue so section 14.4 can order them", functio
                 card_name = "Reaper",
             })
             unit("E", "player2", { position = { 1, 1, 0 }, health = 1 })
+            -- S318 (triage7 A14): the Transmuter offers only a spell with a legal target; Liastrum Discharge aims at
+            -- an enemy, so one must still stand once E is defeated
+            unit("E2", "player2", { position = { 0, 1, 20 } })
             Legacies._register_liastrum_transmuter("player1")
             activation("U")
             State.players.player1.echo = 0

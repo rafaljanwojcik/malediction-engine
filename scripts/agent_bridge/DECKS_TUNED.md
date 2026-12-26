@@ -1,0 +1,240 @@
+# Seeker deck guides, tuned
+
+The released DECKS.md sections of eight Seekers, each followed by a block of combos with how to carry them out (suggestions, never orders). Read by default instead of the released section for these eight Seekers; every other Seeker reads DECKS.md. The released section is read instead with the off switch (`AGENT_BRIDGE_TUNED_GUIDES=0`, `serve --released-guides` or `mcp_server.py --released-guides`) or, per seat in a two-agent game, with `serve --two-seats --guide-seat`.
+
+## griza
+
+Seeker: **Griza, Lingering Wound** (hp 14, spd 6, rng 0, def 16): skills: Soul Sacrifice, Spirit Master
+Legacy: **Ihreniv** (always active; starting echo 20): skills: Last Wail, Essence Burst
+Deck: 15 unit, 5 attachment, 5 swift, 5 channel, 1 legacy, 1 seeker. By its tags it is good at healing, protecting allies, drawing cards, extra actions for allies.
+
+Key cards (card text):
+- Somber Surrender (x2, swift, cost 3): Deal any amount of damage to an ally you own, up to its health. Another ally recovers health equal to the damage suffered this way.
+- Dilemma of Fate (x2, channel, cost 3): An opponent chooses an effect for you to resolve: - Choose an ally. It recovers 8 health. - Choose up to two enemies. Deal 4 damage to each of them.
+- Rush of Salvation (x2, swift, cost 3): As an opponent declares an attack against an ally, another ally may perform a move with twice its SPD as long as it finishes that action nearby the defender. If it does, it absorbs the damage that would be dealt to the defender.
+- Tragedy of Greed (x3, unit, cost 3): skills: Jinx
+- Brighthold Custodian (x3, unit, cost 5): skills: Distract, Riposte
+- Tear of Gold (x3, attachment, cost 1): skills: Empower Healing
+
+AP skills (each is an action; compare with `odds`):
+- Onslaught (2 AP; Disgraced Kinship): This unit performs up to three separate melee attacks. When: against a wounded enemy or a carrier already in melee reach (1"): 2 AP, so no paid move first (odds ... with Onslaught).
+- Spirit Master (1 AP; Griza, Lingering Wound): Another Spirit ally within 6 inches performs a melee attack using this unit's ACC, POW, and abilities instead of its own. When: to give a Spirit this unit's attack profile.
+- Sweep (1 AP; Epher, the Setting Sun): This unit performs two separate melee attacks with -2 ACC against two different enemies.
+
+Combos (AP / echo costs in brackets):
+- Soul Sacrifice: in Griza's activation pay any spell's cost, a swift's too, with her health instead of echo, even at 0 echo, while her health stays above the cost; the health spent leaves her in reach of no-roll damage.
+- Spirit Master (Griza, 1 AP): another Spirit ally within 6" (Tragedy of Greed, Tragedy of the Wronged, Epher, or any Umberland Lantern bearer) attacks in melee with Griza's ACC 4, POW 5/3 and abilities: the target already in its melee reach by Griza's abilities (not its own Reach); an extra action: the Spirit still activates.
+- Essence Burst (Ihreniv): allies healed by a spell you play deal that spell's cost to an enemy engaged with one of them: Somber Surrender (3, swift: hurt one ally, heal another); Dilemma of Fate (3) heals only if the opponent chooses its heal (an opponent chooses its effect).
+- Pact of Demise (2): your non-Seeker ally and an enemy of its rank or lower engaged with it are both defeated, each defeat scored as usual (you gain the enemy's cost, the enemy your ally's; a relic carrier's owner loses 10 and its husk stays where it stood): a cheap unit traded for a dearer one of its rank.
+- Last Wail: a Spirit ally about to be removed first takes ONE action of up to 2 AP: an attack, a move, a charge or a shift (a skill of up to 2 AP too); it ends after that action.
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Deadly Bargain (2) banishes a basic or elite ally you own: not a defeat, so the enemy scores nothing and no husk appears; a Spirit played in its place (Tragedy of Greed 3, Tragedy of the Wronged 7, Epher 8, Griza) takes its attachments, the relic too. How: cast it on a relic carrier likely to die this round or next, with the Spirit's echo ready (5 in all with Tragedy of Greed); that is about a 15-point swing. On a healthy carrier it only trades a unit.
+- Somber Surrender (3) can take a doomed Spirit's whole health: the heal goes to a wounded engaged ally (up to its missing health), Essence Burst deals 3 to an enemy engaged with it, Last Wail first gives the Spirit a 2-AP action, and Tragedy of Greed's Jinx makes the opponent discard. How: cast it on a Spirit that is about to fall anyway, with a wounded ally engaged. A plain heal is better when it saves a carrier from the next hit.
+
+## jonru
+
+Seeker: **Mad Jonru, Starving Maw** (hp 18, spd 5, rng 0, def 12): skills: Graft, Necrophage
+Legacy: **Malwat Cauldron** (always active; starting echo 20): skills: Feverish Study, Salvage the Flesh
+Deck: 15 unit, 9 swift, 3 attachment, 3 channel, 1 legacy, 1 seeker. By its tags it is good at gaining echo, boosting attacks, drawing cards, extra actions for allies.
+
+Key cards (card text):
+- Chimer Improvement (x3, swift, cost 3): Choose one: * During this activation, an ally gains Resistance 2. (Whenever this unit is dealt damage, it suffers 2 fewer damage.) * During this activation, an ally gains Berserk 2. (While this unit's health is lower than or equal to half its HP, it gets +2 POW.)
+- Body Harvest (x3, swift, cost 2): Banish a unit that has been defeated this activation from your discard pile. If you do, you may search your deck for a unit of its rank or that shares one of its abilities. If you do, you may reveal it and add it to your hand, then shuffle your deck.
+- Lobotomy (x2, swift, cost 3): As a player chooses a unit to activate but before that unit is activated, choose a non-Seeker enemy. That enemy loses all abilities until the end of the activation.
+- Abyssal Hybrid (x3, unit, cost 4): skills: Invigorated, Energy Drain 2
+- Corpseleech (x3, unit, cost 2): skills: Mind Drain 2
+- Liastrum Mindcage (x2, attachment, cost 2): skills: Single Minded
+
+AP skills (each is an action; compare with `odds`):
+- Graft (1 AP; Chimer Fleshgrafter, Mad Jonru, Starving Maw): Banish a unit from your hand or discard pile and choose one of its abilities or stats. If you do, another ally you own within 3 inches performs an action of up to 1AP using the chosen ability or stat.
+
+Combos (AP / echo costs in brackets):
+- Banish engine: Necrophage (as Jonru activates: banish a unit card from any discard, gain its abilities) and Graft (an exhausted ally too). ACC, POW or RNG make an attack, SPD a move, replacing the printed value (modifiers still apply); never DEF or HP. A Seeker card is not a unit card.
+- Malwat Cauldron (legacy): Feverish Study draws 3 each Refresh; with 2 or fewer units in your discard after the draws, discard one. Salvage the Flesh: an action-phase banish heals an ally 2.
+- Mill: as an enemy engaged with a Corpseleech activates, its owner discards its top 2 (2 echo lost if a spell is among them); a graze (not a hit, not a critical graze) scored against a Tormented Head bearer discards the attacker's owner's top 2.
+- Kills: Experiment 2's kill (attack or ability, not a spell) draws a card once per activation and allows an extra channel; Epitaph Librarian's kill in its activation casts a basic / elite spell from the victim's owner's discard (echo paid, outside the channel limit, then banished).
+- Expropriate (5, swift) answers an opponent's spell (it cannot answer your own spell): banish a card of that spell's rank from your discard (none: no cancel) to cancel it; you may replay it free, a channel as an extra channel. A reaction-only swift is cancelled but not replayed.
+- Jonru's Mastercraft (3): your chosen ally (a Seeker may be chosen, first or other) and other allies within 3" are defeated (the enemy scores each); a unit from your deck costing up to their total cost deploys free in its place. Hidden: a prompt before a cast is committed never names the card. Preserved Atrocity (6) deploys exhausted (Drained).
+- Whispers from the Epitaph (3): keep one of your top X (X: your discard), or the enemy discards one of X it shows.
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Liastrum Mindcage (2) on Experiment 2 (8, RNG 10) gives three ranged attacks an activation, no move (Single Minded): 15 on three hits, 21 with Berserk (Chimer Improvement), ACC growing with the spells in your discard; a kill draws a card. How: equip the Mindcage on Experiment 2 once it is deployed (10 echo for both); on a Hybrid or a Corpseleech it buys far less, so use it there only when Experiment 2 is not coming. Preserved Atrocity (POW 6/3) is the fallback bearer when Experiment 2 is gone or cannot reach a target.
+
+## liena
+
+Seeker: **Kar-Mamok** (hp 14, spd 6, rng 0, def 12): skills: Mystic Reverberation, Shielded 2
+Legacy: **Liena, Who Dreams** (always active; starting echo 20): skills: Fevered Surge, Liastrum Transmuter
+Deck: 15 unit, 8 channel, 5 attachment, 2 swift, 1 legacy, 1 seeker. By its tags it is good at extra actions for allies, ranged units, gaining echo, drawing cards.
+
+Key cards (card text):
+- Trample Through (x2, channel, cost 3): An ally performs a shift that can pass over and trace LoS through any unit. Deal 3 damage to each unit it passes over this way.
+- Arcane Mirroring (x2, swift, cost 3): After an enemy resolves an action or ability by spending 1 AP, an ally performs that same action or ability.
+- Mind Harvest (x2, channel, cost 2): Look at an opponent's hand. You may choose a unit from their hand. If you do, your opponent must deploy it exhausted without spending echo. Then you gain echo equal to its cost.
+- Uncaged Experiment (x3, unit, cost 3): skills: Nimble, Single Minded
+- Arcane Sentinel (x3, unit, cost 4): skills: Clumsy, Overwatch 2, Pinpoint
+- Goredrinker Axe (x3, attachment, cost 1): skills: Berserk 2, Recoil
+
+AP skills (each is an action; compare with `odds`):
+- Call Spellbound (2 AP; Nariev, Master of the Grotesque): Search your deck for a Spellbound unit. You may play it and deploy it within 6 inches. Otherwise, reveal it and add it to your hand. Shuffle your deck. Provokes retaliation. Fact: it takes one card off your deck (the deck clock).
+- Overwhelm (2 AP; Reckless Researcher): This unit performs a ranged attack. If the defender is of this unit's rank or lower, exhaust the defender. When: to exhaust an enemy of its rank before it activates.
+- Spell Focus (1 AP; Seal of the Nexi): The next spell you play this activation costs 1 fewer echo. When: the activation you cast an expensive channel.
+- Swap Spellbound (1 AP; Nariev, Master of the Grotesque): Swap the position of this unit with a Spellbound ally within 10 inches, ignoring obstacles. When: to move a Spellbound ally onto a husk or out of reach.
+
+Combos (AP / echo costs in brackets):
+- Fevered Surge (legacy): your non-Seeker units have Spell Strike 1, so cast a channel before they attack (+1 POW this activation).
+- Liastrum Transmuter: once per activation, after you defeat an enemy, play a spell for 2 less echo.
+- Spell damage: Woe-Caster Shaman's Witchcraft (+1, +2 at half health) or Seal of the Nexi's Empower Spell (+1) adds to each unit your spell damages in that unit's activation; Seal's Spell Focus (1 AP) cuts the next spell by 1 echo. Trample Through (3) cast then deals 3 (+1) to each unit its shifting ally passes over.
+- Mystic Reverberation: while Kar-Mamok is exhausted, a basic / elite spell affecting it may be repeated on another unit within 6" (Trial of Stone and Trample Through on Kar-Mamok repeat too, in the engine).
+- Kar-Mamok's Shielded 2 works only while he is refreshed. Uncaged Experiment has Single Minded: in its activation only moves or only attacks (never both), plus one free action of that kind; no charge, no shift (FAQ).
+- Nariev: Call Spellbound (2 AP) fetches a Spellbound unit (Uncaged Experiment, Arcane Sentinel) and deploys it within 6" for its printed echo (offered only when you can pay; otherwise it goes to your hand); Swap Spellbound swaps places with one within 10".
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Once Kar-Mamok has activated, a basic or elite spell you cast on him (Trial of Stone, Trample Through) can be repeated on another unit within 6", giving two attacks or two shifts for one channel. How: in a later ally's activation, cast Trial of Stone or Trample Through on Kar-Mamok while an ally of yours stands within 6" of him with a target, then accept the repeat. When he must keep Shielded 2 (refreshed) for an incoming attack, cast the spell on the other unit instead.
+- Every non-Seeker unit of yours has Spell Strike: +1 POW on each attack once you have played any spell this activation. How: when a channel you mean to cast anyway is in hand, cast it before that unit attacks rather than after. The echo is better kept when it pays for a swift you will need in the enemy's turn.
+
+## londriel
+
+Seeker: **Londriel, Spellwarden** (hp 16, spd 6, rng 8, def 14): skills: Riposte, Spell Immunity
+Legacy: **Ark of Lamentation** (always active; starting echo 20): skills: Warding Insight, Ark's Vision
+Deck: 14 unit, 9 swift, 7 channel, 1 legacy, 1 seeker. By its tags it is good at ranged units, boosting attacks, protecting allies, gaining echo.
+
+Key cards (card text):
+- Liastrum Stride (x3, channel, cost 1): An ally performs a move without provoking retaliation.
+- Rewrite Destiny (x3, channel, cost 2): Look at the top two cards of your deck. You may place any number of them on the bottom of your deck. Place the rest back on top in any order.
+- Reversion (x2, swift, cost 3): As a spell is played, cancel it before resolving its effects. Instead of placing that spell in the discard pile, return it to its owner's hand at the end of the activation.
+- Warden's Lancer (x3, unit, cost 5): skills: Riposte, Spell Strike
+- Valcarist Priest (x3, unit, cost 4): skills: Heal 2, Pray 3
+
+AP skills (each is an action; compare with `odds`):
+- Heal (level 2; 1 AP; Valcarist Priest): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
+- Pray (level 3; 1 AP; Valcarist Priest): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+
+Combos (AP / echo costs in brackets):
+- Look-and-draw engine: Rewrite Destiny (2) looks at the top two cards, so Ark's Vision reveals one: a spell is drawn (one card off your deck), anything else stays on top and gives 2 echo. Warding Insight: each spell of yours that prevents or cancels (Neutralizing Ward (3, swift), Reversion (3, swift), Resonant Guard) looks at the top card, which triggers Ark's Vision again.
+- Spell Strike (Warden's Lancer, Conclave Artillerist, Virtahn Battlecaster): +1 POW after you played a spell this activation; Liastrum Stride (1) moves the unit without retaliation and turns it on.
+- Resonant Guard (3, swift): prevents and pays echo equal to the spells in your discard; it grows late.
+- Death Undone (2, swift): a unit defeated this activation returns to hand (the enemy keeps the mastery, gained at the defeat: rules 11). The engine offers it only at the quiet point right after your unit's defeat, in the same activation (proactive_swift_window): that window always wakes you.
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Warden's Lancer, Conclave Artillerist and Virtahn Battlecaster get +1 POW on every attack in an activation where you have already played a spell, so a 1-echo Liastrum Stride that moves them into reach (no retaliation) also powers their attacks. How: in their activation, cast the spell first (Stride, Rewrite Destiny), then attack. When your echo is set aside for Neutralizing Ward or Reversion in the enemy's turn, attack without it.
+
+## nartak
+
+Seeker: **Nar'Tak Bluebane** (hp 16, spd 8, rng 0, def 11): skills: Rushdown, Disruptor 4, Nimble
+Legacy: **Guise of the Videre** (always active; starting echo 20): skills: Stone's Dominance, Bloodboil
+Deck: 15 unit, 8 channel, 4 swift, 3 attachment, 1 legacy, 1 seeker. By its tags it is good at boosting attacks, punishing enemy plays, gaining echo, extra actions for allies.
+
+Key cards (card text):
+- Break the Striga (x3, channel, cost 2): During this activation, an ally's next attack deals X extra damage, where X is the number of spells in the discard pile of the defender's owner.
+- Warana (x3, channel, cost 2): During this activation, an ally's next attack deals 2 extra damage. Harvest 2: Whenever you play a spell, you may discard this card. If you do, reduce the cost of that spell by 2.
+- Speak no Evil (x2, swift, cost 3): Choose an enemy that is being activated. During this activation, that enemy cannot use action abilities and spells cannot be played.
+- Knight of the Takras (x3, unit, cost 5): skills: Fervor, Stance 2
+- Hunter's Scenthound (x3, unit, cost 2): skills: Spotter, Clumsy
+- Intemerate Charm (x1, attachment, cost 3): skills: Max Health 5, Disruptor 3
+
+AP skills (each is an action; compare with `odds`):
+- Demand Spell (level 2; 1 AP; Helena, Bane of the Striga): This unit performs a melee attack. Before resolving damage, the defender's owner may discard a spell. If they don't, this attack deals 2 extra damage.
+- Discharge Spell (level 2; 1 AP; Ka'Raa, Eyes of Avakra): You may discard a spell. If you do, this unit performs an attack that deals 2 extra damage.
+- Fervor (1 AP; Knight of the Takras): You may spend up to 1 echo. If you do, this unit performs an attack that deals that much extra damage. When: when spare echo turns the hit into a kill.
+- Rushdown (2 AP; Nar'Tak Bluebane): This unit performs a charge. If it scores a hit, it may perform a melee attack after the charge resolves.
+- Tremor (level 2; 1 AP; Anga Pummeler): Deal 2 damage to each other unit nearby this unit. It pushes those units 2 inches.
+
+Combos (AP / echo costs in brackets):
+- Spell tax: Disruptor (Nar'Tak 4, Intemerate Charm 3; two different bearers add up, the Charm on Nar'Tak himself is still 4) raises every spell an opponent plays in the bearer's activation or that of an enemy within 3 inches of it. Then Striga Hunter's Spellbreaker (a hit cancels the spell) and Bloodboil (once per enemy activation, never in yours: discard a card, an ally attacks the active enemy in melee).
+- Stone's Dominance: once per activation an attack dealing 5+ gains 1 echo, 8+ may draw a card. Big hits: Anga Ravager's Rend 4 (Relentless: its damage cannot be prevented, absorbed or reduced, but Persist and Diehard still apply), Warana (+2), Break the Striga (+X, X = spells in the defender's owner's discard pile when it resolves).
+- Triumph Over Weakness (3): defeat an ally (your Seeker too; the opponent scores it) and deploy from hand a unit costing up to its cost + 3 in its place, free and refreshed; it takes the attachments it had that it is able to equip.
+- For Hate's Sake (3): an ally attacks; after an opponent's channel this activation it is Quicken and may attack or charge the active enemy. Hunter's Scenthound (Spotter): allies charge and shoot through units at enemies within 6" of it; the Scenthound needs line of effect to that enemy, and husks and walls still block.
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Rushdown chains fights: Nimble covers a charge's move, so in a later activation Nar'Tak can Rushdown a second enemy within 16" (20" after Ritual of the Bloodfruit) while still engaged with the first, taking no free hit; a hit unlocks the follow-up attack. Warana counts only when cast before the charge. How: end her charge where a second enemy stays within 16", so her next activation is again two strong hits (about 16 damage); when no such spot is safe, a single charge is still her best attack.
+- Not possible: charging the enemy she is engaged with; a move and then a charge in one activation (no card in her deck gives extra AP or a free move).
+
+## sigrith
+
+Seeker: **Sigrith Andravos** (hp 18, spd 5, rng 0, def 15): skills: Aura of Fortitude, Heal 3, Smite
+Legacy: **Andravon** (always active; starting echo 25): skills: Andravon's Protection, Divine Retribution
+Deck: 15 unit, 8 channel, 4 swift, 3 attachment, 1 legacy, 1 seeker. By its tags it is good at protecting allies, healing, boosting attacks, ranged units.
+
+Key cards (card text):
+- Answer the Call (x3, channel, cost 2): Play a unit and deploy it as a reinforcement to an engaged ally.
+- Healing Light (x3, channel, cost 2): An ally recovers 5 health.
+- Rites of Might (x2, channel, cost 2): During this activation, an ally's next attack deals X extra damage, where X is the number of engaged allies you own.
+- Citadel Crossbowman (x3, unit, cost 3): skills: Ranged Expert 2, Reload
+- Valcarist Priest (x3, unit, cost 4): skills: Heal 2, Pray 3
+- Great Shield (x3, attachment, cost 1): skills: Shield Wall, Defense; text: If this unit already had Shield Wall skill, increase its level by 1 instead
+
+AP skills (each is an action; compare with `odds`):
+- Battle Cry (1 AP; Warfront Commander): An ally you own of this unit's rank or lower and within 6 inches performs an attack or a move (once for each ally per activation).
+- Heal (level 2; 1 AP; Valcarist Priest): An ally nearby or within RNG (range stat of the unit) recovers 2 health (once for each ally per activation). Provokes retaliation.
+- Heal (level 3; 1 AP; Sigrith Andravos): An ally nearby or within RNG (range stat of the unit) recovers 3 health (once for each ally per activation). Provokes retaliation.
+- Pray (level 3; 1 AP; Valcarist Priest): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Smite (2 AP; Sigrith Andravos): This unit performs a melee atack with +2 ACC that deals 5 extra damage. When: instead of a plain melee attack when its +2 ACC / +5 damage turns a likely graze into a kill (compare: odds <unit> <target> with Smite).
+
+Combos (AP / echo costs in brackets):
+- Smite (Sigrith, 2 AP): melee attack, +2 ACC, +5 damage, the +5 also on a graze (rules 6.3); 2 AP, so only when she starts her activation in melee reach or after a free move. Cast Rites of Might (2) first: +X more, X = your engaged units when it resolves (Sigrith counts).
+- Andravon's Protection: discard a card to prevent up to 3 of one instance. Divine Retribution lets that ally attack the attacker only when an enemy attack's damage is FULLY prevented: a hit of 3 or less by a discard, a bigger one by Ward of Valcaris, up to 5, or Shield of Andravos, up to 10, a graze on a Phasing ally; never after an absorb or a Resistance reduction. The Retribution attack is a plain attack, never Smite (FAQ).
+- Answer the Call (2 + the unit's cost): a unit deploys next to an engaged ally mid-round and enters refreshed, so it activates this round.
+- Great Shield (1) on a Knight of Astaris: Shield Wall 2 (+2 DEF to nearby allies) and Defense +1; Aura of Fortitude (+1 DEF within 6") stacks with it (different names, rules 5).
+- Warfront Commander, elite: Battle Cry (1 AP): a basic or elite ally within 6" attacks or moves, an exhausted one too; never Herald or Sigrith. Herald of Salvation: Protection 3, Flying; its defeat heals allies within 3" by 5 (Martyr's Blessing).
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Answer the Call (2) can deploy Sigrith from the Seeker zone like a unit from hand: for 12 echo she lands within 1" of an engaged ally, refreshed, after the enemy has committed its activations; Smite then deals 10 on a hit, 8 on a graze. How: with Answer the Call in hand, 12 echo and an ally engaged, cast it to bring her in beside the fight and Smite at once; her defeat (10) is then not exposed early, and the play repeats after she falls. Keeping her back for it costs a round of her Aura and Heal, so deploy her normally when those matter in round 1 or no engaged fight is coming soon.
+
+## thundersteps
+
+Seeker: **Thundersteps** (hp 20, spd 6, rng 0, def 12): skills: Berserk 2, Cleave, Devastate 3
+Legacy: **Storm's Eye** (always active; starting echo 25): skills: Relentless Surge, Brutal Charge
+Deck: 16 unit, 11 channel, 2 swift, 1 attachment, 1 legacy, 1 seeker. By its tags it is good at boosting attacks, extra actions for allies, pushing / pulling enemies, healing.
+
+Key cards (card text):
+- Hunter's Sense (x3, channel, cost 2): Look at the top three cards of your deck. Add one to your hand, and shuffle the rest into your deck. (Fact: it takes one card off your deck, as a draw does; the menu's DECK line says whether that moves your short Refresh.)
+- Consume Carcass (x3, channel, cost 2): If a unit card entered a discard pile during this activation, this card gains Quicken. (This spell can be played at any time you could play a swift.). Banish a unit card from any discard pile. If you do, an ally recovers 3 health.
+- Adrenaline Rush (x3, channel, cost 3): An ally performs an action or uses an ability that costs 1AP.
+- Tarok Beast (x3, unit, cost 2): skills: Clumsy, Swarm
+- Primal Totem (x3, unit, cost 2): skills: Clumsy, Inspire, Pray 3, Rally
+- Winged Sandals (x1, attachment, cost 3): skills: Flying, Speed 2
+
+AP skills (each is an action; compare with `odds`):
+- Pray (level 3; 1 AP; Primal Totem): For each other ally you own within 6 inches, gain 1 echo (up to 3 echo per activation). Provokes retaliation. When: when two or more allies stand within 6" and the echo will be spent this round or next.
+- Wild Strike (1 AP; Bloodfrenzy Berserker, Cabra Mauler): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
+
+Combos (AP / echo costs in brackets):
+- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt.
+- Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.
+- Thunderous Devastation, Unstoppable Rush and Adrenaline Rush are channels: one per activation.
+- Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: "While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).
+- Consume Carcass (2): after a unit card hit a discard this activation it is Quicken, offered at the quiet point right after (that window wakes you); banish a unit card from any discard to heal 3.
+- Primal Totem: Rally: calls reinforcements while engaged. It has no SPD: it never moves, so a way it closes stays closed.
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Thundersteps' Cleave gives a free melee attack after every melee kill of an enemy within 1", and a kill with that free attack earns another, so two cheap enemies standing together can mean two or three attacks for 2 AP. How: end your move or charge within 1" of two enemies, then attack first the one a single hit kills, so Cleave carries you into the bigger one. When no second enemy will be in reach, hitting the most valuable target first is the better play.
+
+## vorendal
+
+Seeker: **Vorendal, the Dreadheart** (hp 18, spd 5, rng 0, def 13): skills: Aura of Fear 2, Onslaught, Regeneration 2
+Legacy: **Heartlock** (always active; starting echo 25): skills: Dreadful Command, Undying Will
+Deck: 15 unit, 8 channel, 5 swift, 2 attachment, 1 legacy, 1 seeker. By its tags it is good at boosting attacks, protecting allies, direct damage from spells, ranged units.
+
+Key cards (card text):
+- Corpse Explosion (x3, channel, cost 2): Choose an ally you own. Deal 3 damage to all other units within 3 inches. That ally is defeated.
+- Price of Devotion (x2, swift, cost 2): As an ally would suffer lethal damage, choose another ally within 6 inches to be defeated. If the chosen ally is defeated, prevent the damage that would be dealt to the original target and it recovers 5 health.
+- Forced March (x2, channel, cost 2): Deal 2 damage to a unit. During this activation, it gets +3 SPD
+- Stitched Corpse (x3, unit, cost 2): skills: Clumsy, Resistance, Swarm 2
+- Deadeye Archer (x3, unit, cost 3): skills: Deadly Shot, Persist, Ranged Only
+- Shadow Shroud (x2, attachment, cost 2): skills: Ambush
+
+AP skills (each is an action; compare with `odds`):
+- Curse (level 3; 1 AP; Disciple of Anush-Vah): For each enemy within 6 inches, their owner loses 1 echo (up to 3 echo per activation). Provokes retaliation. When: with three or more enemies within 6" before they cast.
+- Onslaught (2 AP; Vorendal, the Dreadheart): This unit performs up to three separate melee attacks. When: against a wounded enemy or a carrier already in melee reach (1"): 2 AP, so no paid move first (odds ... with Onslaught).
+
+Combos (AP / echo costs in brackets):
+- Dreadful Command (Heartlock): in your own activations each damage-dealing spell you play lets ONE non-Seeker Fallen ally (the active one too) attack or move after it, each ally once per activation. Fallen: Stitched Corpse, Deadeye Archer, Dead-at-Arms, Duskwood Prowler; not Disciples or Sestinar. Forced March (2: 2 damage, +3 SPD to the unit hit) on an enemy, then a Fallen ally attacks it.
+- Corpse Explosion (2): your ally is defeated (the enemy gains its cost; Persist cannot save it) and every other unit within 3" takes 3; best on a Stitched Corpse (2) inside the enemy group.
+- Undying Will: your Fallen units have Persist, Vorendal too. It exhausts the unit, so only a refreshed one can use it and it loses its activation this round. Decline it and Price of Devotion can be offered: another ally within 6" of the target is defeated (the enemy gains its cost).
+- Death's Call (5): 3 to every non-Fallen unit, a card per kill (your Disciples and Sestinar are hit; Spell Immunity may ignore it).
+- Ambush (Shadow Shroud, Duskwood Prowler, Sestinar): +POW against refreshed enemies; strike before they activate; an Ambush unit may deploy anywhere wholly inside Concealing terrain (Deathshroud Mire), engaged too (FAQ p18). Dark Bindings (2) exhausts a basic enemy before it acts.
+
+Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Each damage spell you play in your own activation lets a different Fallen ally attack, and Brutal Outburst is a swift, so a damage channel plus Brutal Outburst gives two extra attacks in one activation. How: when two Fallen allies have targets in reach, cast Forced March (or Corpse Explosion) and Brutal Outburst in the same activation, one for each ally. When only one Fallen ally can reach a target, save the swift.
+

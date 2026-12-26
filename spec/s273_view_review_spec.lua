@@ -629,7 +629,11 @@ describe("S273 F: menu rows and labels", function()
     end)
 
     it("F3. a charge that leaves the claimer it is engaged with no longer denies that claimer", function()
-        State.husks.h1 = { husk_id = "h1", position = { 0, 1, 0 }, active = true }
+        -- S308 (triage5 class 2): the charge's landing was 0.5" from the husk judged, which stops every claim there
+        -- (Endgame.can_claim_relic step 5), not the branch under test: that husk (h0) stays where it was as the
+        -- obstacle that bends the charge's landing, and the claims judged are on another husk (h1) far from it
+        State.husks.h0 = { husk_id = "h0", position = { 0, 1, 0 }, active = true }
+        State.husks.h1 = { husk_id = "h1", position = { 4.5, 1, 3 }, active = true }
         card_unit("ca", "player1", { -1.4, 1, 0 }, MASHR)
         card_unit("cb", "player1", { 0.9, 1, 1.1 }, MASHR)
         -- S278 (faults7 #4): no Dash charger (a Dash unit now moves free and attacks twice instead of charging)

@@ -3104,7 +3104,9 @@ function R.install(o)
 
     local function tap(name, a, b)
         if full and not branching and type(a) == "table" then
-            if name == "on_attack_result" then
+            -- S301: a spell's attack (Rebounding Throw, Trial of Stone's swings) fires the record-only
+            -- on_spell_attack_result; the same row, with `source` naming it
+            if name == "on_attack_result" or name == "on_spell_attack_result" then
                 local res = type(a.result) == "table" and a.result or {}
                 local au = State.units[a.attacker_id]
                 out({
@@ -3120,6 +3122,23 @@ function R.install(o)
                     die = num(res.die_value),
                     total = num(res.total),
                     def = num(res.def),
+                    source = (name == "on_spell_attack_result") and a.source or nil,
+                })
+            elseif name == "on_attachment_swapped" then
+                -- S301: the deploy-phase swap, one row per card moved (relics included: they fire no
+                -- on_item_equipped, so this is the only record of a relic's new carrier)
+                local fu, tu = State.units[a.from_unit], State.units[a.to_unit]
+                out({
+                    kind = "swap",
+                    round = State.round,
+                    phase = State.current_phase,
+                    seat = a.owner,
+                    card = a.name,
+                    card_type = a.card_type,
+                    from_unit = a.from_unit,
+                    from_card = fu and fu.card_name or nil,
+                    to_unit = a.to_unit,
+                    to_card = tu and tu.card_name or nil,
                 })
             elseif name == "on_spell_played" then
                 local pk = a.player_key
@@ -3238,7 +3257,7 @@ function R.install(o)
                     hp = tonumber(u.health),
                 })
             end
-        elseif name == "on_attack_result" and type(a) == "table" then
+        elseif (name == "on_attack_result" or name == "on_spell_attack_result") and type(a) == "table" then
             last_attack = { attacker = a.attacker_id, target = a.target_id }
         elseif name == "on_damage_dealt" and type(a) == "table" then
             local t = State.units[a.target_id]
@@ -3260,10 +3279,15 @@ function R.install(o)
             if a.owner and claim_count[a.owner] then
                 claim_count[a.owner] = claim_count[a.owner] + 1
             end
+            -- S301: the claiming unit's card, the relic and the husk (Endgame.claim_relic's payload)
+            local cu = State.units[a.unit_id]
             out({
                 kind = "claim",
                 round = State.round,
                 unit = a.unit_id,
+                card = cu and cu.card_name or nil,
+                relic = a.relic_name,
+                husk = a.husk_id,
                 owner = a.owner,
                 points = Config.RELIC_CLAIM_MASTERY_BONUS or 10,
             })

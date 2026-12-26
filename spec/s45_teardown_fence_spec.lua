@@ -434,7 +434,7 @@ describe("S45: the source-scan fence on the activation teardown", function()
         end)
 
         it(
-            "counts exactly the 7 removal sites (S45's 7 plus round 16b's probe, less S220's Heart), per file",
+            "counts exactly the 8 removal sites (S45's 7, round 16b's and S294's probes, less S220's Heart), per file",
             function()
                 -- A DELETED site is as interesting as an added one: it means a
                 -- removal moved somewhere this fence is not looking, or that a whole
@@ -458,7 +458,12 @@ describe("S45: the source-scan fence on the activation teardown", function()
                     -- Round 16b (S167): AB.deploy_closes_in takes out the temporary
                     -- deploy-probe base it placed for an AB.can_leave check. The probe
                     -- is never the active unit; the teardown call keeps the shape.
-                    ["lua/agent_view.lua"] = 1,
+                    -- S299: AB.with_probe, the single removal site for every route
+                    -- probe (AB.pocket_closed's "__ab_pocket_probe", AB.deploy_place_claims'
+                    -- "__ab_claim_probe"): it takes out the base it placed (a private id
+                    -- no activation can name, removed after the pcall even on error);
+                    -- the teardown call keeps the shape, as above.
+                    ["lua/agent_view.lua"] = 2,
                 }, census, "the removal census moved -- find WHICH site changed before re-baselining this")
             end
         )

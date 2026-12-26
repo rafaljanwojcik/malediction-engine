@@ -108,7 +108,8 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
         State.round = 10
         State.current_phase = "action"
         State._legacy_effects = {}
-        card_unit("A", "player1", { 0, 1, 0 }, RAIDER)
+        -- S320 (triage8 H3): A is no Dash unit (a Raider's free move then a charge reaches C: 6 + 12 + 1)
+        card_unit("A", "player1", { 0, 1, 0 }, MAULER)
         card_unit("B", "player2", { 2.5, 1, 0 }, MAULER)
         card_unit("C", "player2", { -12, 1, 12 }, RAIDER)
         Engagement.update()
@@ -508,7 +509,8 @@ describe("S161 agent bridge round 13 (Lua view facts)", function()
         Bot.hazard_cost = function()
             return 2, 3
         end
-        local st = table.concat(AV.move_stops("A", { -3, 1.1, 0 }, { kind = "move", moved = 3 }), " | ")
+        -- S320: A is a Mauler now (board()); its stops may carry a { text, kind } entry: AB.stop_texts joins them
+        local st = AV.stop_texts(AV.move_stops("A", { -3, 1.1, 0 }, { kind = "move", moved = 3 }))
         assert.truthy(
             st:find("2 damage as it enters (after the move), and 3 at its next activation start", 1, true),
             st

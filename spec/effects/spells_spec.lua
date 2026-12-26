@@ -4356,7 +4356,10 @@ describe("Spells", function()
             table.insert(State.players.player2.hand, "Stolen Unit")
 
             local echo_before = State.players.player1.echo - 2 -- spell cost
-            Spells.play_spell("player1", "Mind Harvest", { "Stolen Unit", { 3, 1, 3 } })
+            -- S321 (owner ruling 2026-12-26): the normal deploy rules -- a point in player2's zone
+            State.round = 1
+            State.deployment_zone = { player1 = 4, player2 = 1 }
+            Spells.play_spell("player1", "Mind Harvest", { "Stolen Unit", { 12, 1, 12 } })
 
             -- Removed from opponent hand
             local in_opp_hand = false
@@ -4387,7 +4390,10 @@ describe("Spells", function()
             give_spell("player1", "Mind Harvest", 10)
             table.insert(State.players.player2.hand, "Spell In Hand MH")
 
-            Spells.play_spell("player1", "Mind Harvest", { "Spell In Hand MH", { 3, 1, 3 } })
+            -- S321: a legal deploy point (player2's zone), so only the card type refuses it
+            State.round = 1
+            State.deployment_zone = { player1 = 4, player2 = 1 }
+            Spells.play_spell("player1", "Mind Harvest", { "Spell In Hand MH", { 12, 1, 12 } })
             -- Still in opponent's hand
             assert.equals(1, #State.players.player2.hand)
         end)
@@ -6444,7 +6450,10 @@ describe("Spells._deploy_unit physical binding", function()
         table.insert(State.players.player2.hand, "Disgraced Kinship")
         State.players.player1.echo = 30
 
-        Spells.play_spell("player1", "Mind Harvest", { "Disgraced Kinship", { 5, 1, 5 } })
+        -- S321 (owner ruling 2026-12-26): the normal deploy rules -- a point in player2's zone
+        State.round = 1
+        State.deployment_zone = { player1 = 4, player2 = 1 }
+        Spells.play_spell("player1", "Mind Harvest", { "Disgraced Kinship", { 12, 1, 12 } })
 
         local uid = summoned_unit_id("Disgraced Kinship")
         assert.is_string(uid)

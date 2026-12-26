@@ -350,7 +350,8 @@ class TestDeckFacts(unittest.TestCase):
             "margin_rounds": 1,
         }
         ad = Fake([menu(1)])
-        ad.view_data = view(clock=ck)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 for the R13 short Refresh
+        ad.view_data = view(round=11, clock=ck)
         out = Core(ad).wait_for_turn(1)
         self.assertIn("short at the R13 Refresh [takes off it: Duplicate (hand)]", out)
         self.assertIn("[draws: Hammerhaft's Heritage (Legacy)]", out)

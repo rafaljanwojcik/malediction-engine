@@ -268,18 +268,18 @@ PLAN_TOOL = {
     "('material mine|enemy|threats|table' for one). 'setup' and then one field per line (bid: max <N>, corner:, r1:; "
     "terrain: and husks: optional) stores your setup plan, at your first decision. 'game' and then one field per line "
     "(win:, targets:, carrier:, echo:, husks:, up to 5 rule: lines, note:) stores your game plan, at your first deploy "
-    "decision. At a GAME PLAN CHECK (from round 2): 'keep', 'amend <field>: <text>', 'rule <n>: <rule>' or "
-    "'rule <n> off'; the same work as the first steps of an act: act [\"plan keep\", \"pass the bid\"]. 'skip' (only "
+    "decision. The plan never stops a step; a GAME PLAN CHECK shows it again after a big change or two rounds and "
+    "waits for no answer. To change it: 'amend <field>: <text>', 'rule <n>: <rule>' or 'rule <n> off', or the same "
+    'as the first step of an act: act ["plan amend targets: E2", "1"]. \'skip\' (only '
     "while the game waits for your setup plan at its start) starts the game without one.",
     "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
 }
 LESSONS_TOOL = {
     "name": "lessons",
-    "title": "Lessons from earlier games",
-    "description": "No args: notes from earlier games of this matchup (your two decks first; another deck's notes "
-    "marked). args 'write <text>' (only after the game is over or conceded): a few lines on what decided this game, "
-    "by effects and situations; a second write replaces the first. 'consolidate <text>' (only when a write's reply "
-    "asks): the matchup's notes rewritten as a few, one per line. 'help': every form.",
+    "title": "Notes from earlier games",
+    "description": "No args: the notes measured over earlier games that were shown to you (facts, not orders). args "
+    "'more [word]': other notes (with a word: those holding it). 'write <text>' (optional): a short report on what "
+    "decided this game, for the offline review, never shown in play. 'help': every form.",
     "inputSchema": {"type": "object", "properties": {"args": {"type": "string"}}, "additionalProperties": False},
 }
 
@@ -498,6 +498,11 @@ class Server:
             text = (HERE / r["file"]).read_text(encoding="utf-8")
             if r["file"] == "HANDBOOK.md":
                 text = handbook_file_text(text)
+            if r["file"] == "DECKS.md":
+                # (2026-12-26) the tuned sections of DECKS_TUNED.md in place while their switch is on (the default)
+                from core import decks_text
+
+                text = decks_text()
             if self.record_why and r["file"] == "HANDBOOK.md":
                 text = with_why(text)
             self.result(mid, {"contents": [{"uri": uri, "mimeType": r["mimeType"], "text": text}]})
@@ -562,6 +567,10 @@ def main(argv=None) -> int:
     if "--lessons" in argv:
         # the lessons on (as AGENT_BRIDGE_LESSONS=1, `cli.py serve --lessons`; off by default)
         os.environ["AGENT_BRIDGE_LESSONS"] = "1"
+    if "--released-guides" in argv:
+        # the tuned deck guides off: every Seeker reads its released DECKS.md section (as AGENT_BRIDGE_TUNED_GUIDES=0,
+        # `cli.py serve --released-guides`; on by default since 2026-12-26)
+        os.environ["AGENT_BRIDGE_TUNED_GUIDES"] = "0"
     for i, x in enumerate(argv):
         # the lessons' local file (as AGENT_BRIDGE_LESSONS_FILE, `cli.py serve --lessons-file PATH`)
         # resolved here, as `serve` does: the server's working folder may change later

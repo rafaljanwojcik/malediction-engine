@@ -1,25 +1,32 @@
 """Plan rules (spec 2.4 of the game plan rework): the short checkable lines of a game plan (`rule: carriers no lone
-charge`), parsed into a `Rule`, checked against the facts of one step before it is sent, and nudged once a round.
+charge`), parsed into a `Rule` and checked against the facts of one step as it is sent.
+
+S296 (2026-12-25, the owner: the plan is to improve how the agent plays, never to hinder it): the rules are
+ADVISORY. A breach never stops a step: the step is sent and the reply carries one reminder line (`reminder_text`), at
+most once per rule per round (`Nudges.remind`).
 
 Pure: no import of core.py, no query of the game. core.py builds the facts of a step (a `StepFacts` dict, below) from
-what it has at that step, calls `check(rule, facts, view)` for every rule of the plan, and asks a `Nudges` whether a
-breach stops the step ("stop") or is sent with a one-line event ("again").
+what it has at that step, calls `check(rule, facts, view)` for every rule of the plan, and asks a `Nudges` whether
+the breach is the rule's first this round (the one reminded of).
 
 THE NINE FORMS (case-insensitive; inches as `"`, `in` or `inches`):
 
-    1 keep <N> echo [until R<n>] [while <enemy> stands]   echo now - cost < N (off from round n on; off while the enemy
-                                                           named is not on the board)
+    1 keep <N> echo [until R<n>] [while <enemy> stands]   echo now - cost + refund < N (off from round n on; off while
+                                                           the enemy named is not on the board; never on a cast out of
+                                                           turn or in a swift window, or of a card in `echo_cards`)
     2 <who> hp >= <N>                                      a step that takes an own unit's hp below N
     3 <who> no lone charge [<N>"]                          a charge (or a melee 'move to reach') landing with no other own
                                                            unit within N" (default 3")
-    4 <who> out of reach of <enemy | any>                  a landing the enemy named can attack this round
+    4 <who> out of reach of <enemy | any>                  a landing the enemy named can attack this round, its kill
+                                                           figure REACH_KILL_MIN% or more (none: nothing said)
     5 <who> risk below <N>%                                a landing whose kill chance (this round, the next one too while
                                                            one is played) is N% or more
     6 <who> within <N>" of <M-code | own card | ally>      a landing farther than N" from the nearest such unit
-    7 focus <enemy> [with <who>]                           an activation (or an 'end') that leaves an offered attack on the
-                                                           enemy unmade
+    7 focus <enemy> [with <who>]                           RETIRED (S318): still parsed for a stored plan, never checked;
+                                                           a new write refuses it (RETIRED_FORMS)
     8 bid at most <N>                                      a bid card costing more than N (setup and initiative bids)
     9 claim with <who>                                     a relic claimed by another unit while an option claims with <who>
+                                                           at the same husk (a husk gives one claim)
 
 <who> (own side): an M-code, `Seeker`, `carrier` / `carriers` (own units carrying a relic at the step), `all`, or an own
 card name (every unit of that card). <enemy>: an E-code, an enemy card name (a part of it is enough: `Alekia`,
@@ -42,7 +49,12 @@ STEP FACTS (the `facts` dict core builds per step; every key optional unless a f
     step         str    the step as typed (for the texts).                                       all forms
     step_no      int    the step's number in the act.                                            the stop text
     round        int    the round now.                                                           form 1 (until)
-    out_of_turn  bool   a window in the enemy's activation (a swift): only form 1 is checked.   all forms
+    out_of_turn  bool   a window in the enemy's activation (a swift): only form 1 is checked, and
+                        it spares a cast.                                                        all forms
+    swift        bool   a cast in a swift (reaction) window, in turn or not: form 1 spares it.  form 1
+    echo_cards   list   the cards the plan's `echo:` field keeps echo for: form 1 spares them.  form 1
+    refund       int|True  the echo the step gives back (True: some, of unknown size: form 1 then
+                        says nothing).                                                           form 1
     unit         str    the own unit acting / moving / claiming (an M-code); None for a unit
                         being placed.                                                            forms 2-7, 9
     card         str    the card staged / placed / cast / bid / claimed.                         forms 1, 4-6, 8, 9
@@ -81,7 +93,8 @@ STEP FACTS (the `facts` dict core builds per step; every key optional unless a f
                         ({unit, target, code, label, kind}) and BEST SHOTS rows ({unit, target,
                         via, kind, hit, mean, kill, shot: True}); offers_from() builds them.     form 7
     ending       list   the units an 'end' / 'end all' ends.                                     form 7
-    claim_options list  the relic_claim options as {code, unit, card}.                           form 9
+    husk         str    the husk the claim is made at.                                           form 9
+    claim_options list  the relic_claim options as {code, unit, card, husk}.                     form 9
 
 The `view` is the Lua view (a dict with `units`: {id, card, mine, carrier, seeker, x, z, ...}) or core's `units_now`
 ({id: unit}).
@@ -121,10 +134,28 @@ SYNTAX = {
 }
 FORMS_LINE = (
     "keep <N> echo | <who> hp >= <N> | <who> no lone charge | <who> out of reach of <enemy> | <who> risk below <N>% | "
-    '<who> within <N>" of <ally> | focus <enemy> | bid at most <N> | claim with <who>'
+    '<who> within <N>" of <ally> | bid at most <N> | claim with <who>'
 )
+# S318 (fix round 7, why7: `focus <enemy>` reminders were ignored every time and pushed toward forced charges into
+# losses): the forms no longer offered. A stored plan's rule of such a form still parses (parse) and is never checked
+# (check: None, so it reminds of nothing); a new write refuses it (RETIRED_TEXT, game_plan.GamePlan.parse_rule)
+RETIRED_FORMS = frozenset((7,))
+RETIRED_TEXT = {7: "the focus <enemy> rule is retired (it reminds of nothing); name the enemy in targets: instead"}
 MAX_RULES = 5
 DEFAULT_LONE = 3
+REACH_KILL_MIN = 30  # S296: form 4 says a reach only with a kill figure of this many % or more
+STAGE_FREE_BEFORE = 3  # S303: form 1 with no `until` says nothing on a stage before this round
+
+
+def once_a_game(rule, seekers=()) -> bool:
+    """S303 (M9): a rule reminded at most once a game, not once a round: the Seeker kept out of reach (form 4 whose
+    subject is `Seeker`, or a Seeker card of `seekers`). There is no reliable data on which Seekers are their deck's
+    main attackers, so the help suggests no such rule; one the agent writes still reminds, once a game."""
+    if not isinstance(rule, Rule) or rule.form != 4:
+        return False
+    s = str(rule.subject or "").strip()
+    return s.lower() == "seeker" or any(card_matches(s, c) for c in seekers or ())
+
 
 # the step kinds each form is checked at (form 2 reads any kind with hp_change)
 KINDS = {
@@ -203,7 +234,6 @@ def _clean(text: str) -> str:
 def _nearest(t: str) -> int | None:
     lo = t.lower()
     for form, test in (
-        (7, lo.startswith("focus")),
         (8, lo.startswith("bid")),
         (9, lo.startswith("claim")),
         (3, "lone" in lo),
@@ -733,7 +763,11 @@ def claim_facts(option: dict, options: list, step=None, step_no=None, round_no=N
     """A relic_claim option ('claim X for M3 (...) at husk_2', target M3) with all the options."""
     f = _base("claim", step, step_no, round_no, _claim_unit(option))
     f["card"] = option.get("card")
-    f["claim_options"] = [{"code": o.get("code"), "unit": _claim_unit(o), "card": o.get("card")} for o in options or []]
+    f["husk"] = option.get("husk")
+    f["claim_options"] = [
+        {"code": o.get("code"), "unit": _claim_unit(o), "card": o.get("card"), "husk": o.get("husk")}
+        for o in options or []
+    ]
     return f
 
 
@@ -764,16 +798,36 @@ def _dists(facts: dict, view, codes) -> tuple[dict, bool]:
 
 
 def _check_echo(rule: Rule, facts: dict, view) -> Violation | None:
+    """Form 1 (S296): a step that leaves less than N echo. Spared: a cast out of turn or in a swift window (spending
+    the reserve there is why it is kept), a cast of a card the plan's `echo:` field keeps it for (`echo_cards`), and
+    a step whose echo refund is of unknown size (`refund` True); a known refund (`refund` a number) counts."""
     if facts.get("kind") not in KINDS[1]:
         return None
+    if facts.get("kind") == "cast" and (facts.get("out_of_turn") or facts.get("swift")):
+        return None
+    card = facts.get("card")
+    if card and any(_norm_name(card) == _norm_name(c) for c in facts.get("echo_cards") or []):
+        return None
+    refund = facts.get("refund")
+    if refund is True:
+        return None
     if rule.until is not None and isinstance(facts.get("round"), int) and facts["round"] >= rule.until:
+        return None
+    if (
+        rule.until is None
+        and facts.get("kind") == "stage"
+        and isinstance(facts.get("round"), int)
+        and facts["round"] < STAGE_FREE_BEFORE
+    ):
+        # S303 (the verdict's minor 1; replay 5: 9 recorded stage reminders in R1-R2, 4 of them ending in fewer units
+        # staged): staging in the first rounds is where echo goes; a rule that names no round says nothing there
         return None
     if rule.target and not resolve_enemy(rule.target, view):
         return None
     echo, cost = facts.get("echo"), facts.get("cost")
     if not (isinstance(echo, int | float) and isinstance(cost, int | float)):
         return None
-    left = echo - cost
+    left = echo - cost + (refund if isinstance(refund, int | float) and not isinstance(refund, bool) else 0)
     if left >= rule.n:
         return None
     what = facts.get("what") or facts.get("step") or "this step"
@@ -841,7 +895,16 @@ def _check_lone(rule: Rule, facts: dict, view) -> Violation | None:
 
 
 def _check_reach(rule: Rule, facts: dict, view) -> Violation | None:
+    """Form 4 (S296): a landing the enemy named can attack this round AND the landing's kill figure (the EXPOSURE's
+    own figure, as the view reports it: this round; for a place, before it acts) is REACH_KILL_MIN% or more. No
+    figure, or a lower one: nothing is said (a 3-damage threat to a 21-hp unit is no reach worth a reminder)."""
     if facts.get("kind") not in KINDS[4] or not _subject_hits(rule.subject, facts, view):
+        return None
+    kn, kx, nnr = _kills(facts)
+    kill = kn if isinstance(kn, int | float) else None
+    if facts.get("kind") == "place" and not nnr and isinstance(kx, int | float):
+        kill = max(kill or 0, kx)
+    if kill is None or kill < REACH_KILL_MIN:
         return None
     sure, could = parse_exposed(facts.get("exposed"))
     if rule.target == "any":
@@ -856,12 +919,14 @@ def _check_reach(rule: Rule, facts: dict, view) -> Violation | None:
     when = "before it acts" if facts.get("kind") == "place" else "this round"
     unit = facts.get("unit")
     ex = f"exposed: {', '.join(sure)}" + (f"; only with a card: {', '.join(could)}" if could else "")
+    x, z = _landing(facts)
+    at = f" at ({_num(x)},{_num(z)})" if x is not None else ""
     return Violation(
         4,
-        f"{_own_name(unit, view, facts)} would land where {', '.join(_foe_name(c, view) for c in hit)} can attack it "
-        f"{when} ({ex})",
+        f"{_own_name(unit, view, facts)} would land{at} where {', '.join(_foe_name(c, view) for c in hit)} can "
+        f"attack it: kill {_num(kill)}% {when} ({ex})",
         unit,
-        {"exposed": sure, "could": could},
+        {"exposed": sure, "could": could, "kill": kill},
     )
 
 
@@ -940,6 +1005,9 @@ def _offer_words(o: dict, view) -> str:
         fig = f"hit {_num(o.get('hit') or 0)}%, mean {_num(o.get('mean') or 0)}, kill {_num(o.get('kill') or 0)}%"
         return f"{o['unit']} can {verb} {who} this round ({o.get('kind') or 'melee'}{how}: {fig})"
     verb = {"charge": "charge", "attack": "attack", "skill": "use a skill on"}.get(str(o.get("kind")), "cast on")
+    if o.get("unseen"):
+        # S315 (triage6 P9): the offer is on a menu later in the act, never shown: its label, without the code
+        return f"{o['unit']} can {verb} {who} this round (at a menu later in this act: {o.get('label')})"
     return f"{o['unit']} can {verb} {who} this round (option {o.get('code')}: {o.get('label')})"
 
 
@@ -1015,6 +1083,11 @@ def _check_claim(rule: Rule, facts: dict, view) -> Violation | None:
     if not unit or not codes or unit in codes:
         return None
     alts = [o for o in facts.get("claim_options") or [] if str(o.get("unit")) in codes]
+    husk = facts.get("husk")
+    if husk:
+        # S296: a husk gives one claim; a claim at another husk than the named unit's takes nothing from it (040: M2
+        # claimed at husk_1 while Cabra Mauler kept its own claim at husk_2)
+        alts = [o for o in alts if not o.get("husk") or o.get("husk") == husk]
     if not alts:
         return None
     alt = next((o for o in alts if facts.get("card") and o.get("card") == facts.get("card")), alts[0])
@@ -1042,9 +1115,11 @@ _CHECKS = {
 
 def check(rule: Rule, facts: dict, view: dict) -> Violation | None:
     """The Violation this step's `facts` make of `rule` with the board `view`, or None. Pure. A rule whose subject
-    or target has no unit on the board is inert (None). Out of turn only form 1 is checked."""
+    or target has no unit on the board is inert (None). Out of turn only form 1 is checked (and it spares a cast)."""
     if not isinstance(rule, Rule) or not isinstance(facts, dict):
         return None
+    if rule.form in RETIRED_FORMS:
+        return None  # S318: a retired form (a stored plan's) is quietly ignored
     if facts.get("out_of_turn") and rule.form != 1:
         return None
     return _CHECKS[rule.form](rule, facts, view if isinstance(view, dict) else {})
@@ -1069,33 +1144,13 @@ def check_all(rules, facts: dict, view: dict) -> list[tuple[int, Rule, Violation
 # texts
 
 
-def stop_text(hits: list, step_no: int | None = None, landing: str | None = None) -> str:
-    """The stop's reason for one step (core puts "STOPPED at step N ('...'): " before it): every rule it breaks.
-    `landing`: the landing stop that refuses the step too; its own words (and its one instruction, the '!') close the
-    text in place of "send it again"."""
-    parts = [f'PLAN RULE {n} ("{r.text}"): {v.text}' for n, r, v in hits]
-    if landing:
-        return "; ".join(parts) + f". The landing stops it too: {landing}"
-    was = ""
-    if isinstance(step_no, int) and step_no == 2:
-        was = " (step 1 was)"
-    elif isinstance(step_no, int) and step_no > 2:
-        was = f" (steps 1-{step_no - 1} were)"
-    return "; ".join(parts) + f". This step was not sent{was}; send it again to play it anyway."
-
-
-def stop_line(step_no: int, step: str, hits: list) -> str:
-    """The whole stop line, as spec 2.4 shows it."""
-    return f"STOPPED at step {step_no} ('{step}'): " + stop_text(hits, step_no)
-
-
-def again_text(n: int, step: str) -> str:
-    """A later breach of rule n in the same round: sent, with this event line."""
-    return f"(plan rule {n} broken again at '{step}': stopped once this round already, so sent)"
+def reminder_text(n: int, rule: Rule, viol: Violation) -> str:
+    """S296: the one line a breach adds to the reply (the step was sent: plan rules never stop a step)."""
+    return f'(plan rule {n} "{rule.text}": {viol.text}; sent)'
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# the nudge, once per rule per round
+# the reminder, once per rule per round
 
 
 def _norm_step(s) -> str:
@@ -1103,11 +1158,11 @@ def _norm_step(s) -> str:
 
 
 class Nudges:
-    """Once per rule per round: the first breach of a rule in a round stops ("stop"), any later one is sent
-    ("again"). '!' does not skip the first stop. `again_info` tells a resend of the stopped step (an override: the
-    same step, or any step at the same decision, nothing having been sent in between) from a later breach. A rule is
-    keyed on `key` (core gives the rule's own text: fix round, review rules #6, `plan rule <n> off` renumbers the
-    rules and `plan rule <n>: ...` replaces one, so a number names another rule after either), else on its number."""
+    """Once per rule per round (S296: advisory): the first breach of a rule in a round is reminded of ("stop" from
+    decide, `remind` True), any later one says nothing ("again"); every step is sent either way. A rule is keyed on
+    `key` (core gives the rule's own text: `plan rule <n> off` renumbers the rules and `plan rule <n>: ...` replaces
+    one, so a number names another rule after either), else on its number. `again_info`, `sent` and the `fresh` /
+    `overridden` marks served the stops before S296 and are kept for a PLAN_STATE carried from then."""
 
     def __init__(self):
         self._stops: dict[tuple[int, str], dict] = {}
@@ -1122,6 +1177,10 @@ class Nudges:
             return "again"
         self._stops[k] = {"step": step, "decision": decision, "step_no": step_no, "n": int(n), "fresh": True}
         return "stop"
+
+    def remind(self, round_no, n, step=None, decision=None, step_no=None, key=None) -> bool:
+        """Is this the rule's first breach this round (the one the reply reminds of)?"""
+        return self.decide(round_no, n, step, decision, step_no, key) == "stop"
 
     def sent(self) -> None:
         """A step was sent: every stop made so far is no longer "just stopped" (fix round: a later breach by the same

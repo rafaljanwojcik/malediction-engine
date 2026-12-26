@@ -959,7 +959,11 @@ describe(
                 local info = AgentView.legacy_prompt_info("player2", "arks_vision", d.context)
                 local txt = type(info) == "table" and table.concat(info, " | ") or tostring(info)
                 assert.is_truthy(txt:find("the cards you looked at, top first: " .. RG, 1, true), txt)
-                assert.is_truthy(txt:find("arrangement is applied after this reveal", 1, true), txt)
+                -- S317 (triage7 D5-wording) amended on purpose: the arrangement is chosen already, applied after
+                assert.is_truthy(
+                    txt:find("the arrangement you chose for Rewrite Destiny is applied after this reveal", 1, true),
+                    txt
+                )
                 State.pending_decision = nil
             end
         )

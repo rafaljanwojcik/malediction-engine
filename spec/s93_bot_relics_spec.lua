@@ -723,23 +723,24 @@ end)
 -- S93 fix round (review findings #1-#5, #8)
 -- =========================================================================
 describe("S93 fix round -- the review's findings", function()
-    it("#1 a Frenzied unit still compelled to charge gets NO relic entry; its charge comes first", function()
-        -- Reachable: the compulsion is snapshot at activation START
-        -- (actions.lua frenzied_must_charge) and re-read without engagement, so
-        -- an enemy that arrives in reach afterwards (here: placed after the
-        -- activation began) leaves a compelled unit with a Fang target.
+    it("#1 (S309) an enemy arriving after the activation began engages the Frenzied unit: no charge duty", function()
+        -- Was "a Frenzied unit still compelled to charge gets NO relic entry": the compulsion used to be re-read
+        -- without engagement, so the unit engaged here stayed compelled. SKILL_DB Frenzied: "During its activation,
+        -- if this unit is not engaged, it must charge an enemy if able." -- engaged, it owes no charge (S309,
+        -- Actions.frenzied_charge_required re-reads Engagement). The only Frenzied card (Paxos Gorehorn) attacks in
+        -- melee only, so a still-compelled unit with a Fang target where it stands cannot be built any more.
         local me = card_unit("me", "player2", { 0, 1, 0 }, "Paxos Gorehorn")
         card_unit("far", "player1", { 0, 1, 9 }, MAULER)
         equip(me, "Fang of the Damned")
         activate(me)
+        assert.is_true(Bot.frenzied(me), "fixture: compelled at the start (not engaged, a charge on FAR)")
         card_unit("near", "player1", { 1.6, 1, 0 }, MAULER, 2)
         Engagement.update()
-        assert.is_true(Bot.frenzied(me), "fixture: still compelled")
+        assert.is_true(Engagement.is_engaged(me), "fixture: engaged now")
+        assert.is_false(Bot.frenzied(me))
         assert.is_true(#ActiveRelics.get_available(me) > 0, "fixture: the engine offers Fang")
-        assert.is_truthy(Bot._M6S2.fang_pick(me, ActiveRelics.get_available(me)), "fixture: Fang would be picked")
         local w = words(menu(me))
-        assert.is_false(has_prefix(w, "relic:"))
-        assert.are.equal("charge", w[1])
+        assert.is_true(has_prefix(w, "relic:"), table.concat(w, ", "))
     end)
 
     it("#2 Reforge is never offered while the caster is engaged (it provokes)", function()

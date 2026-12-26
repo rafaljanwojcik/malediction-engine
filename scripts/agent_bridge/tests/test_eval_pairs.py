@@ -24,6 +24,19 @@ DIRS = ["--token-dir", "T", "--workdir-base", "W"]
 KW = {"token_dir": "T", "workdir_base": "W"}
 
 
+def notes_store(td) -> str:
+    """S302: a minimal notes store (one live play note) for `design --notes-file`."""
+    p = Path(td) / "notes.json"
+    note = {"id": "n1", "text": "a fact", "keys": {"own": "any", "enemy": "any"}, "status": "live", "evidence": {}}
+    p.write_text(json.dumps({"notes": [note]}), encoding="utf-8")
+    return str(p)
+
+
+def tdirs(td) -> list:
+    """S302: the token and run folders inside a temporary folder (design writes the notes copy into the run folder)."""
+    return ["--token-dir", str(Path(td) / "T"), "--workdir-base", str(Path(td) / "W")]
+
+
 def run(argv) -> tuple[int, str, str]:
     out, err = io.TextIOWrapper(io.BytesIO(), encoding="utf-8"), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -155,6 +168,8 @@ class TestArgs(unittest.TestCase):
                 "3",
                 "--game-plan-seat",
                 "p2",
+                # (2026-12-26) both seats on the released DECKS.md, said explicitly: the tuned guide is the default
+                "--released-guides",
                 "--workdir",
                 str(Path("W") / "001_griza_polinore_s3_planp2"),
             ],
@@ -233,7 +248,7 @@ class TestMain(unittest.TestCase):
         )
         self.assertIn("#000 seed 5: player1 griza vs player2 polinore, game plan on p1 (griza)", out)
         self.assertIn("#001 seed 5: player1 griza vs player2 polinore, game plan on p2 (polinore)", out)
-        self.assertIn("--seed 5 --game-plan-seat p2 --workdir", out)
+        self.assertIn("--seed 5 --game-plan-seat p2 --released-guides --workdir", out)
         self.assertNotIn("NOTE:", out)
 
     def test_lessons_print_the_order_note(self):
@@ -333,24 +348,26 @@ class TestDesign(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             mf, bd = str(Path(td) / "m.json"), str(Path(td) / "briefs")
             argv = ["design", "griza:polinore", "--seeds", "2", "--lessons-dir", "L", "--manifest", mf]
-            rc, out, _ = run([*argv, "--brief-dir", bd, "--repo", "R", *DIRS])
-            self.assertEqual(rc, 0)
+            argv += ["--notes-file", notes_store(td)]
+            rc, out, err = run([*argv, "--brief-dir", bd, "--repo", "R", *tdirs(td)])
+            self.assertEqual(rc, 0, err)
             man = json.loads(Path(mf).read_text(encoding="utf-8"))
             self.assertEqual(len(man["games"]), 4)
             self.assertEqual(len(list(Path(bd).glob("*.txt"))), 8)
             self.assertIn("NOTE: ", out)
             raw = (Path(bd) / f"{man['games'][0]['label']}_player1.txt").read_bytes()
             self.assertNotIn(b"\r", raw)
-        rc, _, err = run(["design", "griza:polinore", *DIRS])
+        # S298: the shared lessons file is optional now; the notes arm needs its notes file (S302: both arms)
+        rc, _, err = run(["design", "griza:polinore", "--arm", "notes", *DIRS])
         self.assertEqual(rc, 2)
-        self.assertIn("--lessons-dir is required", err)
+        self.assertIn("--arm notes needs --notes-file", err)
 
 
 class TestBriefs(unittest.TestCase):
     """The planeval run's brief, with the command list per seat (spec 2.9: two control pilots tried `plan`)."""
 
     def setUp(self):
-        rows = E.design([("auric", "sigrith")], 1, seed=2002)
+        rows = E.design([("auric", "sigrith")], 1, seed=4002)
         self.game = E.manifest(rows, "L", **KW)["games"][0]  # plan on player1 (Auric)
 
     def commands(self, text: str) -> list:
@@ -369,13 +386,15 @@ class TestBriefs(unittest.TestCase):
     def test_plan_seat_has_them_and_the_new_forms(self):
         t = E.brief_text(self.game, "player1", "R")
         self.assertEqual(self.commands(t)[-3:], ["plan", "lessons", "summary"])
-        for form in ("`plan setup`", "`plan game`", '`"plan keep"`', '`"plan amend <field>: <text>"`'):
+        for form in ("`plan setup`", "`plan game`", '`"plan amend <field>: <text>"`'):
             self.assertIn(form, t)
-        self.assertIn('act "plan keep" "pass the bid"', t)
+        # S296: no round check waits for `plan keep`; the brief says the plan never stops a step
+        self.assertNotIn("plan keep", t)
+        self.assertIn("The plan never stops a step.", t)
 
     def test_the_cli_line_and_the_rest_as_recorded(self):
         t = E.brief_text(self.game, "player1", "R")
-        tok = (Path("T") / "token_000_auric_sigrith_s2002_planp1").as_posix() + "_player1"
+        tok = (Path("T") / "token_000_auric_sigrith_s4002_planp1").as_posix() + "_player1"
         self.assertIn(f"  cd 'R' && python scripts/agent_bridge/cli.py --port 9900 --token-file '{tok}' <command>", t)
         # the recorded brief's command list, less `plan` and `lessons`, for the control seat
         self.assertEqual(
@@ -466,7 +485,7 @@ class TestPairedAnalysis(unittest.TestCase):
         self.assertAlmostEqual(E.t_quantile(164, 0.95), 1.975, places=3)
 
     def test_rows_from_mined_games_and_the_manifest(self):
-        rows = E.design([("griza", "polinore")], 1, seed=2401)
+        rows = E.design([("griza", "polinore")], 1, seed=4401)
         man = E.manifest(rows, "L", **KW)
         a, b = man["games"]
         mined = [
@@ -479,21 +498,21 @@ class TestPairedAnalysis(unittest.TestCase):
         self.assertEqual(
             [(x["seat"], x["plan"], x["matchup"], x["seed"]) for x in r][:2],
             [
-                ("player1", True, "griza:polinore", 2401),
-                ("player2", False, "griza:polinore", 2401),
+                ("player1", True, "griza:polinore", 4401),
+                ("player2", False, "griza:polinore", 4401),
             ],
         )
         self.assertEqual(E.seed_pairs(r, ("mean_lead_r2_on",))[0]["diffs"]["mean_lead_r2_on"], 3)
         # without the manifest: the recorded switch, the seed and the Seekers on their seats
         bare = [
-            dict(g, game_plan=g["seat"] == "player1", seed=2401, seeker="griza", enemy="polinore") for g in mined[:2]
+            dict(g, game_plan=g["seat"] == "player1", seed=4401, seeker="griza", enemy="polinore") for g in mined[:2]
         ]
         self.assertEqual(E.analysis_rows(bare)[0]["matchup"], "griza:polinore")
 
     def test_main_analyze_and_stop(self):
         import tempfile
 
-        rows = E.design([("griza", "polinore")], 1, seed=2401)
+        rows = E.design([("griza", "polinore")], 1, seed=4401)
         man = E.manifest(rows, "L", **KW)
         a, b = man["games"]
         mined = {"games": [mined_game(a["label"], "player1", 4), mined_game(b["label"], "player1", -2)]}
@@ -507,7 +526,7 @@ class TestPairedAnalysis(unittest.TestCase):
             self.assertIn("Setup, scored apart", out)
             rc, out, _ = run(["stop", str(mp), "--manifest", str(mf)])
             self.assertEqual(rc, 0)
-            self.assertIn("no verdict: 1 complete seed pair of 60 for the first look (59 more;", out)
+            self.assertIn("no verdict: 1 complete seed pair of 20 for the look (19 more;", out)
 
 
 def mined_game(label, seat, lead, result="win", **extra):
@@ -553,7 +572,7 @@ class TestReview2Measure(unittest.TestCase):
         seeds = sorted({r["seed"] for r in rows})
         self.assertEqual(len(seeds), 60)
         self.assertFalse(set(seeds) & E.OLD_SEEDS, "none of the 72 earlier games' seeds")
-        self.assertEqual(seeds[0], 2001)
+        self.assertEqual(seeds[0], 4001)  # S302: above the 120 games' seeds and their second design
         per = {}
         for r in rows:
             per.setdefault(r["matchup"], set()).add(r["seed"])
@@ -572,7 +591,8 @@ class TestReview2Measure(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             mf = str(Path(td) / "m.json")
-            rc, _, err = run(["design", *self.AGREED, "--lessons-dir", "L", "--manifest", mf, *DIRS])
+            argv = ["design", *self.AGREED, "--lessons-dir", "L", "--manifest", mf, "--notes-file", notes_store(td)]
+            rc, _, err = run([*argv, *tdirs(td)])
             self.assertEqual(rc, 0, err)
             man = json.loads(Path(mf).read_text(encoding="utf-8"))
             self.assertEqual(len(man["games"]), 120)
@@ -586,18 +606,19 @@ class TestReview2Measure(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             used = Path(td) / "used.txt"
-            used.write_text("2001\n2002 3001\n", encoding="utf-8")
-            rc, _, err = run(["design", "griza:polinore", "--seeds", "2", "--lessons-dir", "L", *DIRS])
+            used.write_text("4001\n4002 5001\n", encoding="utf-8")
+            nf = notes_store(td)
+            rc, _, err = run(["design", "griza:polinore", "--seeds", "2", "--notes-file", nf, *tdirs(td)])
             self.assertEqual(rc, 0, err)
             rc, _, err = run(
-                ["design", "griza:polinore", "--seeds", "2", "--lessons-dir", "L", "--used-seeds", str(used), *DIRS]
+                ["design", "griza:polinore", "--seeds", "2", "--notes-file", nf, "--used-seeds", str(used), *tdirs(td)]
             )
             self.assertEqual(rc, 2)
-            self.assertIn("seeds used before: 2001, 2002", err)
+            self.assertIn("seeds used before: 4001, 4002", err)
             # a manifest of an earlier run works as the list too
             man = E.manifest(E.design([("griza", "polinore")], 1), "L", **KW)
             used.write_text(json.dumps(man), encoding="utf-8")
-            self.assertEqual(E.read_used_seeds(str(used)), {2001})
+            self.assertEqual(E.read_used_seeds(str(used)), {4001})
 
     # 2. unfinished games
     def test_an_unfinished_game_leaves_its_pair_out_of_every_outcome(self):
@@ -635,7 +656,7 @@ class TestReview2Measure(unittest.TestCase):
         r = E.analysis_rows(mined, man)
         res = E.paired_analysis(r)
         self.assertEqual(res["left_out"]["games"], [f"{b2['id']} (not mined)"])
-        self.assertEqual(res["left_out"]["pairs"], ["griza:polinore seed 2002"])
+        self.assertEqual(res["left_out"]["pairs"], ["griza:polinore seed 4002"])
         self.assertEqual(res["play"]["seed_pairs"], 1)
         self.assertIn(
             f"Left out (no GAME OVER): 1 game and its pair (1 seed pair): {b2['id']} (not mined)", E.analysis_text(res)
@@ -655,7 +676,7 @@ class TestReview2Measure(unittest.TestCase):
         rows = E.design([("vorendal", "auric")], 1)
         man = E.manifest(rows, "L", **KW)
         a, b = man["games"]
-        self.assertEqual(b["id"], "vorendal_auric_s2001_planp2")
+        self.assertEqual(b["id"], "vorendal_auric_s4001_planp2")
         mined = [
             mined_game(a["label"], "player1", 4),
             mined_game(b["label"], "player1", 0, result=None),
@@ -673,7 +694,7 @@ class TestReview2Measure(unittest.TestCase):
         a, b = man["games"]
         # a second folder of game B (seed, seats and plan seat as B's) that does not say it replaces B
         other = dict(
-            mined_game("901_again", "player1", -3), seed=2001, seeker="vorendal", enemy="auric", game_plan=False
+            mined_game("901_again", "player1", -3), seed=4001, seeker="vorendal", enemy="auric", game_plan=False
         )
         mined = [mined_game(a["label"], "player1", 4), mined_game(b["label"], "player1", -2), other]
         with self.assertRaisesRegex(ValueError, rf"{b['label']}.*901_again|901_again.*{b['label']}"):
@@ -686,40 +707,39 @@ class TestReview2Measure(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"1_x.*2_y"):
             E.analysis_rows(bare)
 
-    # 4. the stop rule
-    def test_no_verdict_under_60_complete_pairs(self):
-        ex, line = E.stop_check(zero_sum_pairs([20] * 59))
+    # 4. the stop rule (S302, M14: a look at 20 complete seed pairs on 99%, the final look at 40 on 95%)
+    def test_no_verdict_under_20_complete_pairs(self):
+        ex, line = E.stop_check(zero_sum_pairs([20] * 19))
         self.assertFalse(ex)
-        self.assertIn("no verdict: 59 complete seed pairs of 60 for the first look (1 more;", line)
+        self.assertIn("no verdict: 19 complete seed pairs of 20 for the look (1 more;", line)
 
-    def test_first_look_at_60_pairs_uses_99(self):
-        ex, line = E.stop_check(zero_sum_pairs([4, 6] * 30))
+    def test_the_look_at_20_pairs_uses_99(self):
+        ex, line = E.stop_check(zero_sum_pairs([4, 6] * 10))
         self.assertTrue(ex)
-        self.assertIn("first look (60 seed pairs, 120 games)", line)
+        self.assertIn("look (20 seed pairs, 40 games)", line)
         self.assertIn("99%", line)
-        self.assertIn("clear, the plan seat is better", line)
-        ex, line = E.stop_check(zero_sum_pairs([-4, -6] * 30))
-        self.assertIn("clear, the plan seat is worse", line)
-        # inside the 95% rule but not the 99% one: at the first look, not clear
-        ex, line = E.stop_check(zero_sum_pairs([1 + 3.3, 1 - 3.3] * 30))
+        self.assertIn("clear, the treated seat is better", line)
+        ex, line = E.stop_check(zero_sum_pairs([-4, -6] * 10))
+        self.assertIn("clear, the treated seat is worse", line)
+        # inside the 95% rule but not the 99% one, the mean above zero: at the look, continue
+        ex, line = E.stop_check(zero_sum_pairs([1 + 2.6, 1 - 2.6] * 10))
         self.assertFalse(ex)
-        self.assertIn("not clear: continue to 330", line)
+        self.assertIn("not clear: continue to 40 pairs", line)
 
-    def test_final_look_at_165_pairs_uses_95(self):
-        ex, line = E.stop_check(zero_sum_pairs([1 + 3.3, 1 - 3.3] * 82 + [1]))
+    def test_final_look_at_40_pairs_uses_95(self):
+        ex, line = E.stop_check(zero_sum_pairs([1 + 2.5, 1 - 2.5] * 20))
         self.assertTrue(ex)
-        self.assertIn("final look (165 seed pairs, 330 games)", line)
+        self.assertIn("final look (40 seed pairs, 80 games)", line)
         self.assertIn("95%", line)
-        self.assertIn("clear, the plan seat is better", line)
-        ex, line = E.stop_check(zero_sum_pairs([5, -5] * 82 + [0]))
-        self.assertFalse(ex)
+        self.assertIn("clear, the treated seat is better", line)
+        ex, line = E.stop_check(zero_sum_pairs([5, -5] * 20))
         self.assertIn("not clear at the final look", line)
 
     # 5. the scale
     def test_the_main_outcome_is_the_plan_seats_lead_per_game(self):
         pairs = E.seed_pairs(zero_sum_pairs([3]), ("mean_lead_r2_on", "final_margin"))
         self.assertEqual(pairs[0]["diffs"]["mean_lead_r2_on"], 3.0)
-        self.assertIn("the plan seat's lead per game", E.analysis_text(E.paired_analysis(zero_sum_pairs([3, 1]))))
+        self.assertIn("the treated seat's lead per game", E.analysis_text(E.paired_analysis(zero_sum_pairs([3, 1]))))
 
     # 6-8. the measures the analysis lists
     def test_quality_uses_per_round_counts(self):

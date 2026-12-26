@@ -576,7 +576,8 @@ class TestH1LevelSeat(unittest.TestCase):
 
     def test_level_20_20_in_round_5(self):
         ad = Fake([menu(1)])
-        ad.view_data = self.clock(5, 20, 20)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R5) for the R13 Refresh
+        ad.view_data = self.clock(11, 20, 20)
         out = Core(ad).wait_for_turn(1)
         self.assertIn("!!! DECK: you and the enemy come up short at the R13 Refresh", out)
         self.assertIn("+1 net needed to be ahead there", out)
@@ -592,7 +593,8 @@ class TestH1LevelSeat(unittest.TestCase):
 
     def test_ahead_reads_the_enemys_need(self):
         ad = Fake([menu(1)])
-        ad.view_data = self.clock(5, 22, 20)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R5) for the R13 Refresh
+        ad.view_data = self.clock(11, 22, 20)
         out = Core(ad).wait_for_turn(1)
         self.assertNotIn("!!! DECK:", out)
         self.assertIn("the enemy needs +3 net to be ahead (+2 to draw)", out)
@@ -607,7 +609,10 @@ class TestH4MoveAtAWrongPrompt(unittest.TestCase):
         )
         c, ad = core_at(tr)
         out = c.act(["move -6.0,1.6"])
-        self.assertIn("a concurrent_trigger_order prompt is open: answer it first ('resolve next: Regeneration')", out)
+        self.assertIn(
+            "a concurrent_trigger_order prompt is open: answer it first ('resolve next: Regeneration' | 'resolve next: Vexillum')",
+            out,
+        )  # S313
         self.assertEqual(ad.answers, [])
 
     def test_a_granted_move_still_takes_a_point(self):
@@ -724,7 +729,12 @@ class TestLuaRound16Fields(unittest.TestCase):
         }
         line = Core._race_line({"me": {"mastery": 20}, "opp": opp}, {"mastery": 20}, {"mastery": 20}, 40)
         self.assertIn("at the R13 Refresh (both decks short) +1 net to be ahead", line)
-        self.assertIn("certain this round: M4 (Revalis): Decaying 2 defeats it (+5)", line)
+        # S315 (triage6 E8): due at its own activation, not "certain"
+        self.assertIn(
+            "due at its own activation this round (unless its owner removes it first): M4 (Revalis): Decaying 2 "
+            "defeats it (+5)",
+            line,
+        )
         self.assertIn("your units worth 1+", line)
         self.assertIn("M3 2 (+10: the claims its defeat opens): E1", line)
         opp["defeats"][0]["at_refresh"] = True
@@ -739,8 +749,9 @@ class TestLuaRound16Fields(unittest.TestCase):
         }
         rc = {"me": {"mastery": 10}, "opp": {"mastery": 26}}
         ad = Fake([menu(1)])
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R5) for the R13 Refresh
         ad.view_data = view(
-            round=5, me=dict(VIEW["me"], mastery=10), opp=dict(VIEW["opp"], mastery=26), clock=ck, race=rc
+            round=11, me=dict(VIEW["me"], mastery=10), opp=dict(VIEW["opp"], mastery=26), clock=ck, race=rc
         )
         out = Core(ad).wait_for_turn(1)
         self.assertIn(
@@ -770,8 +781,9 @@ class TestLuaRound16Fields(unittest.TestCase):
         ck = {"me": {"deck": 8, "short_round": 13}, "opp": {"deck": 8, "short_round": 13}, "first_short": "both"}
         ck["both_short_round"] = 13
         rc = {"me": {"mastery": 3, "net_needed": 9, "two_round": "E3 by M5"}, "opp": {"mastery": 5}}
-        ad2 = Fake([dict(menu(1), round=9)])
-        ad2.view_data = view(round=9, me=dict(VIEW["me"], spell_sums=rows), clock=ck, race=rc)
+        # AMENDED S319 (triage7 item 1): the deck end's words only within 2 rounds of it; R11 (was R9) for the R13 Refresh
+        ad2 = Fake([dict(menu(1), round=11)])
+        ad2.view_data = view(round=11, me=dict(VIEW["me"], spell_sums=rows), clock=ck, race=rc)
         out3 = Core(ad2).wait_for_turn(1)
         self.assertIn("\nDECK END", out3)
         self.assertNotIn("E2 sum row", out3)  # the DECK END block carries it

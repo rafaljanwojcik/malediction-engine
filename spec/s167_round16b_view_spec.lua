@@ -157,7 +157,9 @@ describe("S167 agent bridge round 16b (Lua view facts)", function()
         assert.are.equal(0, #rows, AV.json(rows))
         -- the shared short Refresh decides: a worth-meeting need lists it, short
         local worth = Combat.defeat_mastery(MAULER)
-        rows = AV.spell_sums("player1", ids_of(), { me = { need = 40, decided_at = { round = 13, need = worth } } })
+        -- S320 (triage8 M5c): the shared short Refresh's need counts when it is within 2 rounds
+        local near = (tonumber(State.round) or 1) + 2
+        rows = AV.spell_sums("player1", ids_of(), { me = { need = 40, decided_at = { round = near, need = worth } } })
         assert.are.equal(1, #rows, AV.json(rows))
         assert.are.equal(7, rows[1].total)
         assert.is_nil(rows[1].kill)

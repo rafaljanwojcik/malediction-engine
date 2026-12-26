@@ -261,7 +261,9 @@ describe("S164 agent bridge round 15 (Lua view facts)", function()
         AV.on_decision(d, "cancel")
         AV.on_decision(d, { target_id = "B" })
         assert.are.equal(0, #AV.J.lines)
-        -- a cast begun from the menu in the open: its target is told, with the spell
+        -- a cast begun from the menu in the open: S314 (triage6 L1, amended on purpose): a CHANNEL's target answer
+        -- comes before its counter window, which shows no targets (S289 ruling): not told here; the resolve line
+        -- names it (AB.spell_resolved_line)
         line(AV, { type = "action_choose_action", player_key = "player2", context = {} }, "me", {
             action = "spell",
             card_name = "Twin Flames",
@@ -272,7 +274,7 @@ describe("S164 agent bridge round 15 (Lua view facts)", function()
             "me",
             { target_id = "A" }
         )
-        assert.truthy(s and s:find("(for Twin Flames)", 1, true), tostring(s))
+        assert.is_nil(s)
     end)
 
     it("C6. Molech's Augury: the reveal is public, a kept card becomes known; its rows are words", function()

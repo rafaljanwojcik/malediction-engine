@@ -63,7 +63,9 @@ class TestMoveTowardAtAPicker(unittest.TestCase):
         # saying "move to (3,3)" for a move that never happened
         self.assertEqual([a[0] for a in ad.answers], [1], ad.answers)
         self.assertNotIn("move to (3,3)", out)
-        self.assertIn("a action_select_spell_target prompt is open: answer it first ('target M1 (Knight)')", out)
+        self.assertIn(
+            "a action_select_spell_target prompt is open: answer it first ('target M1 (Knight)' | 'cancel')", out
+        )  # S313
 
     def test_move_to_reach_too(self):
         ad = Fake([menu(1, opts=STRIDE_MENU), ALLY_PICK, menu(3)])

@@ -786,7 +786,6 @@ class TestPlanHelp(unittest.TestCase):
         for form in (
             "plan setup",
             "plan game",
-            "plan keep",
             "plan amend <field>: <text>",
             "plan rule <n>",
             "plan help",
@@ -800,7 +799,6 @@ class TestPlanHelp(unittest.TestCase):
         for form in (
             "'setup'",
             "'game'",
-            "'keep'",
             "'amend <field>: <text>'",
             "'rule <n>: <rule>'",
             "'rule <n> off'",
@@ -813,11 +811,12 @@ class TestPlanHelp(unittest.TestCase):
             "win:",
             "targets:",
             "rule:",
-            '["plan keep", ',
+            '["plan amend targets: E2", ',
             "GAME PLAN CHECK",
         ):
             self.assertIn(form, d, form)
-        for gone in ("three parts", "write <plan|combos|threats>", "sheet"):
+        # S302: the round check waits for no answer: 'keep' is no longer offered
+        for gone in ("three parts", "write <plan|combos|threats>", "sheet", "'keep'", "plan keep"):
             self.assertNotIn(gone, d)
         self.assertNotIn("Claude", d)
 

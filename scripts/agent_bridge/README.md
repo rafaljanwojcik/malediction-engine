@@ -143,6 +143,9 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
 - `cli.py`: the same functions from a terminal (`serve`, `wait`, `act`, `state`, ...). `selftest_game.py` plays a
   whole headless game through it.
 - `HANDBOOK.md` and `DECKS.md`: what the AI is given to read.
+- `DECKS_TUNED.md`: the DECKS.md sections of eight Seekers with a block of combos and how to carry
+  them out (suggestions); read instead of DECKS.md for those Seekers by default. `AGENT_BRIDGE_TUNED_GUIDES=0`,
+  `serve --released-guides` or `mcp_server.py --released-guides` turns it off (`docs/dev/agent_game_plan.md`).
 - `STRATEGY.json` (written by `decks.py`): per-Seeker strategy notes (a round card, the full notes in
   `handbook <seeker>`, the per-Seeker hints): OFF by default; `AGENT_BRIDGE_STRATEGY=1`, `serve --strategy` or
   `mcp_server.py --strategy` turns them on (`--no-strategy`, the old switch, is accepted and changes nothing).

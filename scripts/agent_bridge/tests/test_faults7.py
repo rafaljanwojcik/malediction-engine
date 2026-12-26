@@ -239,7 +239,8 @@ class TestFault8RepeatDangerBesideAnotherStop(unittest.TestCase):
         self.assertEqual(ad.answers, [], out)
         self.assertIn("NO CLOSER", out)
         self.assertNotIn("so sent", out)
-        self.assertIn("stopped once this round already: not a stop this time", out)
+        # AMENDED S320 (triage8 L-P13): the words say which stop held the step
+        self.assertIn("stopped once this round already, so by itself no stop now; the step stopped on the flag", out)
 
     def test_control_the_repeat_alone_is_sent(self):
         tw = {"x": -1.8, "z": 5.1, "moved": 1.0, "stops": [self.FREE]}

@@ -138,7 +138,12 @@ describe("S276 fix round: a held cast's targets and die in the cast lines", func
     it("a cast that is not held fires no second line", function()
         State.players.player1.hand = { "Unmake" }
         Phases._action_spell("player1", "Unmake", { "T" })
-        assert.is_nil(log_text():find(" targets ", 1, true), log_text())
+        -- S314 (triage6 L1, amended on purpose): the view's cast line holds a channel's targets until it resolves
+        -- (its counter window shows none, S289): ONE targets line, at the resolve; the engine's log has none
+        local lt = log_text()
+        local _, n = lt:gsub(" targets ", "")
+        assert.are.equal(1, n, lt)
+        assert.is_nil(lt:find("casts Unmake (channel) on", 1, true), lt)
         assert.is_nil(game_log():find(" targets ", 1, true), game_log())
     end)
 

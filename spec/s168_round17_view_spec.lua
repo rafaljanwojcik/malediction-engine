@@ -206,10 +206,12 @@ describe("S168 agent bridge round 17 (Lua view facts)", function()
         State.round = 1
         State.players.player1.deck = {}
         State.players.player2.deck = {}
-        for i = 1, 22 do
+        -- S320 (fix brief): the Refresh rounds are said only within 2 rounds of the deck end: 4 cards each, short at
+        -- the R4 Refresh (22 cards: R13, far)
+        for i = 1, 4 do
             State.players.player1.deck[i] = MAULER
         end
-        for i = 1, 22 do
+        for i = 1, 4 do
             State.players.player2.deck[i] = MAULER
         end
         local AV = av("player1")
@@ -219,13 +221,13 @@ describe("S168 agent bridge round 17 (Lua view facts)", function()
         local rows = AV.full_options({ pk = "player1", decision = d })
         assert.are.equal("draw", rows[1].label)
         assert.are.same({ draw = true }, rows[1].send)
-        assert.truthy(rows[1].text:find("DECK: this takes 1 card off your deck (22 -> 21)", 1, true), rows[1].text)
+        assert.truthy(rows[1].text:find("DECK: this takes 1 card off your deck (4 -> 3)", 1, true), rows[1].text)
         assert.truthy(rows[1].text:find("moves from R" .. c.me.short_round, 1, true), rows[1].text)
         assert.truthy(rows[1].text:find("short alone", 1, true), rows[1].text)
         assert.are.equal("do not draw", rows[2].label)
         assert.are.same({ draw = false }, rows[2].send)
         local info = AV.legacy_prompt_info("player1", "hammerhafts_heritage_draw", {})
-        assert.truthy(info:find("DECK: drawing takes 1 card off your deck (22 -> 21)", 1, true), info)
+        assert.truthy(info:find("DECK: drawing takes 1 card off your deck (4 -> 3)", 1, true), info)
     end)
 
     it(

@@ -37,11 +37,28 @@ _G.Setup.init_ui = _G.Setup.init_ui or function()
 end
 require("main")
 
+-- S321 (owner ruling 2026-12-26): Mind Harvest now deploys by the normal deploy rules (Spells.mind_harvest_point_ok,
+-- covered in spec/s321_triage8_engine_spec.lua). This file is about the drag / claim / answer paths, whose points sit
+-- in no deploy zone, so the pre-ruling check (on the battlefield, no obstacle) stands in for the rule here.
+local real_mh_point_ok
 before_each(function()
     _tts_mock.snapshot()
+    real_mh_point_ok = Spells.mind_harvest_point_ok
+    Spells.mind_harvest_point_ok = function(_pk, _card, dest)
+        local r = Spells._unclaimed_base_radius()
+        if not Movement.base_in_bounds(dest, r) then
+            return false, "Mind Harvest: that point is not fully on the battlefield"
+        end
+        local obstacle = Movement.base_obstacle_reason(dest, r)
+        if obstacle then
+            return false, "Mind Harvest: that point " .. obstacle
+        end
+        return true
+    end
 end)
 
 after_each(function()
+    Spells.mind_harvest_point_ok = real_mh_point_ok
     _tts_mock.restore()
 end)
 

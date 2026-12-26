@@ -109,23 +109,25 @@ class TestDeckEnd(unittest.TestCase):
         self.assertLess(lines.index(line(out, "RACE")), lines.index(de) + 2)
 
     def test_the_net_is_the_alarms_under_the_alarm(self):
-        ad = Fake([dict(menu(1), round=6)])
+        # AMENDED S319 (triage7 item 1): the DECK END block and the alarm only within 2 rounds of the deck end: R10
+        # (was R6) for the R12 Refresh
+        ad = Fake([dict(menu(1), round=10)])
         ad.view_data = view(
-            round=6,
+            round=10,
             me=dict(VIEW["me"], mastery=20),
             opp=dict(VIEW["opp"], mastery=25),
             clock=CLOCK_BOTH,
             race=race(),
         )
         c = Core(ad)
-        c.mastery_by_round = {r: 20 for r in range(2, 6)}
+        c.mastery_by_round = {r: 20 for r in range(2, 10)}
         out = c.wait_for_turn(1)
         self.assertIn("+6 net needed to be ahead there", out)  # the alarm's
         de = line(out, "DECK END")
         self.assertNotIn("+6", de)
         # round 14 (review11d Q19): the rounds left to score are said in the bracket
         self.assertTrue(
-            de.startswith("DECK END (R12 Refresh; R6: 6 rounds left to score (R6-R11)): attackable this round"), de
+            de.startswith("DECK END (R12 Refresh; R10: 2 rounds left to score (R10-R11)): attackable this round"), de
         )
         # the block comes right after the clock and its alarm
         lines = out.splitlines()
@@ -166,11 +168,13 @@ class TestDeckStopUsesAttackable(unittest.TestCase):
             {"code": "1", "label": "cast Barter", "kind": "spell", "card": "Barter"},
             {"code": "2", "label": "end activation", "kind": "end"},
         ]
-        d = dict(menu(1, opts=cast), round=6, after_move_attacks=[{"target": "E3", "attack_type": "melee"}])
+        # AMENDED S319 (triage7 item 1): the DECK END block and the alarm only within 2 rounds of the deck end: R10
+        # (was R6) for the R12 Refresh
+        d = dict(menu(1, opts=cast), round=10, after_move_attacks=[{"target": "E3", "attack_type": "melee"}])
         ad = Fake([d])
         us = units(active="M1", more_mine=("M3", "M10"))
         ad.view_data = view(
-            round=6,
+            round=10,
             me=dict(VIEW["me"], mastery=20),
             opp=dict(VIEW["opp"], mastery=25),
             clock=CLOCK_BOTH,
@@ -178,7 +182,7 @@ class TestDeckStopUsesAttackable(unittest.TestCase):
             units=us,
         )
         c = Core(ad)
-        c.mastery_by_round = {r: 20 for r in range(2, 6)}
+        c.mastery_by_round = {r: 20 for r in range(2, 10)}
         c.wait_for_turn(1)
         out = c.act(["end all"])
         self.assertIn("STOPPED in 'end all' at M1 (2 AP): !!! DECK", out)
@@ -200,8 +204,10 @@ class TestClockAndDeploy(unittest.TestCase):
         ad = Fake([prompt(1, "mulligan", [{"code": "1", "label": "keep"}, {"code": "2", "label": "redraw"}])])
         ad.view_data = view(round=1, phase="setup", clock=ck)
         cl = line(Core(ad).wait_for_turn(1), "DECK CLOCK")
-        self.assertIn("you deck 30 (7 drawn to the opening hand first), short at the R13 Refresh", cl)
+        # AMENDED S319 (triage7 item 1): at setup the R13 deck end is far: the neutral line keeps the opening draw
+        self.assertIn("you deck 30 (7 drawn to the opening hand first)", cl)
         self.assertIn("enemy deck 30 (7 drawn to the opening hand first)", cl)
+        self.assertNotIn("R13", cl)
 
     def test_place_near_says_its_note(self):
         d = dict(

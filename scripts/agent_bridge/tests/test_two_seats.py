@@ -161,6 +161,10 @@ class TestHiddenInformation(unittest.TestCase):
             # AMENDED efficiency pass: this driver plays both seats from one thread, so an act must not wait on for
             # its seat's next decision (the other seat's turn would never come); TestServer's threaded pilots keep it
             s.core.act_fold_s = 0
+            # S302 (M18): nor may an answer whose next decision is not known yet pull for it: the two-seat default
+            # (core act_wait_s 5 s) waits for a decision only the other seat's turn brings, so every hand-over act
+            # of this one-thread driver cost 5 s and the whole game ran past an hour (measured: acts of 5.0-5.1 s)
+            s.core.act_wait_s = 0
         try:
             cls.rec = cls.play()
         except BaseException:

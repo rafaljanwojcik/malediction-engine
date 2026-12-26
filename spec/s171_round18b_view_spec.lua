@@ -140,6 +140,8 @@ describe("S171 agent bridge round 18b (Lua)", function()
         assert.truthy(x0 and x0.text, "fixture: E reaches A")
         assert.is_nil(x0.text:find("Liastrum Stride", 1, true), x0.text)
         State.players.player2.discard = { "Liastrum Stride" }
+        -- S311 (triage6 E23): a seen-played copy is cast from the hand: one card in it
+        State.players.player2.hand = { "Healing Light" }
         AV = board("player1")
         local x = AV.exposure("A")
         assert.truthy(x.text:find("with Liastrum Stride (seen played): " .. AV.code("E"), 1, true), x.text)

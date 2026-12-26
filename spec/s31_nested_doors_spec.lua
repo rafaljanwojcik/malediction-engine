@@ -1459,22 +1459,16 @@ describe("S31 nested cast doors", function()
             assert.are.same({ "e1", "Scout's Boots" }, inner.targets, "the slice is forwarded verbatim")
         end)
 
-        it("aborts rather than shifting slot 3's answer into slot 2's position", function()
-            -- 🔴 THE `optional` TRAP, PINNED. "Search your deck for UP TO two"
-            -- reads like an optional slot 2 -- and an empty optional slot inserts
-            -- NOTHING, so every later answer shifts down one index: slot 3's
-            -- answer arrives as targets[2], the resolver reads it as `card2`, and
-            -- `card_to_play` is nil. A middle slot cannot be optional against
-            -- this resolver.
-            --
-            -- ⚠️ SO THE ABORT IS THE CONSERVATIVE ANSWER, NOT THE PRINTED ONE.
-            -- The resolver already refuses "up to two" -- `if not card1 or not
-            -- card2 then return end` -- so today a one-channel deck spends 5 echo
-            -- and does nothing at all. A mandatory slot 2 surfaces that same rule
-            -- BEFORE the echo is spent, which is strictly better. Honouring the
-            -- printed "up to two" means changing the resolver to accept one card,
-            -- and THIS is the test to come back to when it does.
+        it("a deck with ONE legal channel: slot 2 skips with its placeholder, slot 3 keeps its index", function()
+            -- S295 (g098p2): the printed "UP TO two". This test used to pin an
+            -- abort here -- the conservative answer while the resolver refused
+            -- one card (it said: "THIS is the test to come back to when it
+            -- does"). The resolver takes one card now, and slot 2 is a
+            -- `decline_skips` slot with skip_value "", so an EMPTY slot 2
+            -- contributes "" and slot 3's answer still arrives as targets[3]:
+            -- the arity shift this test guarded against cannot happen.
             seed_ripple({ deck = { "Shatter", "Unmake", "Scout's Boots" } })
+            spy_casts()
 
             cast("player1", "Rippling Potential")
 
@@ -1482,10 +1476,16 @@ describe("S31 nested cast doors", function()
             assert_options({ "Shatter" }, "fixture: exactly one legal channel in the deck")
             answer({ card_name = "Shatter" })
 
-            assert.are.equal(20, State.players.player1.echo, "an aborted walk must charge nothing")
-            assert.is_true(has_in(State.players.player1.hand, "Rippling Potential"), "and leaves the card in hand")
-            assert.is_true(has_in(State.players.player1.deck, "Shatter"), "and does not half-perform the search")
-            assert_pending("action_choose_action", "the seat is handed back")
+            assert_pending("action_select_spell_slot_card_name", "slot 3: which revealed spell is cast free")
+            assert_options({ "Shatter" }, "only the one revealed channel")
+            answer({ card_name = "Shatter" })
+
+            local outer = cast_of("Rippling Potential")
+            assert.is_not_nil(outer)
+            assert.are.equal("", outer.targets[2], "the skipped slot's placeholder")
+            assert.are.equal("Shatter", outer.targets[3], "slot 3's answer keeps index 3")
+            assert.is_false(has_in(State.players.player1.deck, "Shatter"), "the one channel was searched")
+            assert.are.equal(15, State.players.player1.echo, "5 for the wrapper; the revealed spell is free")
         end)
 
         it("a cancelled inner walk keeps the search, restores the flags, and completes once", function()

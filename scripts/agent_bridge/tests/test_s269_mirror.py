@@ -80,7 +80,7 @@ class TestS269Mirror(unittest.TestCase):
             d = {"status": "decision", "id": i, "type": "proactive_swift_window", "options": opts}
             d["carriers_hit"] = rows
             notes.append(o.apply(d)[1])
-        self.assertIn(f"after your carrier was damaged: {fx['hit_code']} (-2: a spell)", notes[0])
+        self.assertIn(f"after your carrier was damaged: {fx['hit_code']} lost 2 hp (a spell)", notes[0])
         self.assertIsNone(notes[1])
 
     def test_gift_of_flesh_offer_crosses(self):

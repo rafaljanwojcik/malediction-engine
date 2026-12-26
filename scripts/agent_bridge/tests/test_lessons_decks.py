@@ -33,6 +33,9 @@ AURIC = G.deck_fingerprint(deck30("auric"))
 TODAY = datetime.date.today().isoformat()
 
 
+RETIRED = "S298: the live shared lessons file is retired (notes mined offline, notes_view.py; test_s298_notes_wiring)"
+
+
 def entry(text, date="2026-12-20", mine="griza", enemy="polinore", my_deck=None, enemy_deck=None, **kw):
     e = G.make_entry(text, mine, enemy, my_deck=my_deck, enemy_deck=enemy_deck, **kw)
     e["date"] = date
@@ -356,6 +359,7 @@ class TestCoreDecks(Base):
         for i in range(n):
             G.add_lesson(entry(f"older note {i} " + "w" * size, f"2026-12-{i + 1:02d}"))
 
+    @unittest.skip(RETIRED)
     def test_a_write_records_both_decks(self):
         c = self.core()
         c.wait_for_turn(1.0)
@@ -367,6 +371,7 @@ class TestCoreDecks(Base):
         w = self.events("write")[-1]
         self.assertEqual((w["my_deck"], w["enemy_deck"], w["asked"]), (GRIZA, POL, False))
 
+    @unittest.skip(RETIRED)
     def test_an_enemy_list_not_known_is_not_recorded(self):
         c = plan_core(deck_enemy={"piles": True, "standard": False, "why": "an imported deck"})
         c.wait_for_turn(1.0)
@@ -375,6 +380,7 @@ class TestCoreDecks(Base):
         e = self.rows()[0]
         self.assertEqual((e["my_deck"], e["enemy_deck"]), (GRIZA, None))
 
+    @unittest.skip(RETIRED)
     def test_an_own_list_never_read_is_not_recorded(self):
         # a connector that never read the seat's own list falls back to the Seeker's standard list for the material:
         # a guess, so the note records no own deck
@@ -387,6 +393,7 @@ class TestCoreDecks(Base):
         e = self.rows()[0]
         self.assertEqual((e["my_deck"], e["enemy_deck"]), (None, POL))
 
+    @unittest.skip(RETIRED)
     def test_the_read_is_recorded_with_what_was_shown(self):
         G.add_lesson(entry("same", my_deck=GRIZA, enemy_deck=POL))
         G.add_lesson(old_entry("old"))
@@ -400,6 +407,7 @@ class TestCoreDecks(Base):
             {"same": [0], "other": [1], "left": 0, "in_file": 2, "my_deck": GRIZA, "enemy_deck": POL},
         )
 
+    @unittest.skip(RETIRED)
     def test_the_ask_comes_once_with_every_stored_note(self):
         self.fill()
         G.add_lesson(entry("vs auric", enemy="auric"))
@@ -424,6 +432,7 @@ class TestCoreDecks(Base):
         self.assertIn("This game, rewritten.", [e["text"] for e in c.lessons_ask_rows])
         self.assertNotIn("This game: their swaps decided it.", [e["text"] for e in c.lessons_ask_rows])
 
+    @unittest.skip(RETIRED)
     def test_no_ask_while_everything_fits(self):
         self.fill(2, 100)
         c = self.core()
@@ -443,6 +452,7 @@ class TestCoreDecks(Base):
         self.assertIn(G.CONSOLIDATE_ASK_HEAD, c.lessons_cmd("write This game: their swaps decided it."))
         return c
 
+    @unittest.skip(RETIRED)
     def test_consolidate_accepted(self):
         c = self.asked_core()
         G.add_lesson(entry("written meanwhile by another seat", "2026-12-23"))
@@ -480,6 +490,7 @@ class TestCoreDecks(Base):
         self.assertFalse(self.events("consolidate")[-1]["stored"])
         self.assertEqual(c.summary()["lessons"]["consolidated"], 1)
 
+    @unittest.skip(RETIRED)
     def test_consolidate_refusals_leave_the_file_as_it_is(self):
         c = self.asked_core()
         before = self.file.read_text(encoding="utf-8")
@@ -506,6 +517,7 @@ class TestCoreDecks(Base):
             self.assertFalse(r["stored"])
         self.assertIn("consolidated", c.lessons_cmd("consolidate Now a good one. [1]"), "refusals use up nothing")
 
+    @unittest.skip(RETIRED)
     def test_consolidate_before_the_game_is_over(self):
         self.fill()
         c = self.core()
@@ -516,6 +528,7 @@ class TestCoreDecks(Base):
         self.assertEqual(self.file.read_text(encoding="utf-8"), before)
         self.assertEqual(self.events("consolidate")[-1]["why"], "not over")
 
+    @unittest.skip(RETIRED)
     def test_the_notes_changed_by_another_connector(self):
         c = self.asked_core()
         live = self.rows()
@@ -524,6 +537,7 @@ class TestCoreDecks(Base):
         self.assertIn("changed since", out)
         self.assertEqual([e["text"] for e in self.rows()], ["the other seat's merge"])
 
+    @unittest.skip(RETIRED)
     def test_a_new_game_asks_again(self):
         c = self.asked_core()
         self.assertIn("consolidated", c.lessons_cmd("consolidate merged [1]"))
@@ -544,6 +558,7 @@ class TestImportAndDocs(Base):
         self.assertEqual((e["my_deck"], e["enemy_deck"], e["source"]), (None, None, "import"))
         self.assertIn(G.MARK_UNRECORDED, G.lessons_text("griza", "polinore", None, GRIZA, POL))
 
+    @unittest.skip(RETIRED)
     def test_the_help_and_the_tool_name_consolidate(self):
         import mcp_server
 
@@ -797,6 +812,7 @@ class TestFixRoundCore(TestCoreDecks):
         self.assertEqual(c2._lesson_decks()[0], GRIZA)
         self.assertIn("plan_own_full", C.Core.PLAN_STATE)
 
+    @unittest.skip(RETIRED)
     def test_s6_a_write_after_the_consolidation_is_refused(self):
         c = self.asked_core()
         self.assertIn("consolidated", c.lessons_cmd("consolidate merged one [1]"))
@@ -808,6 +824,7 @@ class TestFixRoundCore(TestCoreDecks):
         self.assertEqual(self.rows(), rows)
         self.assertEqual(self.events("write")[-1]["why"], "consolidated")
 
+    @unittest.skip(RETIRED)
     def test_another_deck_is_never_asked_or_replaced(self):
         G.add_lesson(entry("vs another deck", "2026-12-22", my_deck=GRIZA, enemy_deck=AURIC))
         c = self.asked_core()
@@ -820,6 +837,7 @@ class TestFixRoundCore(TestCoreDecks):
             "vs another deck", [e["text"] for e in json.loads(self.file.read_text(encoding="utf-8"))["archive"]]
         )
 
+    @unittest.skip(RETIRED)
     def test_twenty_notes_fifteen_replaced_five_stay(self):
         self.fill(20, 300)
         c = self.core()

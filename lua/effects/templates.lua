@@ -468,6 +468,32 @@ local function _create_graze_immunity_handler(effect)
     end
 end
 
+---S312: the LIVE level of a templated skill on `uid`, or 0 -- the registry's primary entry
+---(EffectRegistry.primary_source: one instance of a name applies, the highest whose condition passes) and, as its
+---handler re-checks it, that entry's condition (its own, else the definition's). Bot._defence's `_live_level`.
+---@param uid string
+---@param name string
+---@return number
+function Templates.live_skill_level(uid, name)
+    if not (EffectRegistry and EffectRegistry.primary_source and EffectRegistry._effects) then
+        return 0
+    end
+    local sid = EffectRegistry.primary_source(uid, name)
+    local eff = sid and EffectRegistry._effects[sid]
+    if not eff then
+        return 0
+    end
+    local def = Templates.DEFINITIONS[name]
+    local cond = eff.condition or (def and def.condition)
+    if cond then
+        local check = Templates.CONDITIONS[cond]
+        if not check or not check(eff) then
+            return 0
+        end
+    end
+    return eff.level or 1
+end
+
 ---Create a damage reduction aura handler (e.g., Guardian's Aegis).
 ---@param effect table Effect entry
 ---@param def table Definition entry
@@ -485,6 +511,17 @@ local function _create_damage_reduction_aura_handler(effect, def)
         if not Movement.is_within(effect.unit_id, payload.target_id, def.range) then
             return
         end
+        -- S312 (triage6 R3a): the aura IS Resistance 1 ("Resistance 1 skill is active for this unit and all nearby
+        -- allies"), and game_rules.md section 13: "If a unit has the same ability twice ...: only the instance with
+        -- the highest modifier applies." So it adds nothing to an ally whose own Resistance is live at the same level
+        -- or higher, and a second Aegis reaching the same ally adds nothing to the first (one flag per damage).
+        if Templates.live_skill_level(payload.target_id, "Resistance") >= (def.reduction or 0) then
+            return
+        end
+        if payload._s312_resist_aura then
+            return
+        end
+        payload._s312_resist_aura = true
         payload.amount = payload.amount - def.reduction
         payload.reduced_by = (payload.reduced_by or 0) + (def.reduction or 0) -- S126, see above
         -- S125: a reduction (Divine Retribution reads it; see the handler above).
@@ -1417,7 +1454,22 @@ local _attack_trigger_checks = {
             return false
         end
         local rt = data.result and data.result.result_type
-        return (rt == "hit" or rt == "crit_hit") and data.result.damage > 0
+        if not (rt == "hit" or rt == "crit_hit") then
+            return false
+        end
+        -- S295 (Energy Drain: "scores a hit that DEALS damage"): the damage the attack actually dealt
+        -- (`dealt_to`, booked by Combat.note_attack_dealt after reductions and preventions, an absorber's share
+        -- included -- the rulings at decisions.md on Stone's Dominance / Thunderous Devastation), not the rolled
+        -- figure. A fully prevented hit deals nothing. Nothing booked for the defender (an emitter that never
+        -- reached the damage step): the rolled damage, as before.
+        local dealt = nil
+        if type(data.result.dealt_to) == "table" and data.target_id ~= nil then
+            dealt = tonumber(data.result.dealt_to[data.target_id])
+        end
+        if dealt == nil then
+            dealt = tonumber(data.result.damage) or 0
+        end
+        return dealt > 0
     end,
 
     hit_against = function(data, effect)
@@ -1837,13 +1889,16 @@ local function _create_on_attack_resolved_handler(effect, def)
             -- fire (no table) heals inline as before.
             local bid = effect.unit_id
             local lvl = effect.level
+            -- S312 (triage6 L14): the heal's game-log line names its cause (GameLog.cause reads skill_name; Empower
+            -- Healing reads only a spell source, so nothing else changes)
+            local hctx = { skill_name = effect.skill_name }
             if type(data.continuations) == "table" then
                 table.insert(data.continuations, function(done)
-                    Combat.recover_health(bid, lvl)
+                    Combat.recover_health(bid, lvl, hctx)
                     done()
                 end)
             else
-                Combat.recover_health(bid, lvl)
+                Combat.recover_health(bid, lvl, hctx)
             end
         elseif def.effect == "retaliate" then
             -- Defender retaliates against attacker. Events.fire is sync

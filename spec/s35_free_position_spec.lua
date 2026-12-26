@@ -1223,6 +1223,10 @@ describe("S35 free position slot (D1)", function()
             CARD_DB["D1Fix Steal Unit"] = { card_type = "unit", rank = "basic", echo_cost = 5, skills = {} }
             local caster = State.add_test_unit({ unit_id = "caster", owner = "player1", position = { 0, 1, 0 } })
             Actions.begin_activation(caster)
+            -- S321 (owner ruling 2026-12-26): Mind Harvest deploys by the normal deploy rules, so the deploying
+            -- seat (player2) needs a zone for any point to be legal in round 1.
+            State.round = 1
+            State.deployment_zone = { player1 = 4, player2 = 1 }
         end)
 
         it("opponent decline-spam reaches the give-up: the steal DEPLOYS at the centre, cast not annulled", function()
@@ -1251,7 +1255,12 @@ describe("S35 free position slot (D1)", function()
                 end
             end
             assert.is_not_nil(found, "the steal must still deploy -- the staller cannot veto the cast")
-            assert.are.same({ 0, 1, 0 }, found.position, "at the forfeit default: the battlefield centre")
+            -- S321: the centre is no deploy point under the normal deploy rules: the legal point nearest it
+            local fx, _, fz = Movement.xyz(found.position)
+            assert.is_true(
+                fx > 8 and fz > 8,
+                "at the forfeit default: a legal deploy point: in player2's zone (corner 15, 15)"
+            )
             assert.are.equal("player2", found.owner, "under the opponent's control, as printed")
             assert.are.same({}, State.players.player2.hand, "the card left the opponent's hand")
             assert.are.equal(33, State.players.player1.echo, "30 - 2 (spell) + 5 (unit): charged AND resolved")
@@ -1296,7 +1305,12 @@ describe("S35 free position slot (D1)", function()
                 end
             end
             assert.is_not_nil(found, "the steal must still deploy -- off-table spam is not a veto either")
-            assert.are.same({ 0, 1, 0 }, found.position, "at the forfeit default, NOT the point that was refused")
+            -- S321: the legal deploy point nearest the centre (the centre is not one), NOT the point refused
+            local fx, _, fz = Movement.xyz(found.position)
+            assert.is_true(
+                fx > 8 and fz > 8,
+                "at the forfeit default, NOT the point that was refused: in player2's zone (corner 15, 15)"
+            )
             assert.are.equal("player2", found.owner, "under the opponent's control, as printed")
             assert.are.same({}, State.players.player2.hand, "the card left the opponent's hand")
             assert.are.equal(33, State.players.player1.echo, "30 - 2 (spell) + 5 (unit): charged AND resolved")
@@ -1348,21 +1362,27 @@ describe("S35 free position slot (D1)", function()
             local filter_calls = 0
             walk(free_def({
                 mandatory = true,
-                position_filter = function()
-                    filter_calls = filter_calls + 1
+                position_filter = function(dest)
+                    -- S321: the forfeit now asks the filter for a legal point near the centre (none here, so it
+                    -- commits the centre anyway); only the four answers at (2.5, 2.5) are counted.
+                    if dest and dest[1] == 2.5 and dest[3] == 2.5 then
+                        filter_calls = filter_calls + 1
+                    end
                     return false, "Probe: never legal"
                 end,
             }))
 
             for _ = 1, 4 do
-                State.resolve_decision({ destination = { 2, 1, 2 } })
+                State.resolve_decision({ destination = { 2.5, 1, 2.5 } })
             end
 
             assert.are.equal(4, filter_calls, "fixture: every answer was on-table and reached the card's filter")
             assert.are.same({ "targets" }, log, "the give-up must ACCEPT, not annul the cast")
-            -- The forfeit commits {0,1,0} WITHOUT re-running the filter: the
-            -- default is the engine's answer to a seat that will not answer,
-            -- and re-refusing it would restore the veto this fix closes.
+            -- The forfeit commits {0,1,0} when the filter takes no point at
+            -- all (S321: it looks for the legal point nearest the centre
+            -- first): the default is the engine's answer to a seat that will
+            -- not answer, and re-refusing it would restore the veto this fix
+            -- closes.
             assert.are.same({ 0, 1, 0 }, got_answers[1], "at the forfeit default, filter or no filter")
             assert.is_true(said_anything_about("Probe: never legal"), "the filter's own amber line must print")
             assert.is_true(said_anything_about("still refused after"), "the bounded give-up must still speak")
