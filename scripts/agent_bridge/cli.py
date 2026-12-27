@@ -59,7 +59,9 @@ from session import (  # noqa: E402
     two_seat_sessions,
 )
 from two_seats import (  # noqa: E402
+    COMMUNITY_MODES,
     SEAT_CHOICES,
+    SEAT_COMMUNITY_MODES,
     apply_seat_switches,
     record_notes_store,
     seat_switches,
@@ -287,6 +289,10 @@ def serve(args) -> int:
         # the tuned deck guides OFF for this host (core.tuned_guides_on; on by default since 2026-12-26): every seat
         # without its own --guide-seat switch reads the released DECKS.md
         os.environ["AGENT_BRIDGE_TUNED_GUIDES"] = "0"
+    if getattr(args, "community", None):
+        # the community mode ON for this host (core.community_mode; off by default): every seat without its own
+        # --community-seat switch reads the community advice
+        os.environ["AGENT_BRIDGE_COMMUNITY"] = str(args.community)
     two = args.two_seats or args.me == "both"
     try:
         # a two-agent host's per-seat switches (docs/dev/agent_game_plan.md, "Per-seat switches"); None: host-wide
@@ -298,6 +304,15 @@ def serve(args) -> int:
             getattr(args, "lessons_seat", None),
             getattr(args, "lookups_seat", None),
             guide_seat=getattr(args, "guide_seat", None),
+            community_seat=getattr(args, "community_seat", None),
+            community_mode=getattr(args, "community_mode", None),
+            # S302: the seat that plays a community deck list (two_seats.seat_switches checks it here, before any game)
+            deck_seat=getattr(args, "deck_seat", None),
+            deck_list=getattr(args, "deck_list", None),
+            seekers={
+                "player1": getattr(args, "p1_seeker", None) or getattr(args, "my_seeker", None),
+                "player2": getattr(args, "p2_seeker", None) or getattr(args, "bot_seeker", None),
+            },
         )
     except ValueError as e:
         raise SystemExit(str(e)) from None
@@ -339,6 +354,21 @@ def serve(args) -> int:
         print(
             f"notes store: {notes_store['path']}, sha256 {notes_store['sha256']}, {notes_store['live']} live play "
             f"notes of {notes_store['notes']}",
+            flush=True,
+        )
+    plan_seats = sorted(s for s, sw in (switches or {}).items() if (sw or {}).get("community") == "plan")
+    if plan_seats:
+        # Step 12, fix round 3 (R2, R20, and the notes group's refused-store check): a seat in the `plan` community
+        # mode whose content is not all here, or whose community notes store is refused, stops the host here, before
+        # any game (never silently a seat without its treatment); the files' hashes are printed
+        import core  # noqa: PLC0415
+
+        problem = core.community_problem()
+        if problem:
+            raise SystemExit(f"serve: the plan community mode ({', '.join(plan_seats)}) cannot run: {problem}")
+        print(
+            "community content: "
+            + ", ".join(f"{n} {str(s)[:16]}" for n, s in core.community_files_sha(fresh=True).items()),
             flush=True,
         )
     if two:
@@ -617,6 +647,19 @@ def main(argv=None) -> int:
     # (2026-12-26) the tuned deck guides' off switch: every Seeker reads its released DECKS.md section (the same as
     # AGENT_BRIDGE_TUNED_GUIDES=0; on by default). Not in the help text.
     s.add_argument("--released-guides", action="store_true", help=argparse.SUPPRESS)
+    # the community advice (docs/dev/agent_game_plan.md, "The community advice"; the same as AGENT_BRIDGE_COMMUNITY;
+    # off by default): general (HANDBOOK_COMMUNITY.md's block and swaps) or seeker (also DECKS_COMMUNITY.md's section
+    # of the Seeker). Per seat in a two-agent game: --community-seat (p1, p2, both or none; the others off) with
+    # --community-mode (default general; Step 12: also plan, the community content inside the seat's plan, lookups and
+    # notes, a seat's own only). Not in the help text.
+    s.add_argument("--community", default=None, choices=COMMUNITY_MODES, help=argparse.SUPPRESS)
+    s.add_argument("--community-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    s.add_argument("--community-mode", default=None, choices=SEAT_COMMUNITY_MODES, help=argparse.SUPPRESS)
+    # S302 (community content step 3): the seat that plays a community deck list (scripts/agent_bridge/
+    # community_decks.json) instead of its Seeker's box deck (p1, p2, both or none), and the list (NAME for every such
+    # seat, or p1=NAME,p2=NAME; default each Seeker's first). Not in the help text.
+    s.add_argument("--deck-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    s.add_argument("--deck-list", default=None, help=argparse.SUPPRESS)
     # S292 (H12: `orders --help` printed only the usage line): each helper's --help says what it takes
     o = sub.add_parser(
         "orders",

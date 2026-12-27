@@ -26,16 +26,125 @@ import threading
 import time
 from pathlib import Path
 
-from adapter import SAFE_STR, BadValue, ConsoleAdapter, GameAdapter
+from adapter import ROOT, SAFE_STR, BadValue, ConsoleAdapter, GameAdapter
 
 SEATS = ("player1", "player2")
 # `serve --two-seats --game-plan-seat / --lessons-seat` (docs/dev/agent_game_plan.md, "Per-seat switches")
 SEAT_CHOICES = ("p1", "p2", "both", "none")
 _SEATS_OF = {"p1": ("player1",), "p2": ("player2",), "both": SEATS, "none": ()}
+# `serve --two-seats --community-seat X --community-mode M` (core.COMMUNITY_MODES; docs/dev/agent_game_plan.md)
+COMMUNITY_MODES = ("general", "seeker")
+# Step 12: a seat's own mode may also be `plan` (core.SEAT_COMMUNITY_MODES; never the host's --community)
+SEAT_COMMUNITY_MODES = (*COMMUNITY_MODES, "plan")
 
 
 def other(seat: str) -> str:
     return "player2" if seat == "player1" else "player1"
+
+
+# ---------------------------------------------------------------------------------------------- the deck lists
+# S302 (docs/dev/community_content_test_plan.md, step 3): `serve --two-seats --deck-seat p1|p2|both|none --deck-list
+# NAME`: the seat named plays a community deck list (community_decks.json: per Seeker key, its lists by name, the
+# first the default) instead of its Seeker's box deck; its Seeker and Legacy stay the box's. Each list is checked
+# against data/card_database.json before the game starts (deck_problems). Without --deck-seat nothing changes.
+COMMUNITY_DECKS_PATH = Path(__file__).resolve().parent / "community_decks.json"
+CARD_DB_PATH = ROOT / "data" / "card_database.json"
+# docs/reference/game_rules.md 2.6 and 18 (the same as scripts/bot_match/game.lua Game.check_deck_list)
+DECK_SIZE = (30, 50)
+DECK_COPY_LIMIT = {"basic": 3, "elite": 2, "unique": 1}
+DECK_CARD_TYPES = ("unit", "channel", "swift", "attachment")
+_CARDS: dict | None = None
+
+
+def _card_data() -> dict:
+    """data/card_database.json's cards by name (read once)."""
+    global _CARDS
+    if _CARDS is None:
+        db = json.loads(CARD_DB_PATH.read_text(encoding="utf-8"))
+        _CARDS = {str(c.get("name")): c for c in db.get("cards") or [] if isinstance(c, dict)}
+    return _CARDS
+
+
+def community_decks() -> dict:
+    """community_decks.json: {seeker key: {list name: {"cards": {card: copies}, "source": text}}} in file order (the
+    first list of a Seeker is its default); keys starting with "_" are notes, left out."""
+    data = json.loads(COMMUNITY_DECKS_PATH.read_text(encoding="utf-8"))
+    return {k: v for k, v in data.items() if not k.startswith("_") and isinstance(v, dict)}
+
+
+def deck_problems(cards) -> list:
+    """What makes `cards` ({card: copies}) an illegal deck by the card data: an unknown card, a card that is no deck
+    card (a relic, a Seeker, a Legacy, a terrain), more copies than its rank allows (basic 3, elite 2, unique 1), a
+    count that is not a whole number of 1 or more, a size outside 30-50. [] when legal. The faction rule is not
+    checked (the card data records one faction per card and none of a Seeker's second sigil)."""
+    if not isinstance(cards, dict) or not cards:
+        return ["a deck list needs its cards: {card name: copies}"]
+    db = _card_data()
+    bad, total = [], 0
+    for name in sorted(cards, key=str):
+        n = cards[name]
+        c = db.get(str(name))
+        if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            bad.append(f"{name}: copies must be a whole number of 1 or more, not {n!r}")
+            continue
+        total += n
+        if c is None:
+            bad.append(f"unknown card {name!r} (not in data/card_database.json)")
+        elif c.get("card_type") not in DECK_CARD_TYPES:
+            bad.append(f"{name} is a {c.get('card_type')} card, not a deck card")
+        elif c.get("rank") not in DECK_COPY_LIMIT:
+            bad.append(f"{name} has no rank the copy limits know ({c.get('rank')})")
+        elif n > DECK_COPY_LIMIT[c["rank"]]:
+            bad.append(f"{name}: {n} copies, a {c['rank']} card allows {DECK_COPY_LIMIT[c['rank']]}")
+    if not DECK_SIZE[0] <= total <= DECK_SIZE[1]:
+        bad.append(f"the list holds {total} cards; a deck holds {DECK_SIZE[0]} to {DECK_SIZE[1]}")
+    return bad
+
+
+def community_list(seeker: str, name: str | None = None) -> dict:
+    """A Seeker's community deck list by name (None or "first": its first list), checked: {"seeker", "name",
+    "cards", "source"}. ValueError with a plain message: no list for the Seeker, an unknown name, an illegal list."""
+    lists = community_decks().get(str(seeker))
+    if not lists:
+        have = ", ".join(sorted(community_decks()))
+        raise ValueError(f"no community deck list for {seeker} (community_decks.json has lists for {have})")
+    key = next(iter(lists)) if name in (None, "", "first") else str(name)
+    if key not in lists:
+        raise ValueError(f"{seeker} has no community deck list {key!r}; its lists: {', '.join(lists)}")
+    cards = dict(lists[key].get("cards") or {})
+    bad = deck_problems(cards)
+    if bad:
+        raise ValueError(f"the {seeker} list {key!r} is not a legal deck: " + "; ".join(bad))
+    return {"seeker": str(seeker), "name": key, "cards": cards, "source": str(lists[key].get("source") or "")}
+
+
+def _deck_names(deck_list_arg: str | None) -> dict:
+    """--deck-list: "NAME" (every deck seat; each resolves it under its own Seeker) or "p1=NAME,p2=NAME" -> {seat or
+    "*": NAME}; None or "" -> {} (each seat's first list)."""
+    if not deck_list_arg:
+        return {}
+    text = str(deck_list_arg).strip()
+    if "=" not in text:
+        return {"*": text}
+    out = {}
+    for part in text.split(","):
+        k, _, v = part.partition("=")
+        k, v = k.strip(), v.strip()
+        if k not in ("p1", "p2") or not v:
+            raise ValueError(f"--deck-list takes NAME or p1=NAME,p2=NAME, not {deck_list_arg!r}")
+        out[_SEATS_OF[k][0]] = v
+    return out
+
+
+def seat_decks(switches: dict | None, seekers: dict) -> dict:
+    """Each seat's checked deck list (community_list) from its switches' "deck" key ({seat: dict or None}); {} when no
+    seat has one. `seekers`: {seat: Seeker key}. ValueError (a plain message) for a list that cannot be played."""
+    out = {}
+    for s in SEATS:
+        sw = (switches or {}).get(s) or {}
+        if sw.get("deck") is not None:
+            out[s] = community_list(seekers[s], sw["deck"])
+    return out
 
 
 def seat_switches(
@@ -46,6 +155,60 @@ def seat_switches(
     lessons_seat: str | None = None,
     lookups_seat: str | None = None,
     guide_seat: str | None = None,
+    community_seat: str | None = None,
+    community_mode: str | None = None,
+    deck_seat: str | None = None,
+    deck_list: str | None = None,
+    seekers: dict | None = None,
+) -> dict | None:
+    """seat_switches_base (the game plan, lessons, lookups, guide and community switches), and S302's deck lists:
+    with --deck-seat (p1, p2, both or none) each seat gets a "deck" key: the name of the community list it plays (its
+    first list unless --deck-list names one), or None (its box deck). Without --deck-seat there is no "deck" key and
+    the switches are as before; --deck-list without it is an error. With `seekers` ({seat: Seeker key}) each named
+    list is resolved and checked here, before any game, and the key holds its resolved name. Raises ValueError with a
+    plain message."""
+    if deck_list is not None and deck_seat is None:
+        raise ValueError("--deck-list names the list of --deck-seat: add --deck-seat")
+    if deck_seat is not None:
+        if not two:
+            raise ValueError("--deck-seat is for a two-agent game: add --two-seats")
+        if deck_seat not in SEAT_CHOICES:
+            raise ValueError(f"--deck-seat takes one of {', '.join(SEAT_CHOICES)}, not {deck_seat!r}")
+    out = seat_switches_base(
+        two,
+        game_plan,
+        lessons,
+        plan_seat,
+        lessons_seat,
+        lookups_seat,
+        guide_seat=guide_seat,
+        community_seat=community_seat,
+        community_mode=community_mode,
+    )
+    if deck_seat is None:
+        return out
+    names = _deck_names(deck_list)
+    if out is None:
+        out = {s: {"game_plan": bool(game_plan), "lessons": bool(lessons)} for s in SEATS}
+    for s in SEATS:
+        on = s in _SEATS_OF[deck_seat]
+        out[s]["deck"] = (names.get(s) or names.get("*") or "first") if on else None
+    if seekers is not None:
+        for s, d in seat_decks(out, seekers).items():
+            out[s]["deck"] = d["name"]
+    return out
+
+
+def seat_switches_base(
+    two: bool,
+    game_plan: bool = False,
+    lessons: bool = False,
+    plan_seat: str | None = None,
+    lessons_seat: str | None = None,
+    lookups_seat: str | None = None,
+    guide_seat: str | None = None,
+    community_seat: str | None = None,
+    community_mode: str | None = None,
 ) -> dict | None:
     """Per-seat game plan / lessons switches of a two-agent host: None when neither --game-plan-seat nor
     --lessons-seat is given (the host-wide switches, as before); else {seat: {"game_plan": bool, "lessons": bool}}.
@@ -55,11 +218,25 @@ def seat_switches(
     switches (the seat named gets the combo sheet, the lookups and `threats` / `combos`; the others none of them);
     without it there is no "lookups" key and every seat is as before. S323: --guide-seat adds a "guide" key the same
     way (the seat named reads its Seeker's tuned deck guide, DECKS_TUNED.md; the others the released one; without
-    it every seat reads what the host's switch says, core.tuned_guides_on: the tuned guide unless switched off). Raises
-    ValueError with a plain message."""
-    if plan_seat is None and lessons_seat is None and lookups_seat is None and guide_seat is None:
+    it every seat reads what the host's switch says, core.tuned_guides_on: the tuned guide unless switched off).
+    --community-seat adds a "community" key: `community_mode` ("general" default, "seeker" or "plan") for the seats it names,
+    "off" for the others (without it every seat follows the host's mode, core.community_mode). Raises ValueError with
+    a plain message."""
+    if community_mode is not None and community_seat is None:
+        raise ValueError("--community-mode names the mode of --community-seat: add --community-seat")
+    if community_mode is not None and community_mode not in SEAT_COMMUNITY_MODES:
+        raise ValueError(f"--community-mode takes one of {', '.join(SEAT_COMMUNITY_MODES)}, not {community_mode!r}")
+    if (
+        plan_seat is None
+        and lessons_seat is None
+        and lookups_seat is None
+        and guide_seat is None
+        and community_seat is None
+    ):
         return None
     if not two:
+        if community_seat is not None:
+            raise ValueError("--community-seat is for a two-agent game: add --two-seats")
         if guide_seat is not None:
             raise ValueError("--guide-seat is for a two-agent game: add --two-seats")
         if lookups_seat is not None:
@@ -72,6 +249,7 @@ def seat_switches(
         ("--lessons-seat", lessons_seat),
         ("--lookups-seat", lookups_seat),
         ("--guide-seat", guide_seat),
+        ("--community-seat", community_seat),
     ):
         if v is not None and v not in SEAT_CHOICES:
             raise ValueError(f"{opt} takes one of {', '.join(SEAT_CHOICES)}, not {v!r}")
@@ -84,6 +262,9 @@ def seat_switches(
     if guide_seat is not None:
         for s in SEATS:
             out[s]["guide"] = s in _SEATS_OF[guide_seat]
+    if community_seat is not None:
+        for s in SEATS:
+            out[s]["community"] = (community_mode or "general") if s in _SEATS_OF[community_seat] else "off"
     return out
 
 
@@ -99,6 +280,17 @@ def arm_of(sw: dict | None) -> str | None:
         return None
     lk = sw.get("lookups")
     gd = sw.get("guide")
+    cm = sw.get("community")
+    if cm == "plan":
+        # Step 12: the community content inside the plan, the lookups and the notes (eval_pairs community_plan)
+        return "community_plan"
+    if cm in COMMUNITY_MODES and not gp and not lk:
+        # the community arms: the tuned arm's seat with the community mode ("community_general", "community_seeker");
+        # S302: with a community deck list as well, "community_deck"
+        return "community_deck" if sw.get("deck") else f"community_{cm}"
+    if cm == "off" and not gp and not lk and not le:
+        # the community arms' other seat: today's default (the tuned guide), nothing else
+        return "released"
     if gd is not None and not gp and not lk:
         # S323: "tuned" (the tuned deck guide and the notes; no plan, no sheet, no lookups), "released" (none of them)
         if gd and le:
@@ -129,6 +321,10 @@ def switches_line(switches: dict) -> str:
             )
             if switches[s].get(k)
         ]
+        if switches[s].get("community") in SEAT_COMMUNITY_MODES:
+            on.append(f"community {switches[s]['community']}")
+        if switches[s].get("deck"):
+            on.append(f"deck list {switches[s]['deck']}")
         return f"{s} {' + '.join(on) if on else 'none'}"
 
     return "seat switches: " + ", ".join(one(s) for s in SEATS)
@@ -136,19 +332,34 @@ def switches_line(switches: dict) -> str:
 
 def apply_seat_switches(game: TwoSeatGame, sessions: dict, switches: dict) -> None:
     """Gives each seat's Core its own switches (before any call) and records them: the first row of each seat's
-    trail (kind `seat_switches`) and each seat's summary file (TwoSeatGame.leave). Nothing a seat reads changes."""
+    trail (kind `seat_switches`) and each seat's summary file (TwoSeatGame.leave). Nothing a seat reads changes.
+    S302: a seat with a "deck" key naming a list (--deck-seat) plays that community list: the game seeds it
+    (TwoSeatGame.set_decks, before the game's first request), the record carries its card counts and the seat's Core
+    knows it (its handbook shows the list and its advice; its own-deck helpers read it)."""
     import core as C
 
+    decks = seat_decks(switches, game.seekers()) if any((switches.get(s) or {}).get("deck") for s in SEATS) else {}
+    if decks:
+        game.set_decks(decks)
     # S298: the record says each seat's measurement arm (arm_of) beside its switches
     game.seat_switches = {s: {**switches[s], "arm": arm_of(switches[s])} for s in SEATS}
+    for s, d in decks.items():
+        game.seat_switches[s]["deck"] = d["name"]
+        game.seat_switches[s]["deck_cards"] = dict(d["cards"])
+    # Step 12: a game where a seat has the `plan` community mode logs the community conditions on BOTH seats (the
+    # trail-only cond_log row; core.Core._community_cond_row): nothing a seat reads changes
+    cond_log = any((switches.get(s) or {}).get("community") == "plan" for s in SEATS)
     for s in SEATS:
         sess = sessions[s]
+        sess.core.community_cond_log = cond_log
         # S322: the seat's lookups (None without --lookups-seat: the Core's own, as before)
         sess.core.set_seat_switches(
             switches[s]["game_plan"],
             switches[s]["lessons"],
             lookups=switches[s].get("lookups"),
             guide=switches[s].get("guide"),  # S323 (None without --guide-seat: the host's switch, tuned_guides_on)
+            community=switches[s].get("community"),  # None without --community-seat: the host's, community_mode
+            **({"deck": decks.get(s) or False} if "deck" in switches[s] else {}),  # S302 (False: its box deck)
         )
         # the handbook's switches once the seat has stopped or conceded (its Core is gone: session.py `handbook`)
         sess.seat_kw = C.seat_handbook_kw(sess.core)
@@ -225,6 +436,8 @@ class TwoSeatGame:
         self.seat_switches: dict | None = None
         # S302: the notes store the host read (record_notes_store), written into each seat's summary file; None: none
         self.notes_store: dict | None = None
+        # S302: the seats' community deck lists (set_decks); {}: every seat plays its box deck
+        self.decks: dict = {}
 
     # ------------------------------------------------------------------ the console
     def start(self) -> None:
@@ -232,6 +445,28 @@ class TwoSeatGame:
         if self.seat_timeout > 0:
             self._dog = threading.Thread(target=self._watch, name="seat-timeout", daemon=True)
             self._dog.start()
+
+    def seekers(self) -> dict:
+        """{seat: Seeker key} of this game ("thundersteps:hard" -> "thundersteps")."""
+        return {s: str(self.cfg["p1" if s == "player1" else "p2"]).split(":", 1)[0] for s in SEATS}
+
+    def set_decks(self, decks: dict) -> None:
+        """S302: the seats' community deck lists ({seat: {"name", "cards", ...}}), seeded by the game in place of the
+        box decks: written to <game folder>/decks.json (data, never Lua source) and handed to the console's
+        scripts/bot_match/game.lua Game.set_seat_decks_file, which checks them against the card data. Before the
+        game's first request only (the console seeds at its first request). RuntimeError when the console refuses."""
+        if self.ad.n > 1 or self.ad.inflight is not None:
+            raise RuntimeError("deck lists are set before the game's first request")
+        path = Path(self.dir) / "decks.json"
+        body = {s: ({"name": d["name"], "cards": d["cards"]} if d else None) for s, d in decks.items()}
+        path.write_text(json.dumps({s: body.get(s) for s in SEATS}, indent=1) + "\n", encoding="utf-8")
+        with self.io:
+            n = self.ad._send(f'p(GAME_REF.set_seat_decks_file("{path.as_posix()}"))\n')
+            got = self.ad._wait(n, 60)
+        r = self.ad._parse(got, n) if got is not None else {"error": "the console did not answer"}
+        if not r.get("ok"):
+            raise RuntimeError(f"the game refused the deck lists: {r.get('error')}")
+        self.decks = {s: dict(d) for s, d in decks.items() if d}
 
     @staticmethod
     def _who(seat: str, d: dict) -> str | None:

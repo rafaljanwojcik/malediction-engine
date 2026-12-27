@@ -679,6 +679,13 @@ function Legacies._register_relentless_surge(player_key)
         if #State.players[player_key].hand == 0 then
             return
         end
+        -- S300 (planeval10 item 10i, g003p2 / g007p2: the discard offered for a Primal Totem): a printed SPD of "-"
+        -- "cannot move" (rules, Null Stats: "SPD '-' -> cannot move"); the 3" move it would pay for is no move at
+        -- all (Phases' granted move caps at the unit's own SPD), so no offer -- as the stationary units are left
+        -- out of the other granted moves (Rush of Salvation's absorber, owner ruling 2026-09-06; Command Beast CB-a).
+        if Combat and Combat.printed_stat_is_null and Combat.printed_stat_is_null(data.unit_id, "spd") then
+            return
+        end
 
         local uid = data.unit_id
 

@@ -802,9 +802,9 @@ describe("S294 pass 2 display faults (rules checks)", function()
             player_key = "player1",
             context = { bearer_id = "M", target_id = "T", damage = 3, source_label = "Protection Lv 1" },
         }, "me", { absorb = true }, "me {..}")
-        assert.truthy(w:find("absorbs 2 damage", 1, true), w)
-        assert.truthy(w:find("it takes 3 off ", 1, true), w)
-        assert.truthy(w:find("suffering 2 after its reductions", 1, true), w)
+        -- (S341 R39: the share leads, what it suffers follows)
+        assert.truthy(w:find("absorbs 3 of the damage for ", 1, true), w)
+        assert.truthy(w:find("it suffers 2 after its reductions", 1, true), w)
     end)
 
     -- C5 (g032p1): Relentless Surge's move offered only "decline" and said no other answer was accepted

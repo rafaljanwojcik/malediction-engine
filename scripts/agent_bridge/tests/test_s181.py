@@ -164,7 +164,7 @@ class TestI4SpentWindowNote(unittest.TestCase):
         c, ad = at(self.win(1, info), menu(2))
         out = c.act(["decline"])
         self.assertIn("you have declined 1 Resonant Guard window by hand this game", out)
-        self.assertIn("'swift resonant guard never'", out)
+        self.assertIn("'orders swift resonant guard never'", out)  # S344 (review12 P10)
 
     def test_a_window_that_prevents_something_waits_for_the_third(self):
         info = "window: damage_about_to_be_dealt. Resonant Guard here: X = 2 (channel and swift cards in your discard)"

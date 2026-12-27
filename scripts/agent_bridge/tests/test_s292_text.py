@@ -29,9 +29,11 @@ def flat(text: str) -> str:
 
 
 class TestSizes(unittest.TestCase):
-    def test_every_deck_section_within_3500(self):
+    def test_every_deck_section_within_4000(self):
+        # S344 (the owner, 2026-12-27: no squeezing text to a size limit): 3,500 -> 4,000 for the Jonru deck clock
+        # line (step 12 R27, 3,886 with it); the handbook reply's own cap (test_s292_fixround.test_sizes) still holds
         for p in sections(DECKS_MD):
-            self.assertLessEqual(len(p), 3500, p.split("\n", 1)[0])
+            self.assertLessEqual(len(p), 4000, p.split("\n", 1)[0])
 
     def test_handbook_without_live_only_sections(self):
         kept = "".join(p for p in re.split(r"(?m)^(?=## )", HANDBOOK) if MARK not in p.split("\n")[1:2])

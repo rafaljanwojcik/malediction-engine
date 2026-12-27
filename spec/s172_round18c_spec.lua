@@ -130,7 +130,11 @@ describe("S172 agent bridge round 18c (Lua)", function()
         State.units.E.exhausted = true
         State.current_activation = { unit_id = "E", ap_remaining = 2, ap = 2 }
         local AV = board("player1")
-        assert.is_nil(AV.quiet_guard(window("E")))
+        -- S330 (step 11 F2b): a plain unit the activating enemy likely kills (kill 50% or more) is a stake now
+        local qk = AV.quiet_guard(window("E"))
+        assert.truthy(qk, "a likely kill of a plain unit")
+        assert.is_nil(qk.carrier_seeker)
+        assert.are.same({ "likely_kill" }, qk.unit_state[1].why)
         -- a Seeker far out of the activating enemy's reach
         base()
         card_unit("G", "player1", { -14, 1, -14 }, GRIZA, 2)
@@ -198,7 +202,10 @@ describe("S172 agent bridge round 18c (Lua)", function()
         assert.is_nil(qg.carrier_seeker)
         State.players.player2.mastery = 40 - worth - 1
         AV = board("player1")
-        assert.is_nil(AV.quiet_guard(window("E")))
+        -- S330 (step 11 F2b): at the lower total it is still a stake, as a likely kill only
+        local q2 = AV.quiet_guard(window("E"))
+        assert.is_nil(q2 and q2.text:find("its defeat takes the enemy to 40", 1, true))
+        assert.are.same({ "likely_kill" }, q2 and q2.unit_state[1].why)
     end)
 
     it("X1 a relic carrier is a stake", function()
@@ -714,13 +721,16 @@ describe("S172 agent bridge round 18c (Lua)", function()
             context = { bearer_id = "M", target_id = "T", damage = 3, source_label = "Martyr's Vexillum" },
         }, "me", { absorb = true }, "me {..}")
         -- S236: the bearer's Resistance 1 counts (was "absorbs 1" / "absorbs 6" on the old Vexillum path)
-        assert.truthy(w:find("absorbs 0 damage", 1, true), w)
+        -- (S341 R39: the share taken off the target leads; what the bearer suffers after its reductions follows)
+        assert.truthy(w:find("absorbs 1 of the damage for ", 1, true), w)
+        assert.truthy(w:find("it suffers 0 after its reductions", 1, true), w)
         State.units.M.health = 12
         w = AV.opp_answer_text({
             type = "damage_absorb",
             player_key = "player1",
             context = { bearer_id = "M", target_id = "T", damage = 6, source_label = "Martyr's Vexillum" },
         }, "me", { absorb = true }, "me {..}")
-        assert.truthy(w:find("absorbs 5 damage", 1, true), w)
+        assert.truthy(w:find("absorbs 6 of the damage for ", 1, true), w)
+        assert.truthy(w:find("it suffers 5 after its reductions", 1, true), w)
     end)
 end)

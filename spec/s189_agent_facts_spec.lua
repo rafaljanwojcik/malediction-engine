@@ -345,7 +345,8 @@ describe("S189 agent facts (Lua)", function()
             local asked = {}
             local real = AV.exposure
             AV.exposure = function(uid, x, z, loss, skip)
-                if x then
+                -- (S303: the read at the Mauler's Knockback stop, AB.forced_exposure's own, is not a stop's figure)
+                if x and not AV._forced_busy then
                     asked[#asked + 1] = skip or false
                 end
                 return real(uid, x, z, loss, skip)

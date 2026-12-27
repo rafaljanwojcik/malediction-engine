@@ -78,6 +78,16 @@ def own_answer(key: str) -> list:
     return [{"card": n, "n": k} for n, k in lst.items() if C.seeker_key(n) is None]
 
 
+def no_raisers(v: dict) -> dict:
+    """S344: the enemy rows without Dual Spell / Empower Spell. S342 (step 12 A13) reads a carrier or the Seeker at any
+    health while a live enemy holds one (core's no-roll check then asks `deck enemy`), which these Polinore fixtures
+    have; the hint's own "no query" is what these tests pin, so that read is kept out of them."""
+    for u in v.get("units") or []:
+        if isinstance(u, dict) and u.get("mine") is not True and u.get("skills"):
+            u["skills"] = ", ".join(x for x in str(u["skills"]).split(", ") if x not in ("Dual Spell", "Empower Spell"))
+    return v
+
+
 def enemy_queries(c: Core) -> list:
     return [q for q in c.adapter.queries if q[0] == "deck" and q[1].get("name") == "enemy"]
 
@@ -92,7 +102,7 @@ class Base(unittest.TestCase):
         """A Core on a real decision and view; `own`: the seat reads its own deck first (`deck`)."""
         r = REAL[key]
         ad = Fake([copy.deepcopy(r["decision"])])
-        ad.view_data = copy.deepcopy(r["view"])
+        ad.view_data = no_raisers(copy.deepcopy(r["view"]))
         ad.view_data["me"]["seeker_key"] = "griza"
         c = Core(ad)
         if own is not None:
@@ -106,7 +116,7 @@ class Base(unittest.TestCase):
         d = copy.deepcopy(r["decision"])
         d["id"] = did
         c.adapter.queue = [d]
-        v = copy.deepcopy(r["view"])
+        v = no_raisers(copy.deepcopy(r["view"]))
         if rnd is not None:
             v["round"] = rnd
         if edit:

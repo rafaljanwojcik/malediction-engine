@@ -1,0 +1,167 @@
+{
+ "about": "Community sequences (Malediction Stats and Seekers of the Malediction material, used with permission), added to a Seeker's combos sheet; none repeats a play of COMBOS.json or the deck guides. Card names are written [Name]; `cards` lists the deck cards a play needs (show it only when the deck holds them); a watch line shows only when the deck holds the deck cards it brackets. `hold` says when the guides keep it back. `ids`: the advice ids a play carries; `watch_ids`: those of each watch line, in order. `sources`: file names of the community material, per play.",
+ "nartak": {
+  "plays": [
+   {
+    "name": "Fervor paid back",
+    "how": "[Knight of the Takras]: Fervor spends 1 echo for +1 damage, so a hit deals 5; Stone's Dominance then gives that 1 echo back.",
+    "needs": "A hit (POW 4); Stance's +2 ACC helps it land.",
+    "fails": "A graze deals 3: no refund. Stone's Dominance pays once per activation.",
+    "cards": [
+     "Knight of the Takras"
+    ],
+    "ids": [
+     "P-nartak-17"
+    ]
+   }
+  ],
+  "sources": {
+   "plays.1": [
+    "article_nartak_guide.txt",
+    "video_nartak_deep_dive.md"
+   ]
+  }
+ },
+ "thundersteps": {
+  "plays": [
+   {
+    "name": "Charge and push it out of engagement",
+    "how": "On a charging hit, Brutal Charge's Knockback can push the target out of engagement; the guide uses it so the target must spend its own AP to reach you again.",
+    "needs": "A hit, not a graze.",
+    "fails": "A graze pushes nothing: the guide then counts on surviving the opponent's attacks.",
+    "ids": [
+     "P-thundersteps-13"
+    ]
+   },
+   {
+    "name": "Knock it into Noxious Fleshgardens",
+    "how": "Push a hit target into Noxious Fleshgardens for 3 more damage. A [Boneclaw Raider] first uses Dash's free move to set the charge angle so the push lands in the terrain.",
+    "needs": "The terrain within 5 inches behind the target, on the push line.",
+    "fails": "Flying units take no Hazardous damage; Heavy and obstacles stop the push.",
+    "cards": [
+     "Boneclaw Raider"
+    ],
+    "ids": [
+     "P-thundersteps-20"
+    ]
+   },
+   {
+    "name": "Berserk on your terms",
+    "how": "Charge [Thundersteps] through Noxious Fleshgardens: its 3 damage takes him to half health (10 or less), and Berserk 2 adds +2 POW to that charge's attack.",
+    "needs": "Thundersteps at 11 to 13 health, and the terrain on his charge path.",
+    "fails": "He stays wounded: at 10 health or less he is in reach of more enemy kills.",
+    "hold": "The guide uses it at a moment the opponent does not expect, not as a habit.",
+    "ids": [
+     "P-thundersteps-22"
+    ]
+   }
+  ],
+  "sources": {
+   "plays.1": [
+    "article_thundersteps_guide.txt"
+   ],
+   "plays.2": [
+    "article_thundersteps_guide.txt"
+   ],
+   "plays.3": [
+    "article_thundersteps_guide.txt"
+   ]
+  }
+ },
+ "jonru": {
+  "plays": [
+   {
+    "name": "A Collector pays twice",
+    "how": "Let a [Jonru's Collector] die in the action phase (Echoing 2: +2 echo), then banish it from your discard with Necrophage or Graft (+2 more). A round begun at 0 echo can then fund a 4-echo spell.",
+    "needs": "Action phase; Necrophage as Jonru activates, or Graft (1 AP).",
+    "fails": "A defeat outside the action phase pays nothing.",
+    "cards": [
+     "Jonru's Collector"
+    ],
+    "ids": [
+     "P-jonru-7"
+    ]
+   }
+  ],
+  "sources": {
+   "plays.1": [
+    "article_jonru_guide.txt",
+    "video_jonru.md"
+   ]
+  }
+ },
+ "polinore": {
+  "plays": [
+   {
+    "name": "Bait the counter with a Runefold cast",
+    "how": "In an earlier activation of the round, replay a spare spell from your discard (Runefold Acquisition, +1 echo). If the enemy cancels it, it stays in your discard, since the banish comes only after it resolves; the spell that matters follows in a later activation.",
+    "needs": "The enemy can cancel (a counter in its list and echo to pay); a spare spell in your discard.",
+    "fails": "Not in the same activation: no second channel follows a Runefold channel. If the enemy lets it resolve, it is banished.",
+    "hold": "Only while the enemy is likely to hold a counter.",
+    "ids": [
+     "P-polinore-9"
+    ]
+   }
+  ],
+  "sources": {
+   "plays.1": [
+    "article_polinore_upgrades.txt"
+   ]
+  }
+ },
+ "morrida": {
+  "plays": [
+   {
+    "name": "Disembody, then a double shot",
+    "how": "As a hit is scored on your [Deadeye Archer], cast [Disembody] (2): the hit becomes a graze, and at the end of that activation the Archer moves without retaliation to within 4 inches (half its RNG 8) of the attacker. Next activation it shoots twice with Deadly Shot's +1 POW.",
+    "needs": "A spot within 4 inches the Archer's move reaches.",
+    "fails": "The graze still deals its damage, and an enemy counter can cancel [Disembody].",
+    "cards": [
+     "Deadeye Archer",
+     "Disembody"
+    ],
+    "ids": [
+     "P-morrida-13"
+    ]
+   }
+  ],
+  "watch": [
+   "Necromancy target: an [Umberland Shade] (SPD 8, Flying) can still charge a far fight the round it rises; a [Stitched Corpse] (SPD 3) is better kept as Soul Tethering fuel (Swarm 2)."
+  ],
+  "watch_ids": [
+   [
+    "P-morrida-7"
+   ]
+  ],
+  "sources": {
+   "plays.1": [
+    "video_tempo_morrida.md"
+   ],
+   "watch.1": [
+    "video_tempo_morrida.md"
+   ]
+  }
+ },
+ "griza": {
+  "plays": [
+   {
+    "name": "Rush of Salvation as an advance",
+    "how": "When the enemy attacks one of your units, [Rush of Salvation] (3) moves another ally up to twice its SPD to end nearby the defender: a free double move up the board for a unit you want forward.",
+    "needs": "An enemy attack on one of your units, and the mover able to end within 1 inch of it.",
+    "fails": "The mover absorbs the attack's damage: send one that can take it.",
+    "cards": [
+     "Rush of Salvation"
+    ],
+    "ids": [
+     "P-griza-8"
+    ]
+   }
+  ],
+  "sources": {
+   "plays.1": [
+    "video_ponza_griza.md",
+    "video_tournament_recap_cataclysmic_blast.md"
+   ]
+  }
+ }
+}

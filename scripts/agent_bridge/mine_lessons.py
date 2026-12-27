@@ -1369,7 +1369,7 @@ def check(store: dict, card_check=None, known_when=None, card_names=None, seeker
         k = n.get("keys") or {}
         for t in list(k.get("effects") or []) + list(k.get("effects_all") or []):
             bare = str(t).split(":", 1)[-1]
-            if bare not in EFFECT_TAGS:
+            if bare not in EFFECT_TAGS and bare not in COMMUNITY_EFFECT_TAGS:
                 refs.append(f"unknown effect tag {bare!r}")
         # S318: the `when` object (decision kinds, rounds, cond tags the connector establishes)
         refs += when_problems(n.get("when"), known_when)
@@ -1447,6 +1447,21 @@ EFFECT_TAGS = {
 }
 
 
+# Step 12 (community content, the `plan` community mode): effect tags the community notes and matchups are keyed on,
+# kept OUT of EFFECT_TAGS so that deck_effect_tags, notes_view.effects_for and the mining stay as they were for every
+# seat; read by community_deck_tags (notes_view.community_effects, `enemy_left:<tag>` in notes_view.community_tags).
+# damage_prevent: a spell or a Legacy that prevents damage (Ward of Valcaris, Shield of Andravos, Price of Devotion,
+# Resonant Guard; Andravon's Protection); hand_discard (fix round 3, decision 7): the opponent discards from its hand a
+# card IT DOES NOT CHOOSE, as printed: a random card (Drown in Oblivion) or one the caster chooses (Demand Confession,
+# Whispers from the Epitaph); never the top of its deck (that is `mill`). A discard whose text names no chooser is the
+# discarder's choice and does not count (Enforce Balance's "must discard one card at a time"); Jinx ("each opponent
+# discards a card") waits on the owner's rules answer and does not count until then.
+COMMUNITY_EFFECT_TAGS = {
+    "damage_prevent": (("channel", "swift", "legacy"), r"\bprevent (?:up to (?:\d+|x)|all|the) damage"),
+    "hand_discard": (None, r"\bdiscards? a random card\b|\bchoose [^.]*\bfor them to discard\b"),
+}
+
+
 def _texts(card: dict, skills: dict) -> list:
     t = [card.get("ability_text") or ""]
     for s in card.get("skills") or []:
@@ -1456,9 +1471,10 @@ def _texts(card: dict, skills: dict) -> list:
     return t
 
 
-def deck_effect_tags(deck, cards: dict, skills: dict) -> list:
+def deck_effect_tags(deck, cards: dict, skills: dict, table: dict | None = None) -> list:
     """The effect tags of a deck ({card: copies} or [card, ...]): a tag holds when any card's text (or the text of a
-    skill it prints, at any level) matches the tag's pattern, for the card types the tag reads. Pure; sorted."""
+    skill it prints, at any level) matches the tag's pattern, for the card types the tag reads. Pure; sorted. `table`:
+    the tags read (default EFFECT_TAGS)."""
     names = list(deck) if not isinstance(deck, dict) else [k for k, v in deck.items() if v]
     out = set()
     for name in names:
@@ -1466,12 +1482,17 @@ def deck_effect_tags(deck, cards: dict, skills: dict) -> list:
         if not c:
             continue
         text = " ".join(_texts(c, skills)).lower()
-        for tag, (types, rx) in EFFECT_TAGS.items():
+        for tag, (types, rx) in (EFFECT_TAGS if table is None else table).items():
             if types and c.get("card_type") not in types:
                 continue
             if re.search(rx, text):
                 out.add(tag)
     return sorted(out)
+
+
+def community_deck_tags(deck, cards: dict, skills: dict) -> list:
+    """Step 12: the COMMUNITY_EFFECT_TAGS of a deck (as deck_effect_tags). Pure; sorted."""
+    return deck_effect_tags(deck, cards, skills, COMMUNITY_EFFECT_TAGS)
 
 
 DATA = Path(__file__).resolve().parents[2] / "data"

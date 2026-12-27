@@ -843,6 +843,126 @@ def profile_text(deck: dict | None, view: dict | None) -> str:
     return "\n".join(lines)
 
 
+# ----------------------------------------------------------- Step 12 (the `plan` community mode): matchup trailer
+MATCHUP_HEAD = "COMMUNITY MATCHUP NOTES (from community guides; suggestions, not orders):"
+SWARM_COPIES = 10  # `swarm`: at least this many unit copies costing SWARM_COST echo or less in the starting list
+SWARM_COST = 3
+RANGED_COPIES = 6  # `ranged_units`: at least this many unit copies with RNG RANGED_RNG or more
+RANGED_RNG = 6
+
+
+def starting_list(deck: dict | None) -> dict | None:
+    """The enemy's printed starting list {card: copies} from the game side's `deck enemy` answer (each row's `n`, never
+    `left`); None when it gives no public list (an imported deck) or cannot be read."""
+    if not isinstance(deck, dict) or not deck.get("standard") or not isinstance(deck.get("cards"), list):
+        return None
+    out: dict = {}
+    for c in deck["cards"]:
+        if isinstance(c, dict) and c.get("card"):
+            try:
+                n = int(c.get("n") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                out[str(c["card"])] = out.get(str(c["card"]), 0) + n
+    return out
+
+
+def deck_tags(cards: dict | None, extra=()) -> set:
+    """The effect tags of a starting list ({card: copies}; `extra`: its Seeker and Legacy names, read for text tags
+    only): mine_lessons' EFFECT_TAGS and COMMUNITY_EFFECT_TAGS from the printed text; `push_pull` (this module's
+    `forced` class: push, pull, place, swap, take over); `swarm` (SWARM_COPIES unit copies costing SWARM_COST or less);
+    `ranged_units` (RANGED_COPIES unit copies with RNG RANGED_RNG or more). Empty with no list or no card data."""
+    import mine_lessons as ML  # noqa: PLC0415 (late: the mining module is needed only here)
+
+    if not isinstance(cards, dict) or not data_ok():
+        return set()
+    db = _db()
+    names = [n for n, c in cards.items() if c] + [str(x) for x in extra or () if x]
+    out = set(ML.deck_effect_tags(names, db, _SKILLS or {}))
+    out |= set(ML.deck_effect_tags(names, db, _SKILLS or {}, getattr(ML, "COMMUNITY_EFFECT_TAGS", {})))
+    if any("forced" in card_classes(n) for n in names):
+        out.add("push_pull")
+    swarm = ranged = 0
+    for n, c in cards.items():
+        u = db.get(n) or {}
+        if u.get("card_type") != "unit" or not isinstance(c, int):
+            continue
+        cost = u.get("echo_cost")
+        if isinstance(cost, int) and cost <= SWARM_COST:
+            swarm += c
+        if ((u.get("stats") or {}).get("range") or 0) >= RANGED_RNG:
+            ranged += c
+    if swarm >= SWARM_COPIES:
+        out.add("swarm")
+    if ranged >= RANGED_COPIES:
+        out.add("ranged_units")
+    return out
+
+
+def matchup_trailer(
+    own_key: str | None,
+    enemy_key: str | None,
+    enemy_list: dict | None,
+    matchups: list | None,
+    own_list: dict | None = None,
+    enemy_extra=(),
+    own_extra=(),
+) -> tuple[str | None, list]:
+    """(the community matchup notes for this game, their ids): MATCHUPS_COMMUNITY.json as loaded (`matchups`). An
+    entry shows when its `own` / `enemy` is the Seeker's key or "any" and, for each of `own_effects` / `enemy_effects`
+    it lists, the deck holds one of them (deck_tags of the starting list; a list not known holds none). File order; a
+    text already shown once is not shown again. No cap: every entry whole. (None, []) when nothing shows."""
+    if not isinstance(matchups, list):
+        return None, []
+    ee = deck_tags(enemy_list, enemy_extra) if enemy_list is not None else set()
+    oe = deck_tags(own_list, own_extra) if own_list is not None else set()
+    lines, ids, texts = [], [], set()
+    for m in matchups:
+        if not isinstance(m, dict) or m.get("own") not in ("any", own_key) or m.get("enemy") not in ("any", enemy_key):
+            continue
+        if m.get("own_effects") and not set(m["own_effects"]) & oe:
+            continue
+        if m.get("enemy_effects") and not set(m["enemy_effects"]) & ee:
+            continue
+        if m.get("text") in texts:
+            continue
+        texts.add(m.get("text"))
+        lines.append("- " + str(m.get("text")))
+        ids.append(m.get("id"))
+    if not lines:
+        return None, []
+    return "\n".join([MATCHUP_HEAD] + lines), ids
+
+
+def profile_with_matchups(
+    deck: dict | None,
+    view: dict | None,
+    matchups: list | None,
+    own_key: str | None,
+    enemy_key: str | None,
+    own_list: dict | None = None,
+    own_extra=(),
+    enemy_extra=(),
+) -> tuple[str, list]:
+    """`threats deck` in the `plan` community mode: profile_text, then the matchup trailer (matchup_trailer, the enemy
+    list from `deck`'s printed copies). With no matchups (`None`), or when the profile cannot be read: (profile_text,
+    []) byte for byte."""
+    base = profile_text(deck, view)
+    if matchups is None or not base.startswith(PROFILE_HEAD):
+        return base, []
+    trailer, ids = matchup_trailer(
+        own_key,
+        enemy_key,
+        starting_list(deck),
+        matchups,
+        own_list=own_list,
+        enemy_extra=enemy_extra,
+        own_extra=own_extra,
+    )
+    return (base + "\n" + trailer, ids) if trailer else (base, [])
+
+
 # ---------------------------------------------------------------------------------------------- one unit, this round
 def _num(v) -> str:
     if isinstance(v, float) and v.is_integer():

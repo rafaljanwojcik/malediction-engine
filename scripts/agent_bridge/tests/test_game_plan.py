@@ -42,6 +42,7 @@ ENV = (
     "AGENT_BRIDGE_STRATEGY",
     "AGENT_BRIDGE_HINTS_OFF",
     "AGENT_BRIDGE_TUNED_GUIDES",
+    "AGENT_BRIDGE_COMMUNITY",
 )
 
 
@@ -1130,14 +1131,28 @@ class TestGamePlanFields(unittest.TestCase):
         self.assertTrue(ok, reply)
         self.assertIn("dropped (1): note: ", reply)
         self.assertIn("copied from the handbook, your deck guide or your sheet", reply)
-        # half copied: over the 35% line, refused; a third copied: under it, stored
+        # S344 (review12 P16 / R38, the owner's rule): a field whose every sentence names this game's things is refused
+        # only when half or more of it is copied; 0.48 of it copied is stored, 0.56 refused
         words = line[2:].split()
         own = "Cabra Mauler shoves E1 off husk_2 in R3 while Twinblades Skirmisher waits behind the totem line".split()
         half = " ".join(words[:12] + own[:10])
         share = G.copied_share(half, G.PlanCtx({"handbook_text": HANDBOOK}))
-        self.assertTrue(0.35 <= share < 0.7, share)
+        self.assertTrue(0.35 <= share < 0.5, share)
         ok, reply = G.GamePlan().write(f"win: husk_2 by R6\nnote: {half}", view_ctx())
+        self.assertTrue(ok, reply)
+        self.assertNotIn("copied", reply)
+        more = " ".join(words[:16] + own[:10])
+        self.assertTrue(0.5 <= G.copied_share(more, G.PlanCtx({"handbook_text": HANDBOOK})) < 0.7)
+        ok, reply = G.GamePlan().write(f"win: husk_2 by R6\nnote: {more}", view_ctx())
         self.assertIn("% of it is copied from the handbook", reply)
+        # a field naming nothing of this game keeps the 35% line
+        gen_src = next(ln for ln in HANDBOOK.split("\n") if ln.startswith("- Hold back only for a real risk"))[2:]
+        gen = " ".join(gen_src.split()[:12] + "we wait behind the big line and then push hard later on".split())
+        gshare = G.copied_share(gen, G.PlanCtx({"handbook_text": HANDBOOK}))
+        self.assertTrue(0.35 <= gshare < 0.5, gshare)
+        self.assertEqual(G.copy_limit(gen, G.PlanCtx({"handbook_text": HANDBOOK})), G.COPY_SHARE)
+        why = G.text_checks("note", gen, G.PlanCtx({"handbook_text": HANDBOOK}))
+        self.assertIn("% of it is copied from the handbook", why or "")
         third = " ".join(words[:7] + own)
         share = G.copied_share(third, G.PlanCtx({"handbook_text": HANDBOOK}))
         self.assertLess(share, 0.35)

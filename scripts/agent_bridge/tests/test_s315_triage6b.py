@@ -142,8 +142,11 @@ class TestReachHuskBends(unittest.TestCase):
             "husks": [{"id": "husk_2", "rim": 5.3, "why": "too far", "after_move": {"x": -5.7, "z": -4.2, "rim": 8.4}}],
         }
         out = Core(ad).reach("M1")
-        self.assertIn('leaves it 8.4" away', out)
-        self.assertIn("no nearer in a straight line", out)
+        # S332 (F35): a point farther than now is no longer offered; the fact is said instead
+        self.assertIn('leaves it 8.4" away, farther than now', out)
+        self.assertNotIn("a move to (-5.7,-4.2)", out)
+        ad.query_reply["reach"]["husks"][0]["after_move"]["rim"] = 5.3
+        self.assertIn("no nearer in a straight line", Core(ad).reach("M1"))
         ad.query_reply["reach"]["husks"][0]["after_move"]["rim"] = 2.0
         self.assertNotIn("no nearer", Core(ad).reach("M1"))
 

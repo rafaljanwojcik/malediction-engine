@@ -93,6 +93,8 @@ SPELL_FACT = {
 # Combos per deck, written from the card text (data/card_database.json, SKILL_DB in lua/cards.lua) and the rules
 # (docs/reference/game_rules.md). "(unverified)" marks what the text does not settle. S292 ring fix: each section of
 # DECKS.md stays under 3,500 characters (the handbook reply's cap); facts added there are sourced in the comments.
+# S344 (the owner, 2026-12-27: no squeezing text to a size limit): the section cap is 4,000 (test_s292_text,
+# test_s292_fixround) for Jonru's deck clock line; the handbook reply's cap is unchanged.
 COMBOS = {
     "auric": [
         "Feral Gauntlets (2) on a Twinblades Skirmisher or Battlemaster, then Onslaught (2 AP): three melee attacks, "
@@ -189,6 +191,15 @@ COMBOS = {
         "Preserved Atrocity (6) deploys exhausted (Drained).",
         "Whispers from the Epitaph (3): keep one of your top X (X: your discard), or the enemy discards one of X "
         "it shows.",
+        # S342 / S344 (step 12 R27, r000p2 / r001p2: the guides never said Feverish Study makes Jonru the side that
+        # must score; the owner, 2026-12-27: the line goes in whole, the section cap is raised instead of cutting it).
+        # Feverish Study "During the refresh phase, draw an extra card"; the recorded clock (planeval12 game 009):
+        # Jonru short at the R9 Refresh, a 2-a-Refresh opponent at R13; HANDBOOK.md: a player who alone cannot draw
+        # at a Refresh loses
+        "Deck clock: Feverish Study draws 3 each Refresh, against 2 for most Seekers, so a 30-card Jonru deck comes "
+        "up short at the R9 Refresh where a 2-a-Refresh opponent lasts to R13 (no other draws counted). A player who "
+        "alone cannot draw at a Refresh loses, whatever the mastery: Jonru is the side that must score (40 and ahead) "
+        "before then, and an opponent can win by staying out of reach.",
     ],
     "liena": [
         "Fevered Surge (legacy): your non-Seeker units have Spell Strike 1, so cast a channel before they attack "
@@ -291,9 +302,13 @@ COMBOS = {
         "by 5 (Martyr's Blessing).",
     ],
     "thundersteps": [
+        # S303 (triage item 6): the two cases as the card's bullets give them; the push sits in the second bullet
+        # (ruling R3.1); a critical graze is a graze for the first (FAQ July 2026 p24); Devastate: "extra damage on
+        # critical hits"
         "Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and "
-        "attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by "
-        "rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt.",
+        "attack). A hit becomes a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the "
+        "engine adds Devastate to the converted crit), and a push up to the damage dealt. A graze (a critical graze "
+        "too) only becomes a hit: 7 + 2 = 9, no Devastate (critical hits only), no push.",
         "Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or "
         "a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); "
         "Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.",

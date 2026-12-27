@@ -418,7 +418,8 @@ class TestSwiftOrderNotes(unittest.TestCase):
         o.set("swift rush of salvation never")
         note = o.apply(self._rush())[1]
         self.assertNotIn("activation starts included", note)
-        self.assertIn("'swift rush of salvation never' declines it at every window it opens in", note)
+        # S344 (review12 P10): the act plan's command form
+        self.assertIn("'orders swift rush of salvation never' declines it at every window it opens in", note)
         self.assertIn("it opens only as an opponent declares an attack", note)
 
     def test_b4p_s14_l107_the_last_copy(self):

@@ -1,0 +1,329 @@
+{
+ "about": "Community game plan by round (Malediction Stats and Seekers of the Malediction material, used with permission). Suggestions, never orders. 'general' holds by-round items for any Seeker (rounds [lo, hi]; 4 means round 4 and later). Each Seeker entry: role, r1..r4 (r4 = round 4 and later; null where the sources say nothing for that round), seeker_round (the round the sources deploy the Seeker in, null when they give none), seeker_timing, carriers, exclude (general item ids left out for this Seeker, optional), ids (the advice ids each field carries) and sources (file names of the community material). 'plan_swaps': in plan mode, the HANDBOOK_COMMUNITY.md swap whose OLD passage is `old` takes `new` as its NEW text.",
+ "general": {
+  "items": [
+   {
+    "id": "S8",
+    "rounds": [
+     1,
+     4
+    ],
+    "text": "Role check: the side with more draw, counters and big late units can make the enemy come; the other must press before that arrives. Roles can swap mid-game.",
+    "sources": [
+     "video_whos_the_beatdown.md",
+     "article_8_lessons.txt"
+    ]
+   },
+   {
+    "id": "S7-beacons",
+    "rounds": [
+     1,
+     2
+    ],
+    "text": "Engaging the enemy's forward unengaged units means its next reinforcements must deploy in its own zone, far from the fight; an enemy Seeker rushed up alone is the prize: a cheap unit engaged with it isolates it (the guides: a pawn for a Seeker).",
+    "sources": [
+     "video_positioning_mistakes.md"
+    ]
+   },
+   {
+    "id": "S16",
+    "rounds": [
+     1,
+     2
+    ],
+    "text": "Consider running a cheap unit (2 echo) beside a husk the enemy needs, so it cannot claim it while your unit stands there; the guides never block with a unit they cannot afford to lose.",
+    "sources": [
+     "video_positioning_mistakes.md",
+     "article_8_lessons.txt"
+    ]
+   },
+   {
+    "id": "S11",
+    "rounds": [
+     2,
+     4
+    ],
+    "text": "Consider finishing what you attack: a damaged enemy hits as hard as a fresh one, and the guides would rather put a second attack on it, even one likely to graze, than start on a new target.",
+    "sources": [
+     "article_8_lessons.txt",
+     "article_nartak_guide.txt",
+     "video_nartak_deep_dive.md"
+    ]
+   },
+   {
+    "id": "S10",
+    "rounds": [
+     2,
+     4
+    ],
+    "text": "Consider activating your key unit late in the round (more is known, fewer enemy answers remain), after a cheaper unit has chipped the target so the big hit kills; a target in reach now that may slip away is reason to act sooner.",
+    "sources": [
+     "video_positioning_mistakes.md",
+     "article_thundersteps_guide.txt"
+    ]
+   }
+  ]
+ },
+ "nartak": {
+  "role": "press",
+  "r1": "Two or three units forward (more if the enemy has more units on the table), the rest in hand; line up round-2 charges. One attacking relic; a second only if it sets up a charge.",
+  "r2": "Consider one realistic kill (12 health or less; an echo-making unit is ideal) while setting up kills two and three, and banking Stone's Dominance echo for round 3.",
+  "r3": "Consider finishing kills two and three with the dearer units the banked echo pays for, and taking key positions, such as a husk the enemy held.",
+  "r4": "The guide's round 4 is a mop-up: a support unit's claim of a last husk often crosses 40, and a game still open then usually goes to the enemy.",
+  "seeker_round": 3,
+  "seeker_timing": "Usually round 3 in the guide, as her DEF 11 draws fire, most of all from ranged units; the notes add its two cases. She is one of your best units: bring her sooner when the enemy has more units on the table, a worthwhile target is in her charge reach or a husk needs a body. Neither throw her in alone nor hold her back for the schedule's sake.",
+  "carriers": "The guide keeps relics off Nar'Tak (DEF 11, 16 health) so she attacks freely; when she alone can claim a husk that needs a body, taking it may be worth the risk. Helena (Heavy: she may ignore pushes, pulls and placing) carries well or guards a husk.",
+  "ids": {
+   "r1": [
+    "P-nartak-2",
+    "P-nartak-3",
+    "P-nartak-4"
+   ],
+   "r2": [
+    "P-nartak-5",
+    "P-nartak-6",
+    "P-nartak-12"
+   ],
+   "r3": [
+    "P-nartak-6",
+    "P-nartak-14"
+   ],
+   "r4": [
+    "P-nartak-7",
+    "P-nartak-15"
+   ],
+   "seeker_timing": [
+    "P-nartak-8"
+   ],
+   "carriers": [
+    "P-nartak-10",
+    "P-nartak-11"
+   ]
+  },
+  "sources": [
+   "article_nartak_guide.txt",
+   "video_nartak_deep_dive.md"
+  ]
+ },
+ "thundersteps": {
+  "role": "press",
+  "r1": "Take a relic or two and set up charges on your terms: Tarok Beasts deny husks early, a Boneclaw Raider runs a far relic.",
+  "r2": "Consider aiming at two or three kills: the guide counts to 40 as two relics plus about 20 mastery of kills by round 2-3.",
+  "r3": null,
+  "r4": "A long game favours the opponent: the guide spends what it holds on the kills and claims that reach 40 soonest.",
+  "seeker_round": null,
+  "seeker_timing": null,
+  "carriers": "Boneclaw Raider (Dash, Nimble) runs relics. The guide is happy when Thundersteps claims a ranged relic: Trapjaw Chain or Tempest Scepter gives him +6 RNG.",
+  "ids": {
+   "r1": [
+    "P-thundersteps-2",
+    "P-thundersteps-7",
+    "P-thundersteps-9"
+   ],
+   "r2": [
+    "P-thundersteps-1",
+    "P-thundersteps-3"
+   ],
+   "r4": [
+    "P-thundersteps-5"
+   ],
+   "carriers": [
+    "P-thundersteps-7",
+    "P-thundersteps-10"
+   ]
+  },
+  "sources": [
+   "article_thundersteps_guide.txt"
+  ]
+ },
+ "jonru": {
+  "role": "make them come (go to an opponent that will not come)",
+  "r1": "Set up: spread units for options but within support of each other; plan which unit cards must be in a discard when your go moment comes.",
+  "r2": "Jonru's Collectors can hold the front, as each loss pays echo; consider finding the one or two enemy units holding its plan together.",
+  "r3": "Several smaller go moments come mid to late game: consider spending Necrophage, Graft and your stored spells in one round on the key unit; the next Refresh reloads.",
+  "r4": "Consider rebuilding for the next go moment: the guide saves its hits for the kill that breaks the enemy's plan, not for chip damage; a kill in reach now is still worth taking.",
+  "seeker_round": null,
+  "seeker_timing": "No deploy round in the sources; the guide usually keeps Jonru (DEF 12) out of the front line, though his 18 health lets him survive there when he has to; out of position he is easy to pick off in the enemy's turn. Bring him up when a go moment needs his Necrophage or Graft in reach, or a husk needs a body; not alone at the front.",
+  "carriers": null,
+  "ids": {
+   "r1": [
+    "P-jonru-9",
+    "P-jonru-10"
+   ],
+   "r2": [
+    "P-jonru-6",
+    "P-jonru-3"
+   ],
+   "r3": [
+    "P-jonru-3"
+   ],
+   "r4": [
+    "P-jonru-15"
+   ]
+  },
+  "sources": [
+   "article_jonru_guide.txt",
+   "video_jonru.md"
+  ]
+ },
+ "polinore": {
+  "role": "press (usually; against Thundersteps the source has him take the control role)",
+  "r1": "Deploy Polinore and start two-spell activations to fill the discard for Runefold; Spellbound Gargoyles contest husks; keep him unengaged behind a screen.",
+  "r2": "Consider activating Polinore first each round for a two-spell turn: Twin Flames round after round wears down even strong units.",
+  "r3": "Consider deciding where contact happens and avoiding a straight brawl: 14 health and no healing put him on a clock, and area damage and push/pull break your clustered Protection units.",
+  "r4": "The late game turns against him: the guide says he wins early and decisively or loses, so the finish is worth pushing for.",
+  "seeker_round": 1,
+  "seeker_timing": "Usually round 1, to start the engine early; a hand of Conclave Scholars (they share Empower Spell) can be a reason to wait, though not while enemy units are already in his reach or a husk needs a body.",
+  "carriers": null,
+  "exclude": [
+   "S10"
+  ],
+  "ids": {
+   "r1": [
+    "P-polinore-2",
+    "P-polinore-4",
+    "P-polinore-6",
+    "P-polinore-7",
+    "P-polinore-11"
+   ],
+   "r2": [
+    "P-polinore-3",
+    "P-polinore-14"
+   ],
+   "r3": [
+    "P-polinore-1",
+    "P-polinore-15"
+   ],
+   "r4": [
+    "P-polinore-13"
+   ],
+   "seeker_timing": [
+    "P-polinore-2",
+    "P-polinore-5"
+   ]
+  },
+  "sources": [
+   "article_polinore_upgrades.txt",
+   "video_polinore_ingor.md",
+   "video_whos_the_beatdown.md"
+  ]
+ },
+ "morrida": {
+  "role": "press",
+  "r1": "With a basic Fallen ally on the board, Morrida activates first: Soul Tethering discards a basic Fallen from hand and Necromancy raises it, a free unit each round.",
+  "r2": "A kill by round 2-3 starts Call the Fallen (Writhing Pain then several attacks, or Unmake). No kill yet: consider spending units you mean to lose, then raising them.",
+  "r3": "When the enemy kills a basic Fallen before Morrida has activated, she can raise it that same round.",
+  "r4": "The tempo plan aims to win in round 4 (rarely 5), just before the enemy turns the corner.",
+  "seeker_round": 1,
+  "seeker_timing": "Round 1: she is the engine, and the plan guards her: behind her units, yet near enough that a raise (Necromancy deploys nearby) reaches the fight or a husk that needs a body.",
+  "carriers": null,
+  "ids": {
+   "r1": [
+    "P-morrida-5",
+    "P-morrida-6"
+   ],
+   "r2": [
+    "P-morrida-1",
+    "P-morrida-8",
+    "P-morrida-9",
+    "P-morrida-11"
+   ],
+   "r3": [
+    "P-morrida-12"
+   ],
+   "r4": [
+    "P-morrida-2"
+   ],
+   "seeker_timing": [
+    "P-morrida-4"
+   ]
+  },
+  "sources": [
+   "video_tempo_morrida.md"
+  ]
+ },
+ "griza": {
+  "role": "make them come",
+  "r1": "Slow the early rounds: Griza (DEF 16, 14 health) need not attack early, as echo matters most in rounds 1-3; a worthwhile target in reach or an enemy with more units on the table argues for acting now.",
+  "r2": "Denial only widens a gap: the source keeps ramping and taking husks and kills rather than tunnel-visioning on denial.",
+  "r3": null,
+  "r4": null,
+  "seeker_round": null,
+  "seeker_timing": "When echo is spare, not on a fixed round; sooner when the enemy has more units on the table or a husk needs a body, but not thrown in alone.",
+  "carriers": "Against spell damage (the source's case: Polinore) relics stay off units two damage spells kill; Tragedy of Greed is a cheap carrier: its defeat makes the opponent discard, and Last Wail gives it one more action.",
+  "ids": {
+   "r1": [
+    "P-griza-1",
+    "P-griza-2",
+    "P-griza-9"
+   ],
+   "r2": [
+    "P-griza-1"
+   ],
+   "seeker_timing": [
+    "P-griza-3"
+   ],
+   "carriers": [
+    "P-griza-5",
+    "P-griza-7"
+   ]
+  },
+  "sources": [
+   "video_ponza_griza.md"
+  ]
+ },
+ "ingor": {
+  "role": "press",
+  "r1": "Fast cheap bodies (Cursehost Boar SPD 8) run up first: reinforcements deploy off them, carrying the slower units forward.",
+  "r2": "Consider deploying cheap units every round for more activations than the opponent.",
+  "r3": null,
+  "r4": null,
+  "seeker_round": null,
+  "seeker_timing": "Rarely deployed: the source says the game is almost all about his Legacy. He is still a body when the enemy has more units on the table or a husk needs a body; not thrown in alone.",
+  "carriers": null,
+  "ids": {
+   "r1": [
+    "P-ingor-1"
+   ],
+   "r2": [
+    "P-ingor-2"
+   ],
+   "seeker_timing": [
+    "P-ingor-4"
+   ]
+  },
+  "sources": [
+   "video_polinore_ingor.md",
+   "video_september_meta.md"
+  ]
+ },
+ "liena": {
+  "role": "make them come",
+  "r1": "Take one or two relics early with fast claimers (Uncaged Experiment, Paxos Gorehorn), then fall back like Londriel and deal damage with spells.",
+  "r2": "Consider keeping enough units and activations that Kar-Mamok moves last in the round; a worthwhile target in his reach now can be reason to move him sooner.",
+  "r3": null,
+  "r4": null,
+  "seeker_round": null,
+  "seeker_timing": null,
+  "carriers": null,
+  "ids": {
+   "r1": [
+    "P-liena-1"
+   ],
+   "r2": [
+    "P-liena-2"
+   ]
+  },
+  "sources": [
+   "article_meta_report_sept_2026.txt",
+   "article_fastest_deck_karmamok.txt"
+  ]
+ },
+ "plan_swaps": [
+  {
+   "old": "Play proactively and aggressively: make something happen every round.",
+   "new": "Play proactively: make something happen every round, and know whether your side must press or can make the enemy\ncome (the role check in the community starting plan).",
+   "source": "Who's the Beatdown (Seekers of the Malediction video), as the general mode's swap; in plan mode the role check is the starting plan's, not the handbook block's (owner's decision)."
+  }
+ ]
+}

@@ -1,0 +1,190 @@
+[
+ {
+  "id": "M2",
+  "own": "polinore",
+  "enemy": "any",
+  "enemy_effects": [
+   "swarm"
+  ],
+  "text": "A swarm gives too many targets and its fast beacons carry it past your range: the sources kill the fast beacon units first (two Twin Flames in one Polinore activation deal 3 and 3 to a 6-health unit).",
+  "ids": [
+   "P-polinore-8",
+   "P-polinore-16"
+  ],
+  "sources": [
+   "video_polinore_ingor.md",
+   "video_positioning_mistakes.md"
+  ]
+ },
+ {
+  "id": "M2-ingor",
+  "own": "polinore",
+  "enemy": "ingor",
+  "text": "A swarm gives too many targets and its fast beacons carry it past your range: the sources kill the fast beacon units first (two Twin Flames in one Polinore activation deal 3 and 3 to a 6-health unit).",
+  "ids": [
+   "P-polinore-8",
+   "P-polinore-16"
+  ],
+  "sources": [
+   "video_polinore_ingor.md",
+   "video_positioning_mistakes.md"
+  ]
+ },
+ {
+  "id": "M3",
+  "own": "nartak",
+  "enemy": "any",
+  "enemy_effects": [
+   "ranged_units"
+  ],
+  "text": "Against range, the guide sends fast units (Hunter's Scenthound, SPD 8) first as deployment beacons and holds slower units in hand for a useful drop point; a husk that needs a body, or an enemy with far more units on the table than you, can make deploying them now worth more.",
+  "ids": [
+   "P-nartak-23"
+  ],
+  "sources": [
+   "article_nartak_guide.txt",
+   "video_nartak_deep_dive.md"
+  ]
+ },
+ {
+  "id": "M4",
+  "own": "nartak",
+  "enemy": "londriel",
+  "text": "Control needs a stable board: the guide starts the charges in round 1-2 (Londriel sits on terrain in a bubble of units: charge her early).",
+  "ids": [
+   "P-nartak-24"
+  ],
+  "sources": [
+   "article_nartak_guide.txt",
+   "video_nartak_deep_dive.md"
+  ]
+ },
+ {
+  "id": "M5",
+  "own": "nartak",
+  "enemy": "griza",
+  "text": "Control needs a stable board: against resource-denial Griza the guide starts the charges in round 1-2 and keeps hitting; her denial runs out first.",
+  "ids": [
+   "P-nartak-24"
+  ],
+  "sources": [
+   "article_nartak_guide.txt",
+   "video_nartak_deep_dive.md"
+  ]
+ },
+ {
+  "id": "M6",
+  "own": "morrida",
+  "enemy": "polinore",
+  "text": "She raises what he kills, and his plan rests on his channels: the source says one well-timed counter (Neutralizing Ward on his key channel) derails him.",
+  "ids": [
+   "P-morrida-16"
+  ],
+  "sources": [
+   "video_polinore_ingor.md"
+  ]
+ },
+ {
+  "id": "M7",
+  "own": "jonru",
+  "enemy": "thundersteps",
+  "text": "A counter on the Adrenaline Rush that starts a Cleave chain stops it and kills its momentum (the guide; in the box deck, Expropriate, which needs a basic card in your discard to banish).",
+  "ids": [
+   "P-jonru-17"
+  ],
+  "sources": [
+   "article_jonru_guide.txt"
+  ]
+ },
+ {
+  "id": "M8",
+  "own": "jonru",
+  "enemy": "londriel",
+  "text": "Londriel can set up in one corner, take two husks fast and make you come: the guide sets up to go to her rather than wait.",
+  "ids": [
+   "P-jonru-18"
+  ],
+  "sources": [
+   "article_jonru_guide.txt"
+  ]
+ },
+ {
+  "id": "M9",
+  "own": "jonru",
+  "enemy": "jonru",
+  "text": "In the mirror, the other Jonru's Necrophage can banish any unit in your discard and take its abilities: choose your discards with that in mind.",
+  "ids": [
+   "P-jonru-16"
+  ],
+  "sources": [
+   "article_jonru_guide.txt"
+  ]
+ },
+ {
+  "id": "M10",
+  "own": "ingor",
+  "enemy": "polinore",
+  "text": "His Twin Flames need no range: in the source, two Cursehost Boars rushed up as beacons both died to them in one turn and the plan was gone. Consider not resting your deployment on two lone fast beacons.",
+  "ids": [
+   "P-ingor-5"
+  ],
+  "sources": [
+   "video_polinore_ingor.md",
+   "video_positioning_mistakes.md"
+  ]
+ },
+ {
+  "id": "M11",
+  "own": "ingor",
+  "enemy": "londriel",
+  "text": "Her counters need spells to hit: for this matchup the source sides in units (nothing for her to counter) and prepares for a long game; your units are the part of your list she cannot answer that way.",
+  "ids": [
+   "P-ingor-6"
+  ],
+  "sources": [
+   "video_september_meta.md"
+  ]
+ },
+ {
+  "id": "M12",
+  "own": "ingor",
+  "enemy": "liena",
+  "text": "Out-activate Kar-Mamok and keep his units penned near their deployment zone (a fast unit sent across in round 1 blocks them); the source takes three of four husks.",
+  "ids": [
+   "P-ingor-7"
+  ],
+  "sources": [
+   "video_polinore_ingor.md"
+  ]
+ },
+ {
+  "id": "M13",
+  "own": "any",
+  "own_effects": [
+   "area_damage"
+  ],
+  "enemy": "any",
+  "enemy_effects": [
+   "damage_absorb"
+  ],
+  "text": "Area damage is brutal into a Protection group: absorbs cannot take every instance of a splash, so area damage (a splash, Death Throes, Tremor, a blast spell) reaches what single hits cannot.",
+  "ids": [
+   "S-splash"
+  ],
+  "sources": [
+   "video_tournament_recap_cataclysmic_blast.md"
+  ]
+ },
+ {
+  "id": "M14",
+  "own": "griza",
+  "enemy": "jonru",
+  "text": "Denial does little against Jonru: the units you make him discard feed his Graft and Necrophage.",
+  "ids": [
+   "P-griza-10"
+  ],
+  "sources": [
+   "article_jonru_guide.txt"
+  ]
+ }
+]

@@ -181,12 +181,12 @@ class Shapes(unittest.TestCase):
         rc = copy.deepcopy(S28)
         rc["opp"]["claims"] = [{"by": ["E4"], "husk": "husk_1"}, {"by": ["E2", "E4"], "husk": "husk_5"}]
         out = line(rc)
-        self.assertIn("(+10 each): husk_1 by E4; husk_5 by E2, E4; after those claims", out)
+        self.assertIn("(+10 each): husk_1 by E4; husk_5 by E2 or E4 (either one); after those claims", out)
         self.assertNotIn("one claim", out)
         # the other order: E4, the husk_1 claimer, listed first at husk_5
         rc["opp"]["claims"][1]["by"] = ["E4", "E2"]
         out = line(rc)
-        self.assertIn("(+10 each): husk_1 by E4; husk_5 by E4, E2; after those claims", out)
+        self.assertIn("(+10 each): husk_1 by E4; husk_5 by E4 or E2 (either one); after those claims", out)
         self.assertNotIn("one claim", out)
 
     def test_one_claim_entry_at_the_first_husk_others_unchanged(self):

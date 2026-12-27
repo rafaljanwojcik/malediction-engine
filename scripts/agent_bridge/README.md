@@ -146,6 +146,16 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
 - `DECKS_TUNED.md`: the DECKS.md sections of eight Seekers with a block of combos and how to carry
   them out (suggestions); read instead of DECKS.md for those Seekers by default. `AGENT_BRIDGE_TUNED_GUIDES=0`,
   `serve --released-guides` or `mcp_server.py --released-guides` turns it off (`docs/dev/agent_game_plan.md`).
+- `HANDBOOK_COMMUNITY.md` (and `DECKS_COMMUNITY.md`, per Seeker): advice from the Malediction Stats and Seekers of
+  the Malediction community material, stacked on what the AI reads today (the tuned guide stays), for an
+  evaluation: OFF by default; `AGENT_BRIDGE_COMMUNITY=general` (or `seeker`), `serve --community general|seeker` or
+  `mcp_server.py --community general|seeker` turns it on; per seat `serve --two-seats --community-seat
+  p1|p2|both|none --community-mode general|seeker|plan` (`docs/dev/agent_game_plan.md`, "The community advice").
+  The `plan` mode (a seat's own only; not a host switch) puts the community content into the seat's game plan,
+  lookups and notes instead: `COMMUNITY_PLAN.json` (a seeded starting plan and short round lines),
+  `COMBOS_COMMUNITY.json` (plays after the `combos` sheet), `MATCHUPS_COMMUNITY.json` (a trailer on `threats deck`)
+  and `notes_community.json` (notes beside the mined ones), checked by `community_content.py`; all suggestions
+  (`docs/dev/agent_game_plan.md`, "The plan mode"). Its eval arm is `eval_pairs.py design --arm community_plan`.
 - `STRATEGY.json` (written by `decks.py`): per-Seeker strategy notes (a round card, the full notes in
   `handbook <seeker>`, the per-Seeker hints): OFF by default; `AGENT_BRIDGE_STRATEGY=1`, `serve --strategy` or
   `mcp_server.py --strategy` turns them on (`--no-strategy`, the old switch, is accepted and changes nothing).

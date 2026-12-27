@@ -36,6 +36,10 @@ from pathlib import Path
 import mine_lessons as ML
 
 ENV = "AGENT_BRIDGE_NOTES_FILE"
+# Step 12: the community notes store (written notes from the Malediction Stats material), read beside ours for a seat
+# in the `plan` community mode only (pick's `community`); default the file beside this module
+COMMUNITY_ENV = "AGENT_BRIDGE_COMMUNITY_NOTES_FILE"
+COMMUNITY_FILE = Path(__file__).resolve().parent / "notes_community.json"
 REPORTS_FILE = "game_reports.jsonl"  # beside the notes file: one JSON row per report
 GAME_REPORT_FILE = "game_reports.txt"  # in the game folder: every report of the game's seats, in order
 LIMIT = 5
@@ -101,15 +105,66 @@ PARAM_COND = {
 }
 NUMBER_COND = ("own_carrier_hp_le", "enemy_carrier_hp_le")
 HP_TOP = 30  # the thresholds a `*_hp_le:N` tag is made for (no unit has more health)
+# Step 12 (the `plan` community mode): the community notes' board conditions (CONTENT_NOTES.md), made by
+# community_tags only, never by live_tags / board_tags: a seat without the plan mode sees none of them (its replies and
+# trail rows stay as they were). S340 (fix round 3, decision 5): "within 6 in" is RIM TO RIM (ALONE_IN), as the engine
+# measures it (Bridge.within_rim: centres apart less both base radii, 0.001 in of float jitter): each unit row's
+# `base_r` (lua/agent_view.lua, Movement.base_radius_of), FALLBACK_BASE_R for a row without one (the engine's own
+# fallback). Line of effect is NOT checked (the view does not carry it).
+COMMUNITY_WHEN_TEXT = {
+    "enemy_seeker_unengaged": "the enemy Seeker is on the table, not engaged, with no other enemy unit within 6 in",
+    "swift_vs_small": (
+        "this swift window is a non-Seeker enemy costing 4 or less acting (or, at a spell played, an enemy spell "
+        "costing 4 or less), not against your Seeker or a relic carrier of yours, and the window offers a payable "
+        "swift of yours that cancels a spell or prevents or absorbs damage"
+    ),
+    "charge_lands_alone": "the unit acting is offered a charge that lands with no other unit of yours within 6 in",
+    "own_seeker_can_claim": (
+        "your Seeker (no relic) is acting and can claim a husk this round that another unit of yours could also claim"
+    ),
+    "own_seeker_undeployed": "your Seeker is not on the table",
+    "small_hand_answer_payable": (
+        "you hold 2 cards or fewer and one is a payable spell that cancels a spell or prevents damage"
+    ),
+}
+# fix round 3 (decision 4): `enemy_key_unsupported:N` (S14-exposed) needs the unit within reach of the acting unit of
+# yours THIS activation and is never the Seeker; `enemy_key_alone:N` (a deploy decision, Nar'Tak's guide) has no reach
+# term and counts an enemy Seeker at every N
+COMMUNITY_PARAM_COND = {
+    "enemy_key_unsupported": (
+        "an enemy non-Seeker unit costing {} or more, with no other enemy unit within 6 in, is within reach of your "
+        "acting unit this activation"
+    ),
+    "enemy_key_alone": "an enemy Seeker or an enemy unit costing {} or more has no other enemy unit within 6 in",
+}
+COST_TOP = 10  # the thresholds an `enemy_key_*:N` tag is made for (enemy_key_alone: a Seeker counts at every one)
+ALONE_IN = 6.0  # inches, rim to rim: "no other unit within 6 in"
+FALLBACK_BASE_R = 0.75  # inches: the engine's FALLBACK_BASE_RADIUS_INCHES, for a unit row with no `base_r`
+RIM_EPS = 0.001  # Bridge.within_rim's float jitter
+SMALL_COST = 4  # swift_vs_small: the acting enemy unit's (or the cast spell's) cost at most
+SMALL_HAND = 2  # small_hand_answer_payable: cards in hand at most
+# R9 (decision 3): the condition kinds read from the enemy's piles (the `deck enemy` answer core caches, filled by the
+# treated seat's lookups only): a community note may not name them (validate_store); the trail-only cond_log never
+# reads piles
+PILE_COND = ("enemy_left", "enemy_discard")
+# R41: the spell a spell-played swift window answers, as lua/agent_view.lua prompt_info words it
+_CASTING_RX = re.compile(r"\b(THE ENEMY IS|YOU ARE) CASTING (.+?) \((?:channel|swift), ")
+# decision 4: the option kinds whose `target` a unit of yours can reach this activation (attack / charge; a spell's
+# target pick)
+REACH_KINDS = ("attack", "charge")
 
 
 def cond_known(tag) -> bool:
     """S321: is `tag` a condition live_tags can establish: a WHEN_TEXT tag, or "<kind>:<arg>" of PARAM_COND (a whole
-    number for NUMBER_COND, an effect tag of mine_lessons.EFFECT_TAGS for `enemy_left`, else any non-empty text)."""
+    number for NUMBER_COND, an effect tag of mine_lessons.EFFECT_TAGS for `enemy_left`, else any non-empty text).
+    Step 12: or one community_tags establishes (COMMUNITY_WHEN_TEXT; `enemy_key_unsupported:N` / `enemy_key_alone:N`,
+    N 1..COST_TOP). Fix round 3 (R9): `enemy_left:` takes EFFECT_TAGS only again (no community tag reads piles)."""
     t = str(tag)
-    if t in WHEN_TEXT:
+    if t in WHEN_TEXT or t in COMMUNITY_WHEN_TEXT:
         return True
     kind, sep, arg = t.partition(":")
+    if sep and kind in COMMUNITY_PARAM_COND:
+        return arg.isdigit() and 1 <= int(arg) <= COST_TOP
     if not sep or kind not in PARAM_COND or not arg.strip():
         return False
     if kind in NUMBER_COND:
@@ -134,7 +189,11 @@ def cond_text(tag) -> str:
     t = str(tag)
     if t in WHEN_TEXT:
         return WHEN_TEXT[t]
+    if t in COMMUNITY_WHEN_TEXT:
+        return COMMUNITY_WHEN_TEXT[t]
     kind, _, arg = t.partition(":")
+    if kind in COMMUNITY_PARAM_COND:
+        return COMMUNITY_PARAM_COND[kind].format(arg)
     return PARAM_COND[kind].format(arg) if kind in PARAM_COND else t
 
 
@@ -262,6 +321,46 @@ def validate_store(st) -> list:
         for f in ("for_games", "against_games", "needs_own", "needs_enemy"):
             if n.get(f) is not None and not _list_of_str(n[f]):
                 out.append(f"{who}: {f} is not a list of strings")
+        # fix round 3 (R18): `excludes`, the note ids left out of a pick where this note is due (pick)
+        if n.get("excludes") is not None and not _list_of_str(n["excludes"]):
+            out.append(f"{who}: excludes is not a list of strings")
+        if n.get("community") is True:
+            out += [f"{who}: {p}" for p in _community_problems(n, st["notes"])]
+    return out
+
+
+def _community_problems(n: dict, notes: list) -> list:
+    """Fix round 3 (R8): a community note (`community: true`) whose condition could never be true is refused, not
+    silently dead: a `when` cond tag cond_known does not know, or a pile kind (PILE_COND: only the treated seat's lookups
+    fill the piles, R9); a keys.effects / effects_all tag that is not "own:" / "enemy:" plus a tag effects_for or
+    community_effects makes; an `excludes` id that is its own or not a note of this store."""
+    out = []
+    w = n.get("when")
+    c = w.get("cond") if isinstance(w, dict) else w
+    conds = [c] if isinstance(c, str) else (c if isinstance(c, list) else [])
+    for t in conds:
+        if not isinstance(t, str):
+            continue  # the shape: when_problems
+        if t.partition(":")[0] in PILE_COND:
+            out.append(f"when cond {t!r} reads the enemy's piles (only the treated seat's lookups fill them)")
+        elif not cond_known(t):
+            out.append(f"unknown when cond {t!r} (nothing computes it)")
+    k = n.get("keys") if isinstance(n.get("keys"), dict) else {}
+    known = set(ML.EFFECT_TAGS) | set(ML.COMMUNITY_EFFECT_TAGS)
+    for f in ("effects", "effects_all"):
+        vals = k.get(f) or []
+        if not _list_of_str(vals):
+            continue  # the shape: reported above
+        for t in vals:
+            side, sep, bare = t.partition(":")
+            if not sep or side not in ("own", "enemy") or bare not in known:
+                out.append(f"keys.{f} {t!r} is not own:/enemy: and an effect tag the connector makes")
+    ex = n.get("excludes")
+    if _list_of_str(ex or []):
+        ids = {x.get("id") for x in notes if isinstance(x, dict)}
+        for i in ex or []:
+            if i == n.get("id") or i not in ids:
+                out.append(f"excludes {i!r} (an id of another note of this store)")
     return out
 
 
@@ -563,6 +662,305 @@ def _melee_tags(view: dict, rows: dict, decision: dict | None) -> set:
     return out
 
 
+# ---------------------------------------------------------------------------------------------- step 12: community
+def _alive(u: dict) -> bool:
+    return _num_ok(u.get("hp")) and u["hp"] > 0 and not u.get("wail")
+
+
+def _mine_row(u: dict) -> bool:
+    return bool(u.get("mine")) or str(u.get("id")).startswith("M")
+
+
+def _echo_cost(name) -> int | None:
+    c = (_data()["cards"].get(str(name)) or {}).get("echo_cost")
+    return c if _num_ok(c) else None
+
+
+def _base_r(u: dict) -> float:
+    """S340: a unit row's base radius (`base_r`, inches), FALLBACK_BASE_R when the row has none."""
+    r = u.get("base_r")
+    return r if _num_ok(r) and r >= 0 else FALLBACK_BASE_R
+
+
+def _rim(a: dict, b: dict) -> float:
+    """S340: rim-to-rim inches between two placed rows (Bridge.rim_distance_inches: never below 0)."""
+    return max(0.0, math.hypot(a["x"] - b["x"], a["z"] - b["z"]) - _base_r(a) - _base_r(b))
+
+
+def _alone(u: dict, side: list) -> bool:
+    """No other unit of `side` (alive rows) within ALONE_IN inches of u, rim to rim (S340); False when a centre is not
+    known (nothing is claimed about a unit the view does not place)."""
+    if not (_num_ok(u.get("x")) and _num_ok(u.get("z"))):
+        return False
+    for o in side:
+        if o is u or o.get("id") == u.get("id"):
+            continue
+        if not (_num_ok(o.get("x")) and _num_ok(o.get("z"))):
+            return False
+        if _rim(u, o) <= ALONE_IN + RIM_EPS:
+            return False
+    return True
+
+
+def _reached(view: dict, d: dict, act: dict | None) -> set:
+    """Decision 4: the unit ids the seat can reach THIS activation: with an acting unit of yours, the `target` of the
+    decision's attack / charge options (REACH_KINDS) and the view's `active.reach` rows of that unit that attack now
+    (`now`) or charge (`charge`); and the `target` of a spell's target pick (action_select_spell_target*)."""
+    out: set = set()
+    opts = [o for o in d.get("options") or [] if isinstance(o, dict) and o.get("target")]
+    if act is not None:
+        out |= {str(o["target"]) for o in opts if o.get("kind") in REACH_KINDS}
+        a = view.get("active") if isinstance(view.get("active"), dict) else {}
+        if str(a.get("id") or "") == str(act.get("id")):
+            out |= {
+                str(r["id"])
+                for r in a.get("reach") or []
+                if isinstance(r, dict) and r.get("id") and (r.get("now") or r.get("charge") is True)
+            }
+    if str(d.get("type") or "").startswith("action_select_spell_target"):
+        out |= {str(o["target"]) for o in opts if o.get("kind") == "target"}
+    return out
+
+
+def _acting_own(rows: dict, decision) -> dict | None:
+    """The decision's acting unit (its `unit`), else the view's active own unit; None when it is not the seat's."""
+    d = decision if isinstance(decision, dict) else {}
+    uid = str(d.get("unit") or "")
+    u = rows.get(uid) if uid else next((x for x in rows.values() if x.get("active") and _mine_row(x)), None)
+    return u if isinstance(u, dict) and _mine_row(u) else None
+
+
+def _answer_text(c: dict) -> str:
+    return (_card_text(str(c.get("card"))) or str(c.get("text") or "")).lower()
+
+
+def _is_answer(c: dict, kinds) -> bool:
+    """A hand card (the view's me.hand row) whose text holds one of `kinds` (spell_cancel of EFFECT_TAGS,
+    damage_prevent of COMMUNITY_EFFECT_TAGS, damage_absorb of EFFECT_TAGS)."""
+    text = _answer_text(c)
+    for k in kinds:
+        rx = (ML.EFFECT_TAGS.get(k) or ML.COMMUNITY_EFFECT_TAGS.get(k))[1]
+        if re.search(rx, text):
+            return True
+    return False
+
+
+def community_tags(view: dict | None, decision: dict | None = None, piles: dict | None = None) -> set:
+    """Step 12 (CONTENT_NOTES.md): the community notes' condition tags true now, from the seat's view (units, husks,
+    me.hand / echo, `active.reach`) and the decision (its `type`, `unit`, `options`, `stakes`, `info`,
+    `swift_window`). Fix round 3 (R9, decision 3): never the enemy's piles (`piles` is accepted and not read). Only a
+    seat in the `plan` community mode is shown notes keyed on them (the caller adds these to live_tags'); any seat's
+    trail may log them (community_cond_log). A malformed row never raises: that tag is not true. "Within ALONE_IN" is
+    rim to rim (S340; line of effect not checked).
+    - enemy_seeker_unengaged: the enemy Seeker on the table, not engaged, no other enemy unit within ALONE_IN.
+    - enemy_key_unsupported:N (N 1..COST_TOP; decision 4): an enemy NON-Seeker unit costing N or more, on the table
+      with no other enemy unit within ALONE_IN, that the seat can reach this activation (_reached).
+    - enemy_key_alone:N (N 1..COST_TOP; decision 4): an enemy Seeker (every N), or an enemy unit costing N or more, on
+      the table with no other enemy unit within ALONE_IN (no reach term).
+    - own_seeker_undeployed: no own Seeker on the table.
+    - own_seeker_can_claim: the acting unit is the own Seeker with no relic, an unused husk lists it in claim reach
+      (`mine` or `could_mine`) and lists another own unit with no relic and not Clumsy.
+    - charge_lands_alone: the acting own unit is offered a charge whose landing (the option's x, z, with the acting
+      unit's base) has no other own unit within ALONE_IN.
+    - swift_vs_small (_swift_small): a swift window whose threat (the acting non-Seeker enemy unit, or at a spell
+      played the enemy's spell) costs SMALL_COST or less, whose target is neither the own Seeker nor an own relic
+      carrier, while the window offers a payable swift of the hand that cancels a spell or prevents or absorbs damage.
+    - small_hand_answer_payable: 1 to SMALL_HAND cards in hand, one a payable channel or swift that cancels a spell or
+      prevents damage."""
+    out: set = set()
+    if not isinstance(view, dict):
+        return out
+    for part in (_community_board, _community_hand):
+        with contextlib.suppress(Exception):
+            out |= part(view, decision, piles)
+    return out
+
+
+def _community_board(view: dict, decision, _piles) -> set:
+    out: set = set()
+    units = [u for u in view.get("units") or [] if isinstance(u, dict) and u.get("id")]
+    rows = {str(u["id"]): u for u in units}
+    alive = [u for u in units if _alive(u)]
+    own = [u for u in alive if _mine_row(u)]
+    theirs = [u for u in alive if not _mine_row(u)]
+    if not any(u.get("seeker") for u in own):
+        out.add("own_seeker_undeployed")
+    act = _acting_own(rows, decision)
+    d = decision if isinstance(decision, dict) else {}
+    reached = _reached(view, d, act if act is not None and _alive(act) else None)
+    for u in theirs:
+        if not _alone(u, theirs):
+            continue
+        if u.get("seeker"):
+            if not u.get("engaged"):
+                out.add("enemy_seeker_unengaged")
+            top = COST_TOP
+        else:
+            top = min(_echo_cost(u.get("card")) or 0, COST_TOP)
+            if str(u["id"]) in reached:
+                out |= {f"enemy_key_unsupported:{k}" for k in range(1, int(top) + 1)}
+        out |= {f"enemy_key_alone:{k}" for k in range(1, int(top) + 1)}
+    if act is not None and _alive(act):
+        if act.get("seeker") and not act.get("carrier"):
+            for h in view.get("husks") or []:
+                if not isinstance(h, dict) or h.get("used"):
+                    continue
+                ids = [str(x) for k in ("mine", "could_mine") for x in (h.get(k) if isinstance(h.get(k), list) else [])]
+                if str(act["id"]) not in ids:
+                    continue
+                for i in ids:
+                    o = rows.get(i)
+                    if (
+                        i != str(act["id"])
+                        and isinstance(o, dict)
+                        and _mine_row(o)
+                        and _alive(o)
+                        and not o.get("carrier")
+                        and "Clumsy" not in _skill_names(o)
+                    ):
+                        out.add("own_seeker_can_claim")
+        others = [u for u in own if u is not act]
+        for o in d.get("options") or []:
+            if not (isinstance(o, dict) and o.get("kind") == "charge" and _num_ok(o.get("x")) and _num_ok(o.get("z"))):
+                continue
+            if _alone({"id": act["id"], "x": o["x"], "z": o["z"], "base_r": _base_r(act)}, others):
+                out.add("charge_lands_alone")
+                break
+    if decision_kind(d.get("type")) == "swift" and _swift_small(view, d, rows):
+        out.add("swift_vs_small")
+    return out
+
+
+def _info_text(d: dict) -> str:
+    i = d.get("info")
+    return " ".join(str(x) for x in i) if isinstance(i, list) else str(i or "")
+
+
+def _spell_window(d: dict) -> bool:
+    """R41: a swift window at a spell being played (lua/agent_view.lua swift_window kind "spell", window spell_play)."""
+    sw = d.get("swift_window") if isinstance(d.get("swift_window"), dict) else {}
+    return sw.get("kind") == "spell" or "window: spell played" in _info_text(d)
+
+
+def _swift_small(view: dict, d: dict, rows: dict) -> bool:
+    """swift_vs_small. The threat: at a spell-played window the ENEMY's spell being cast (its printed cost; R41), else
+    the acting enemy unit (`unit`: non-Seeker, its card's cost). The target: `stakes.unit` with `stakes.mine` (at an
+    activation window stakes.unit is the ACTIVATING enemy, `mine` false: no target of yours). The answer (R10): a swift of the
+    hand, payable, that cancels a spell or prevents or absorbs damage, AND offered by this decision (a `swift` option
+    naming that card)."""
+    if _spell_window(d):
+        m = _CASTING_RX.search(_info_text(d))
+        if not m or m.group(1) != "THE ENEMY IS":
+            return False  # an unnamed spell is not judged; the seat's own spell is no enemy threat
+        cost = _echo_cost(m.group(2))
+    else:
+        actor = rows.get(str(d.get("unit") or ""))
+        if not isinstance(actor, dict) or _mine_row(actor) or actor.get("seeker"):
+            return False
+        cost = _echo_cost(actor.get("card"))
+    if cost is None or cost > SMALL_COST:
+        return False
+    st = d.get("stakes") if isinstance(d.get("stakes"), dict) else {}
+    tid = str(st.get("unit") or "")
+    if tid:
+        t = rows.get(tid) or {}
+        own_target = bool(st.get("mine")) if "mine" in st else (bool(t) and _mine_row(t))
+        if own_target and (st.get("seeker") or t.get("seeker") or st.get("carrier") or t.get("carrier")):
+            return False
+    offered = {
+        str(o["card"])
+        for o in d.get("options") or []
+        if isinstance(o, dict) and o.get("kind") == "swift" and o.get("card")
+    }
+    me = view.get("me") if isinstance(view.get("me"), dict) else {}
+    echo = me.get("echo") if _num_ok(me.get("echo")) else 0
+    return any(
+        isinstance(c, dict)
+        and c.get("card")
+        and str(c["card"]) in offered
+        and str(c.get("type") or (_data()["cards"].get(str(c["card"])) or {}).get("card_type")) == "swift"
+        and _num_ok(c.get("cost"))
+        and c["cost"] <= echo
+        and _is_answer(c, ("spell_cancel", "damage_prevent", "damage_absorb"))
+        for c in me.get("hand") or []
+    )
+
+
+def _community_hand(view: dict, _decision, _piles) -> set:
+    me = view.get("me") if isinstance(view.get("me"), dict) else {}
+    hand = [c for c in me.get("hand") or [] if isinstance(c, dict) and c.get("card")]
+    echo = me.get("echo") if _num_ok(me.get("echo")) else 0
+    if not 1 <= len(hand) <= SMALL_HAND:
+        return set()
+    for c in hand:
+        ty = str(c.get("type") or (_data()["cards"].get(str(c["card"])) or {}).get("card_type"))
+        payable = ty in ("channel", "swift") and _num_ok(c.get("cost")) and c["cost"] <= echo
+        if payable and _is_answer(c, ("spell_cancel", "damage_prevent")):
+            return {"small_hand_answer_payable"}
+    return set()
+
+
+def community_effects(own: dict | None, enemy: dict | None, own_extra=(), enemy_extra=()) -> list:
+    """Step 12: both decks' COMMUNITY_EFFECT_TAGS (mine_lessons.community_deck_tags), "own:" / "enemy:" prefixed, as
+    effects_for (a list not known gives only its Seeker's and Legacy's cards, `*_extra`). For a seat in the `plan`
+    community mode the caller adds these to effects_for's list (a community note's `keys.effects`)."""
+    d = _data()
+    out = []
+    for pre, deck, extra in (("own", own, own_extra), ("enemy", enemy, enemy_extra)):
+        names = [k for k, v in (deck or {}).items() if v] + [x for x in extra if x]
+        out += [f"{pre}:{t}" for t in ML.community_deck_tags(names, d["cards"], d["skills"])]
+    return out
+
+
+def community_path() -> Path:
+    """The community notes store: COMMUNITY_ENV when set, else notes_community.json beside this module."""
+    p = os.environ.get(COMMUNITY_ENV)
+    return Path(p) if p else COMMUNITY_FILE
+
+
+def community_snapshot(path=None) -> dict | None:
+    """Step 12: the community notes store (community_path) as `snapshot` reads it: once per process, frozen."""
+    return snapshot(path or community_path())
+
+
+def community_cond_log(csnap, view, decision=None, piles=None, own=None, enemy=None, effects=()) -> dict:
+    """Step 12, the trail-only cond_log row (any seat, the plan mode or not; it changes no reply): at one decision,
+    {"kind": decision_kind or None, "round", "tags": the condition tags the community notes name that are true now
+    (live_tags | community_tags), "due": the community notes whose keys and `when` (decision kind, rounds, cond tags)
+    hold now, by id, less the notes a due note `excludes`}, both sorted. `effects`: effects_for's list plus
+    community_effects'. Fix round 3 (R9, decision 3): `piles` is NOT read (the treated seat's lookups alone fill them):
+    every tag logged comes from data both seats hold alike. Never raises."""
+    del piles  # decision 3: accepted for the caller's signature, never read
+    out: dict = {"kind": None, "round": None, "tags": [], "due": []}
+    with contextlib.suppress(Exception):
+        d = decision if isinstance(decision, dict) else {}
+        kind = decision_kind(d.get("type"))
+        rnd = view.get("round") if isinstance(view, dict) else None
+        rnd = rnd if isinstance(rnd, int) and not isinstance(rnd, bool) else None
+        out.update(kind=kind, round=rnd)
+        notes = [
+            n
+            for n in ((csnap or {}).get("store") or {}).get("notes") or []
+            if isinstance(n, dict) and n.get("status") == "live" and n.get("kind", "play") == "play"
+        ]
+        if not notes:
+            return out
+        live = set(live_tags(view, decision, None)) | community_tags(view, decision, None)
+        named = {t for n in notes for t in cond_of(n)}
+        out["tags"] = sorted(named & live)
+        if kind:
+            eff = ML._effects_set(effects)
+            due = [n for n in notes if ML.when_at(n, kind, rnd) and ML._matches(n, own, enemy, eff, live)]
+            gone = _excluded(due)
+            out["due"] = sorted(str(n.get("id")) for n in due if n.get("id") not in gone)
+    return out
+
+
+def _excluded(due: list) -> set:
+    """Fix round 3 (R18, decision 7): the ids the notes due now leave out (each one's `excludes`)."""
+    return {i for n in due if isinstance(n.get("excludes"), list) for i in n["excludes"] if isinstance(i, str)}
+
+
 def decision_kind(ty) -> str | None:
     """S318: the decision kind (mine_lessons.DECISION_KINDS) of a prompt type, or None (a prompt no note is timed to:
     a target pick, a reaction prompt other than a swift window, ...). Setup placement: terrain or husk."""
@@ -623,13 +1021,55 @@ def _store(snap: dict | None, skip=()) -> dict:
 
 
 def pick(
-    snap, own, enemy, effects=(), live=(), at=None, skip=(), limit=LIMIT, offered=None, decision=None, rnd=None
+    snap,
+    own,
+    enemy,
+    effects=(),
+    live=(),
+    at=None,
+    skip=(),
+    limit=LIMIT,
+    offered=None,
+    decision=None,
+    rnd=None,
+    community=None,
 ) -> dict:
     """mine_lessons.select over the snapshot (its own pairs), plan-time (`at` None) or one decision's notes. The
     budget leaves one character a line for the reply's indent. S304: `offered` (the relic names a relic claim offers;
     None: not known): a note naming its `relic` is picked only when that relic is offered. S318: `decision` (a kind
-    of decision_kind) and `rnd`: the notes timed to that decision in that round (`when`) and no others."""
+    of decision_kind) and `rnd`: the notes timed to that decision in that round (`when`) and no others.
+    Step 12: `community` (community_snapshot(), passed for a seat in the `plan` community mode only; None: exactly as
+    before): its notes join ours in the one pick, under the same `limit` and budget; a community note whose id one of
+    ours holds is left out (ours wins). Its condition tags need community_tags / community_effects in `live` /
+    `effects`.
+    Fix round 3 (R18, decision 7): a note due now (live play note, timed to this decision and round, or plan-time when
+    `decision` is None; keys and cond tags hold) leaves out the ids of its `excludes`, also when it is skipped or not
+    shown itself (no note of our store carries the field: without `community` the pick is as before)."""
     st = _store(snap, skip)
+    pool = list(((snap or {}).get("store") or {}).get("notes") or [])
+    if community:
+        ours = {n.get("id") for n in pool}
+        theirs = [
+            n
+            for n in ((community or {}).get("store") or {}).get("notes") or []
+            if isinstance(n, dict) and n.get("id") not in ours
+        ]
+        pool += theirs
+        st["notes"] = st["notes"] + [n for n in theirs if n.get("id") not in set(skip)]
+    excluders = [n for n in pool if isinstance(n, dict) and n.get("excludes")]
+    if excluders:
+        eff, lv = ML._effects_set(effects), set(live or ())
+        due = [
+            n
+            for n in excluders
+            if n.get("status") == "live"
+            and n.get("kind", "play") == "play"
+            and (ML.when_at(n, decision, rnd) if decision is not None else not ML.timed(n))
+            and ML._matches(n, own, enemy, eff, lv)
+        ]
+        gone = _excluded(due)
+        if gone:
+            st["notes"] = [n for n in st["notes"] if n.get("id") not in gone]
     if offered is not None:
         have = set(offered)
         st["notes"] = [n for n in st["notes"] if not n.get("relic") or n["relic"] in have]

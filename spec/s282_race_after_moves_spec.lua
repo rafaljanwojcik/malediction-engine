@@ -272,6 +272,14 @@ describe("S282: the race counts units in claim range after moves (recorded shape
                 end
                 return real(a, t)
             end)
+            -- (S331: the deny check's own charge search reads the charge door, not attack_plan: taken away alike)
+            local real_eng = AV0.engage_plan
+            stub(AV0, "engage_plan", function(a, t, f)
+                if a == "A2" and t == "B6" then
+                    return nil
+                end
+                return real_eng(a, t, f)
+            end)
         end)
         local e6 = AV.code("B6")
         assert.are.same({ e6 }, h.husk_5.theirs, "PRECONDITION: E6 claims husk_5 now")

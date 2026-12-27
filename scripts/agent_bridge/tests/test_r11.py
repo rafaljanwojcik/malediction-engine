@@ -348,7 +348,8 @@ class TestHandbookRound11(unittest.TestCase):
     def test_the_lines(self):
         hb = handbook_text()
         for s in (
-            "never Dual Spell's second cast",
+            # S300: reworded "Dual Spell needs both channels from hand: a Runefold Acquisition cast is neither"
+            "a Runefold Acquisition cast is neither",
             "Everkeep Reliquary's trade prompt can open in the middle of an attack",
             # amended round 16 (review13c G12): the line names Entrap the Mind and Teleport too
             'a swap (Amblis Transposition), a push (Heartstab Blast 2"), a pull',

@@ -12226,6 +12226,22 @@ function Phases._get_cleave_targets(uid)
     return targets
 end
 
+---S300 (planeval10 item 1, g007p1 n=125: Rushdown's extra attack answered with
+---`{ targets = { "E5" } }` -- the bot's generic list fallback the agent was
+---shown as "targets E5" -- fell to the Decline branch: the grant was dropped
+---and nothing was printed). A cleave_attack answer that is neither a painted
+---pair (`target_id`) nor a decline but NAMES a unit (`targets`, `unit_id`)
+---meant an attack in the wrong shape: the caller re-raises it (bounded).
+---Anything else keeps the Decline branch.
+---@param choice any
+---@return boolean
+local function _cleave_misshaped_attack(choice)
+    if type(choice) ~= "table" or choice.target_id ~= nil then
+        return false
+    end
+    return type(choice.targets) == "table" or type(choice.unit_id) == "string"
+end
+
 ---Drive Cleave's immediate free melee attack after a melee kill. No grant →
 ---hand straight back. Grant but no reachable melee enemy → drop the grant (NOT
 ---banked) and hand back. Otherwise prompt cleave_attack: a Target click fires a
@@ -12413,8 +12429,30 @@ function Phases._drain_cleave_attacks(uid, after_fn, opts)
                         Phases._action_after_activation(owner, { queue = true })
                     end
                 end, { free = true, cleave = true })
+            elseif
+                _cleave_misshaped_attack(choice)
+                and _bounded_reraise(
+                    "cleave_attack",
+                    choice,
+                    label .. ": an attack answer names its target as target_id (with attack_type), not as a list"
+                )
+            then
+                -- S300: an attack in the wrong shape is asked again, the grant kept.
+                Phases._drain_cleave_attacks(uid, after_fn, opts)
             else
                 -- Decline: drop the grant and return to the normal flow.
+                -- (S300: a misshaped attack answer whose re-raises ran out lands here too, and says so.)
+                if _cleave_misshaped_attack(choice) and printToAll then
+                    printToAll(
+                        "[decision] "
+                            .. label
+                            .. ": still no attack answer after "
+                            .. tostring(MAX_UNRECOGNISED_REPROMPTS)
+                            .. " re-prompts — "
+                            .. (source and "no extra attack." or "the free attack is lost."),
+                        { r = 1, g = 0.3, b = 0.3 }
+                    )
+                end
                 Actions.use_free_melee_attack()
                 after_fn()
             end
@@ -12441,6 +12479,9 @@ end
 ---@param after_fn function|nil
 ---@param opts table|nil { not_retaliation = true }
 function Phases._drain_retaliation_cleave(retaliator_id, after_fn, opts)
+    -- S300: its misshaped-answer re-raise is bounded through _bounded_reraise, noted at the top as
+    -- _drain_cleave_attacks does.
+    _note_prompt_raised("cleave_attack")
     after_fn = after_fn or function() end
     local plain = type(opts) == "table" and opts.not_retaliation == true
     local retaliator = State.units[retaliator_id]
@@ -12540,8 +12581,26 @@ function Phases._drain_retaliation_cleave(retaliator_id, after_fn, opts)
                         end
                     end
                 )
+            elseif
+                _cleave_misshaped_attack(choice)
+                and _bounded_reraise(
+                    "cleave_attack",
+                    choice,
+                    "Cleave: an attack answer names its target as target_id (with attack_type), not as a list"
+                )
+            then
+                -- S300: an attack in the wrong shape is asked again.
+                Phases._drain_retaliation_cleave(retaliator_id, after_fn, opts)
             else
                 -- Decline: no grant flag to clear, just hand back.
+                if _cleave_misshaped_attack(choice) and printToAll then
+                    printToAll(
+                        "[decision] Cleave: still no attack answer after "
+                            .. tostring(MAX_UNRECOGNISED_REPROMPTS)
+                            .. " re-prompts — the free attack is lost.",
+                        { r = 1, g = 0.3, b = 0.3 }
+                    )
+                end
                 after_fn()
             end
         end,

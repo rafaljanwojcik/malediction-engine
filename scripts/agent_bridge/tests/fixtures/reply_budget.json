@@ -47,7 +47,7 @@
    "update": 1376
   },
   "action_select_spell_slot_card_name": {
-   "full": 10064,
+   "full": 10079,
    "update": 387
   },
   "action_select_spell_slot_mode": {
@@ -92,7 +92,7 @@
   },
   "damage_absorb": {
    "full": 11648,
-   "update": 12181
+   "update": 12188
   },
   "deploy_equip_select": {
    "full": 11047,
@@ -144,15 +144,15 @@
   },
   "initiative_bid_challenger": {
    "full": 12514,
-   "update": 12650
+   "update": 12657
   },
   "initiative_bid_holder": {
    "full": 12210,
    "update": 6911
   },
   "jinx_discard": {
-   "full": 6190,
-   "update": 1081
+   "full": 6144,
+   "update": 1035
   },
   "knockback_decision": {
    "full": 12714,
@@ -175,16 +175,16 @@
    "update": 2786
   },
   "proactive_swift_window": {
-   "full": 8404,
-   "update": 4268
+   "full": 8419,
+   "update": 4283
   },
   "pull_decision": {
    "full": 9116,
    "update": 1148
   },
   "relic_claim": {
-   "full": 8126,
-   "update": 8244
+   "full": 8143,
+   "update": 8261
   },
   "retaliation_offer": {
    "full": 8335,
@@ -208,7 +208,7 @@
   },
   "swift_reaction": {
    "full": 11255,
-   "update": 8225
+   "update": 8239
   },
   "turn:confirm_drop": {
    "full": 80,
@@ -225,22 +225,22 @@
  },
  "sequences": {
   "v43-player2": {
-   "chars": 343437,
+   "chars": 347514,
    "measured": {
-    "chars": 312215,
-    "per_step": 1903.8,
+    "chars": 315921,
+    "per_step": 1926.3,
     "steps": 164
    },
-   "per_step": 2094.2
+   "per_step": 2118.9
   },
   "v44-player1": {
-   "chars": 124182,
+   "chars": 124220,
    "measured": {
-    "chars": 112892,
-    "per_step": 1567.9,
+    "chars": 112927,
+    "per_step": 1568.4,
     "steps": 72
    },
-   "per_step": 1724.7
+   "per_step": 1725.2
   }
  },
  "types": {
@@ -289,7 +289,7 @@
    "update": 1514
   },
   "action_select_spell_slot_card_name": {
-   "full": 11071,
+   "full": 11087,
    "update": 426
   },
   "action_select_spell_slot_mode": {
@@ -334,7 +334,7 @@
   },
   "damage_absorb": {
    "full": 12813,
-   "update": 13400
+   "update": 13407
   },
   "deploy_equip_select": {
    "full": 12152,
@@ -386,15 +386,15 @@
   },
   "initiative_bid_challenger": {
    "full": 13766,
-   "update": 13915
+   "update": 13923
   },
   "initiative_bid_holder": {
    "full": 13431,
    "update": 7603
   },
   "jinx_discard": {
-   "full": 6809,
-   "update": 1190
+   "full": 6759,
+   "update": 1139
   },
   "knockback_decision": {
    "full": 13986,
@@ -417,16 +417,16 @@
    "update": 3065
   },
   "proactive_swift_window": {
-   "full": 9245,
-   "update": 4695
+   "full": 9261,
+   "update": 4712
   },
   "pull_decision": {
    "full": 10028,
    "update": 1263
   },
   "relic_claim": {
-   "full": 8939,
-   "update": 9069
+   "full": 8958,
+   "update": 9088
   },
   "retaliation_offer": {
    "full": 9169,
@@ -450,7 +450,7 @@
   },
   "swift_reaction": {
    "full": 12381,
-   "update": 9048
+   "update": 9063
   },
   "turn:confirm_drop": {
    "full": 88,

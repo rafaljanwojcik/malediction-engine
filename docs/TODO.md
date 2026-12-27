@@ -9,26 +9,79 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
 - **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
 - **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
 
-## Order of work (owner, 2026-12-25, changed 2026-12-26)
+## Order of work (owner, 2026-12-25, changed 2026-12-26 and 2026-12-27)
 
-1. **Release what is built, as it is (owner, 2026-12-26).** The game plan, the lookups (combos and threats), the
-   notes (lessons) and the tuned deck guides are kept. With the content we could write ourselves they did not play
-   better than the released Hard opponent (four measured rounds); the functions stay, the content is what has to
-   change. The fault fixes from those rounds go out with them.
-2. **Release video.** A short video that documents every improvement since the last update; update the Workshop item;
-   upload the video.
-3. **Plan, lookups and notes built on the Malediction statistics site's per-Seeker strategy overviews.** The owner
-   asks its authors for permission to use their overviews (and the decks they built for each Seeker). With
-   permission: write the plan input, the combo and threat lookups and the notes from those overviews, then compare
-   by games which plays better, our current content or the content built on theirs, each also against the
-   released Hard opponent. Same method as before: both seats Hard, seats swapped on the same seed, judged by the
-   mastery lead through the game and the per-Seeker mechanism counts, not only by wins.
+1. **Hard opponent content built on community strategy material** (the Malediction Stats site and channel, and
+   the Seekers of the Malediction videos; permission received 2026-12-26). Three things, measured by games against
+   the released Hard opponent: their general advice, per-Seeker guides rewritten on their material, and their deck
+   lists in place of the box deck. Their advice is applied with common sense: a suggestion the agent weighs
+   against the board, never a schedule to keep.
+   Follow-ups from the same material:
+   - **A switch in the Seeker picking menu** that gives every Seeker the community-recommended deck instead of
+     the box deck. The lists also feed the deck analysis feature (step 5).
+   - **Tutorial Lessons from their general advice** (first-time player lessons, credited to them).
+   - **Their general advice in the general directives of all bots.** For the scripted Easy and Normal bots, first
+     list which advice would change their play; the owner decides.
+2. **Three Hard opponents to choose from (owner, 2026-12-27).** When a game against Hard is started, the player
+   picks which one to play against:
+   - **Official**: the released Hard opponent on the box deck (the official Malediction logo).
+   - **Official + experimental**: the same with the game plan, the lookups (combos and threats) and the notes
+     (the Malediction logo with a gear; the name for this design is still to be chosen).
+   - **Malediction Stats powered**: their decks and their guidance, delivered by whichever connector mechanism
+     measured better (their site's logo).
+   The game plan, lookups, notes and tuned guides are kept and released this way, as they are.
+   Flow chosen (owner, 2026-12-27): pick the Seekers, then one "Decks" screen, then Start. The Decks screen is
+   in every flow, not only against Hard: against a friend it serves both players at once (online too). The
+   custom Deck Importer moves into it now, out of the step before "Start the Game". A "Decks" card on the main
+   menu (browse decks without starting a game) is added when the deck analyser lands.
+   After the decks are confirmed the menu card stays up with the loading progress bar, and ends in a big
+   "Start the game" button; the board is not shown while the engine is still getting ready, and the small
+   "Start the Game" prompt button goes (owner, 2026-12-27).
+   Decks screen layout chosen (owner, 2026-12-27, from a mockup): a half for each side. Each half has the
+   Seeker's portrait and name, three round icons with a small label under each (Official, Malediction Stats,
+   Custom; against Hard the opponent's half shows the three styles instead), a wall of card pictures with a
+   count on each, and a Ready button. A player clicks only in their own half; a greyed icon means no list for
+   that Seeker; Custom opens the importer's code box inside the half. The deck analyser, when it lands, uses
+   the same parts in a three-column layout: a deck each side and the analysis in the middle.
+   Its flow (owner, 2026-12-27, from a mockup): main menu, "Deck Analyser" card, connector pairing, then the
+   analyser screen. Left: your deck (icons, card wall, hover to enlarge a card). Middle: the analysis, suggested
+   swaps, the agent's comment, and the actions (play a test game, apply changes, build another counter).
+   Right: the counter deck. Outlines on the cards tie the walls to the analysis.
+   Decided for the build (owner, 2026-12-27): the board, HUD and pile labels are loaded while the progress bar
+   shows and are only revealed by Start; online, either player may press Start; a custom deck whose Seeker
+   differs from the one picked switches the Seeker to the deck's; the Easy and Normal bots may play community
+   lists too, if they play them without errors.
+   When this is built, the owner is shown a few design options for the screen and chooses one. Ideas to start
+   from (owner liked them, 2026-12-27):
+   - The heading is "Hard opponent" or "Opponent style", not "Deck options": two of the three change how the
+     agent thinks, not only its deck.
+   - The experimental one is named "Strategist" ("Official + Strategist (experimental)"); "Game Plan" is the
+     plainer alternative.
+   - One line under each option says what changes: Official "box deck, plays from the board"; Strategist "box
+     deck, writes a plan before the game and keeps notes"; Malediction Stats "community deck and strategy".
+   - The screen says that the two extras are different, not measured stronger, so the list is not read as
+     difficulty levels.
+   - The choice shows only when Hard is picked, with Official preselected; Easy and Normal stay one click.
+   - The Malediction Stats option names the deck the opponent plays, and shows their logo and name as a credit
+     (their permission covers the logo).
+   - Open: whether the player can take the community deck for their own Seeker on the same screen (the Seeker
+     picking switch in step 1).
+   - A first step towards the deck analysis feature (step 5), owner, 2026-12-27: the menu flow changes to pick
+     the Seeker, then choose the deck and see a preview of it; the agent can already comment on the deck through
+     the connector. For that the pairing code is shown before the Seeker picking screen.
+     The deck screen is designed with the analyser in mind (room for its analysis, the counter deck and the
+     test game), so adding it later does not mean rebuilding the screen.
+3. **Release.** A short video that documents every improvement since the last update; a report for the people
+   behind Malediction Stats with an overview of everything explored with their material; then the Workshop update.
+   The Workshop update waits until the deck analyser (item 5) is fully built (owner, 2026-12-27).
 4. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
    statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
    the Malediction statistics website. The report can follow the format their site already uses, with our mod's
    look.
 5. **Deck analysis inside the mod** (possibly a fourth main branch of the menu): analyse the player's deck, build a
    counter to it, play a game against the counter. Detail under "a deck analyser and builder" below.
+   Its screen is built together with the Decks screen of item 2, with placeholder content in the analysis
+   panel; the real statistics and the counter building follow (owner, 2026-12-27).
 6. **Trailer 2.0.** A new, much more dynamic trailer of the engine in the new interface: every visual helper, skill
    and spell casts, how the bots work, how the Hard opponent (or the "ultra hard" level) plays, and deck analysis.
    Other tools or models may be used to make it look better and more engaging.

@@ -3622,9 +3622,12 @@ b4p_s18, b4p_s19, b4p_s10, b4p_s5, b4p_s24 and l4p_s19, in `tests/fixtures/defea
   - EXPOSURE's `its defeat:` ends `, and the husk it leaves: E2 can claim it this End Phase (+10): swing 25` (swing:
     the worth, the owner's -10 floored at its mastery, the claims its defeat opens, the husk's
     `Config.RELIC_CLAIM_MASTERY_BONUS`; a floored loss is said, `swing 15 (you lose only 3 at your mastery)`, so the
-    swing adds up from the printed terms) when all of these hold: the unit is a relic carrier, the line is its
-    standing one (not a planned point), its kill chance this round is `AB.EXPOSURE_STOP_KILL` (10%) or more, and the
-    claim is open (above). The swing is said only when the claim is open without any claimer that walks instead of
+    swing adds up from the printed terms) when all of these hold: the unit is a relic carrier, its kill chance this
+    round is `AB.EXPOSURE_STOP_KILL` (10%) or more, and the claim is open (above). Where the unit stands the clause is
+    read with the line; at a planned (probed) point (S341 step 12 R8: a stop at a charge's landing said "the game is
+    level" where the husk it leaves took the enemy to 40) it is left pending (`_husk_lazy`) and read only where a
+    reply shows it, a raised exposure stop (`AB.exposure_husk`), as reading it at every probed point cost 4-5x the
+    exposure read (REVIEW12 L3). The swing is said only when the claim is open without any claimer that walks instead of
     attacking (it then goes with the kill % as printed); a claim open only through such claimers ends at `(+10)`, with
     the lower kill chance in their words (spec A11: two Farsight Ambushers, 99% together, 36% each alone). A Spirit whose defeat opens a Last Wail (`AB.wail_on_defeat`, the engine's own condition:
     the owner's Last Wail handler or Legacy skill, a Spirit subtype or Umberland Lantern's `spirit_type`, no offer made

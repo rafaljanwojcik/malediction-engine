@@ -312,9 +312,13 @@ def tools_for(record_why: bool) -> list:
 
 def handbook_file_text(text: str) -> str:
     """HANDBOOK.md as served (a resource, the briefing prompt): with the lookups on, their help appended, and the game
-    plan's and the lessons' section while their switch is on (the same as core.handbook_text)."""
-    from core import _drop_live_only, lookups_help, lookups_on, plan_help
+    plan's and the lessons' section while their switch is on (the same as core.handbook_text); with the community mode
+    on, its swaps and its block."""
+    from core import _apply_swaps, _drop_live_only, community_mode, community_parts, lookups_help, lookups_on, plan_help
 
+    if community_mode():
+        block, swaps = community_parts()
+        text = _apply_swaps(text, swaps).rstrip("\n") + "\n\n" + block
     text = _drop_live_only(text, True)  # S292 (H1): the live-only marker lines are never served
     text = text + lookups_help() if lookups_on() else text
     ph = plan_help()
@@ -571,6 +575,12 @@ def main(argv=None) -> int:
         # the tuned deck guides off: every Seeker reads its released DECKS.md section (as AGENT_BRIDGE_TUNED_GUIDES=0,
         # `cli.py serve --released-guides`; on by default since 2026-12-26)
         os.environ["AGENT_BRIDGE_TUNED_GUIDES"] = "0"
+    for i, x in enumerate(argv):
+        # the community advice (as AGENT_BRIDGE_COMMUNITY, `cli.py serve --community general|seeker`; off by default)
+        if x == "--community" and i + 1 < len(argv):
+            os.environ["AGENT_BRIDGE_COMMUNITY"] = argv[i + 1]
+        elif x.startswith("--community="):
+            os.environ["AGENT_BRIDGE_COMMUNITY"] = x.split("=", 1)[1]
     for i, x in enumerate(argv):
         # the lessons' local file (as AGENT_BRIDGE_LESSONS_FILE, `cli.py serve --lessons-file PATH`)
         # resolved here, as `serve` does: the server's working folder may change later

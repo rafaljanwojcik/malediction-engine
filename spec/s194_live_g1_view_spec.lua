@@ -110,7 +110,13 @@ describe("S194 live_setup_g1 (Lua view)", function()
         local rp = AV.reach_point("M3", "E5")
         -- faults of runs 10-11 (item 1; amended on purpose): the block is named; its fix round (amended on purpose):
         -- this piece's block is its whole footprint, so no "not the whole piece" tail
-        assert.are.equal("destination overlaps the short block @(0,0) r14 of Astarian Pathways", rp.error)
+        -- (S341 R25: with no nearer point, the way out follows the obstacle's words)
+        local head = "destination overlaps the short block @(0,0) r14 of Astarian Pathways"
+        assert.are.equal(head, rp.error:sub(1, #head), rp.error)
+        assert.truthy(
+            rp.error:find("; boxed in: no legal point nearer " .. AV.code("E5") .. " within this move", 1, true),
+            rp.error
+        )
     end)
 
     it("F4a. a husk two moves away is reachable when the first move ends on a Boosting piece", function()

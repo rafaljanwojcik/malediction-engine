@@ -193,7 +193,7 @@ class TestFacts(unittest.TestCase):
         code, note = o.apply(d)
         self.assertEqual(code, "2")
         self.assertIn("after your carrier was damaged: M3 (-4)", note)  # S269 wording
-        self.assertIn("'swift <card> at quiet points' asks you there", note)
+        self.assertIn("'orders swift <card> at quiet points' asks you there", note)  # S344 (review12 P10)
         d.pop("carriers_hit")
         self.assertEqual(o.apply(d), ("2", None))
 

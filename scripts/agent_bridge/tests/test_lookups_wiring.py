@@ -290,7 +290,12 @@ class TestOff(unittest.TestCase):
         on = C.handbook_text("griza")
         # 2026-12-26: a seat with the lookups on reads the released deck guide (the tuned one is the default without
         # them), so the lookups add their help to the released handbook
-        self.assertEqual(on, C.handbook_text("griza", lookups=False, tuned=False) + C.lookups_help())
+        # S300 (item 8): `lookups=False` is a seat whose own switch is off (its handbook leaves out `threats` /
+        # `combos`); the host's switch off (no seat switch) keeps them: that is the base the help is added to
+        os.environ["AGENT_BRIDGE_LOOKUPS"] = "0"
+        base = C.handbook_text("griza", tuned=False)
+        os.environ["AGENT_BRIDGE_LOOKUPS"] = "1"
+        self.assertEqual(on, base + C.lookups_help())
         self.assertNotEqual(hb, C.handbook_text("griza", lookups=False, tuned=False), "the default is the tuned guide")
 
     def test_no_pointer_and_no_start_line_while_off(self):
@@ -579,6 +584,14 @@ class TestOn(unittest.TestCase):
                 u["carrier"] = False
             if u["id"] == "M2":
                 u["hp"] = 8  # S275: above half health, so the view's own no-roll read (EXPOSURE's tail) asks nothing
+            if not u.get("mine") and u.get("skills"):
+                # S344: S342 (step 12 A13) reads the Seeker at any health while an enemy has Dual Spell / Empower
+                # Spell (Polinore here), a real carrier-or-Seeker read; kept out so the other units stay tested
+                u["skills"] = ", ".join(
+                    x for x in str(u["skills"]).split(", ") if x not in ("Dual Spell", "Empower Spell")
+                )
+        # S344: and A4 reads a unit whose defeat alone takes the enemy to 40 (M2's +10 at the enemy's 35): below that
+        v["opp"]["mastery"] = 20
         c = core_on(v, deck)
         c._view_lines(v)
         c._hint_lines(menu_of("M4"), v)

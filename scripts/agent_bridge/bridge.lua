@@ -639,6 +639,18 @@ function AB.install_damage_log()
     end
     AB._damage_hooked = true
     AB._dying = {}
+    -- S333 step 11 (F27): the damage that landed on each unit, after every reduction (lua/combat.lua hands it to
+    -- GameLog.damage at the one place damage lands), so the damage line can say a blow dealt more than the health
+    AB._landed = {}
+    local real_gd = GameLog and GameLog.damage
+    if type(real_gd) == "function" then
+        GameLog.damage = function(tid, amount, ...)
+            if tid ~= nil then
+                AB._landed[tid] = tonumber(amount)
+            end
+            return real_gd(tid, amount, ...)
+        end
+    end
     -- round 17b: a forced move under way (its Hazardous tick runs inline, the sync forced shape: movement.lua)
     for _, name in ipairs({ "force_push", "force_pull", "teleport_unit", "fire_swap_moves" }) do
         local real = Movement and Movement[name]
@@ -745,6 +757,7 @@ function AB.install_damage_log()
         end
         -- the unit by id between \1 marks (AB.seat_line names it by the reading seat's code)
         local hp0, code, card = tonumber(u.health) or 0, "\1" .. tostring(tid) .. "\1", u.card_name
+        AB._landed[tid] = nil
         local noted = false
         local function note()
             if noted then
@@ -763,7 +776,23 @@ function AB.install_damage_log()
                     .. lost
                     .. " health to "
                     .. src
+                -- S333 step 11 (F27, r019: "lost 1 health to a spell" from a spell that dealt 3): the damage dealt
+                -- past the health, on its own line (the line above is read whole to its end by core.py and
+                -- mine_games.py, so it keeps its shape)
+                local dealt = AB._landed[tid]
+                if dealt and dealt > lost then
+                    C.log[#C.log + 1] = "[damage] "
+                        .. code
+                        .. " ("
+                        .. tostring(card)
+                        .. ") was dealt "
+                        .. dealt
+                        .. ", more than the "
+                        .. hp0
+                        .. " health it had"
+                end
             end
+            AB._landed[tid] = nil
         end
         if type(on_complete) == "function" then
             return real_ad(tid, amount, context, function(...)

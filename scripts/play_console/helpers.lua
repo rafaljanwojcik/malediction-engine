@@ -289,15 +289,49 @@ local function walk_goes_on(pk)
 end
 local function privatize(W, pk)
     C.log_private = C.log_private or {}
+    W.priv = W.priv or {}
     for _, r in ipairs(W.ranges) do
         for i = r[1], r[2] do
             local s = tostring(C.log[i])
             if (C.log_seat == nil or C.log_seat[i] == nil) and not walk_public(s) then
+                if C.log_private[i] == nil then
+                    -- S343: an engine line this walk made private (not a refusal tag_failed set before)
+                    W.priv[#W.priv + 1] = i
+                end
                 C.log_private[i] = pk
             end
         end
     end
     W.ranges = {}
+end
+-- S343 (step 12 R9, r008p1: Expropriate's "[Expropriate] Blue plays Twin Flames without spending echo." was printed
+-- by the answer that opened the replay's cast walk, held private, and never reached the other seat after the cast was
+-- played): once a cast walk is PLAYED the cast is public, so the engine lines the walk held for its seat are told to
+-- the other seat too (a copy after the played line, with the walk's marker; the reader's cursor is past the
+-- originals). Kept private still: a refused step's lines (the FAILED_PLAY words, "Place failed", "Invalid ...", a
+-- re-prompt) and any line that names a card still in the seat's hand (hidden information).
+local function walk_releasable(pk, s)
+    if s:find("^%[decision%]") or s:find("^Place failed") or s:find("^Invalid ") or s:find("re%-prompting") then
+        return false
+    end
+    for _, w in ipairs(FAILED_PLAY) do
+        if s:find(w, 1, true) then
+            return false
+        end
+    end
+    return not names_hand_card(pk, s)
+end
+local function walk_release(W, pk)
+    local other = pk == "player1" and "player2" or "player1"
+    local tag = " {walk=" .. tostring(W.id) .. "}"
+    for _, i in ipairs(W.priv or {}) do
+        local s = tostring(C.log[i])
+        if C.log_private[i] == pk and walk_releasable(pk, s) then
+            C.log[#C.log + 1] = s .. tag
+            C.log_private[#C.log] = other
+        end
+    end
+    W.priv = {}
 end
 local function walk_flush(W, pk)
     local tag = (W.cast and W.id) and (" {walk=" .. W.id .. "}") or ""
@@ -305,6 +339,9 @@ local function walk_flush(W, pk)
         push(l .. tag, pk)
     end
     W.lines = {}
+    if W.cast and W.id and W.played then
+        walk_release(W, pk)
+    end
 end
 ---Look at `pk`'s open walk once the engine has moved on. `final`: an undetermined state (no prompt yet) ends it.
 local function walk_settle(pk, final)

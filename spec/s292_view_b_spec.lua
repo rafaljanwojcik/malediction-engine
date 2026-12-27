@@ -384,7 +384,7 @@ describe("S292 B6: a move-toward label says where the landing ends against the g
         local re = Movement.base_radius_of(State.units.e)
         local x3 = 6 - re - rm - 1.1
         assert.truthy(
-            AV.goal_left_words("m", x3, 0, "e", 1):find('(ends 1.1" from ' .. AV.code("e") .. ", rim to rim)", 1, true)
+            AV.goal_left_words("m", x3, 0, "e", 1):find('(ends 1.1" from ' .. AV.code("e") .. ", rim to rim", 1, true)
         )
         assert.are.equal(' (2.5" left)', AV.goal_left_words("m", 0, 0, nil, 2.5))
     end)

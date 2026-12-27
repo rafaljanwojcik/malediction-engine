@@ -16,6 +16,7 @@ changed.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -597,6 +598,31 @@ def _move_to_words(g: dict) -> str:
     return f" to ({_num(x)},{_num(z)})" if g.get("via") == "move" and _number(x) and _number(z) else ""
 
 
+def _dash_words(g: dict) -> str:
+    """S300 (planeval10 item 3b, g006p2: "M2 charge E2 95%" that the menu refused until the free move was made): the
+    Lua row's `dash` {x, z} (agent_view.lua AB.shot_rows, the plan's free move (Dash) made first), " after the free
+    move (Dash) to (x,z)"; "" without it."""
+    dq = g.get("dash")
+    if isinstance(dq, dict) and _number(dq.get("x")) and _number(dq.get("z")):
+        return f" after the free move (Dash) to ({_num(dq['x'])},{_num(dq['z'])})"
+    return " after the free move (Dash)" if dq else ""
+
+
+def _hazard_words(g: dict) -> str:
+    """S300 (planeval10 item 3b: g002p2 "charge 95%" across Hazardous terrain that killed the charger; g003p1 a move
+    across it): the Lua row's `hazard` (the kill plan's shape {enter, stay}, with `lethal` when the entering damage
+    defeats the unit; a number: enter): "; crosses Hazardous N (LETHAL to M2)", "; ends in Hazardous (M if it starts
+    an activation there)"; "" without it."""
+    h = g.get("hazard")
+    h = {"enter": h} if _number(h) else h if isinstance(h, dict) else {}
+    out = ""
+    if _number(h.get("enter")) and h["enter"] > 0:
+        out += f"; crosses Hazardous {_num(h['enter'])}" + (f" (LETHAL to {g.get('unit')})" if h.get("lethal") else "")
+    if _number(h.get("stay")) and h["stay"] > 0:
+        out += f"; ends in Hazardous ({_num(h['stay'])} if it starts an activation there)"
+    return out
+
+
 def _doomed_words(g: dict) -> str:
     """S273 (the Lua `doomed`, AB.pact_doomed): the target is the enemy a Pact of Demise now resolving defeats anyway
     once its ally's defeat completes (the row's expected gain is 0). "" without it."""
@@ -952,8 +978,10 @@ HELP_ORDERS = (
     " at quiet points` (a quiet point is passed for you unless such an order names a card offered, an event "
     "made one castable (TRIGGERED), your Seeker or a carrier lost health this activation, the unit activating"
     " can attack one at half health or less or with a 10% kill chance, or a unit whose defeat takes the enemy"
-    " to 40 or a sole denier, or damage with no roll can defeat your Seeker or a carrier this round: a `QUIET"
-    " POINT` line, once an activation for those units; `QUIET POINTS` names the cards passed, once a round; "
+    " to 40 or a sole denier, or any other unit of yours it likely kills (50%+), or damage with no roll can "
+    "defeat your Seeker or a carrier this round: a `QUIET POINT` line, and again in that activation when one "
+    "of those units loses more health or another unit comes to be at stake; a pass while one of them has lost "
+    "health or is likely killed says so; `QUIET POINTS` names the cards passed, once a round; "
     "Somber Surrender, with no trigger, is offered ONLY at quiet points in the enemy's activation; in yours, on "
     "your unit's menu), `reserve N` (echo a swift may not "
     "go below), `retaliate always | never [M3]`, `push max | none`, `claim first | second`, `legacy <prompt> "
@@ -1081,7 +1109,8 @@ PROMPT_HELP = {
     "discard a basic Fallen unit. If you do, the chosen ally gains any one of the discarded unit's abilities until the "
     "end of the activation.' (the order 'decline soul_tethering always' stops it waking you)",
     "everkeep_reliquary": "Everkeep Reliquary: trade it for a relic of the display (no mastery: you give up its +2 "
-    "ACC / +2 DEF for the new relic), or pass (the order 'decline everkeep_reliquary always' passes every one)",
+    "ACC / +2 DEF for the new relic), or pass ('orders decline everkeep_reliquary always' passes every one; it is a "
+    "standing order sent with the orders command, not a plan step)",
     # round 12c: prompts the engine used to answer for a console seat with the bot's own pick (the seat is remote now)
     "enforce_balance_discard": "Enforce Balance (the enemy's swift): choose the card you discard (one per answer)",
     # S256: the standing answer of _auto_rule (every trigger but one declined by an order: answered for you)
@@ -1451,27 +1480,51 @@ def handbook_text(
     live: bool | None = None,
     lookups: bool | None = None,
     tuned: bool | None = None,
+    community: str | bool | None = None,
+    deck_list: str | None = None,
 ) -> str:
     """The handbook for a Seeker. `plan` / `lessons` (None: the host's switches, game_plan_on / lessons_on) are one
     seat's own switches in a two-agent game with per-seat switches (seat_handbook_kw). S292 (H1): `live` False (a
     headless two-seat game) leaves out the live-only sections; None or True keeps them. S322: `lookups` (None: the
     host's switch, lookups_on) is one seat's own lookups switch (`serve --two-seats --lookups-seat`). S323: `tuned`
     True reads the Seeker's section from DECKS_TUNED.md when it has one (_deck_section), False the released DECKS.md;
-    None (2026-12-26) the host's switch, tuned_guides_on (one seat's own: `serve --two-seats --guide-seat`)."""
-    hb = _drop_live_only((HERE / "HANDBOOK.md").read_text(encoding="utf-8"), live is not False)
+    None (2026-12-26) the host's switch, tuned_guides_on (one seat's own: `serve --two-seats --guide-seat`).
+    `community` "general" / "seeker" / "off" (False, "0" and "" are off too) is one seat's own community mode
+    (`serve --two-seats --community-seat`); None the host's, community_mode. On, it stacks on what the seat reads
+    today: HANDBOOK.md with HANDBOOK_COMMUNITY.md's swaps and its block after it, the deck guide as without it;
+    "seeker" reads the Seeker's section from DECKS_COMMUNITY.md instead when that file has one. Off: the handbook
+    byte for byte. S302: `deck_list` (the name of the community list the seat plays, community_decks.json; None: its
+    box deck) adds the list and its list-specific advice (deck_list_block) after the Seeker's guide; None: the
+    handbook byte for byte."""
     key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
     lk = lookups_on() if lookups is None else lookups
+    mode = _community_of(community)
+    raw = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
+    block, swaps = _mode_parts(mode)
+    hb = _drop_live_only(_apply_swaps(raw, swaps), live is not False)
+    if lookups is False:
+        # S300 (planeval10 item 8: g014p2, g015p2, g017p2 called `combos` / `threats` and were refused): a seat whose
+        # own lookups switch is off (`serve --two-seats --lookups-seat`; cli.check_request refuses both commands for it,
+        # and it gets no sheet) is not pointed at them. With the switch on, or no seat switch, the text is as written.
+        hb = _apply_swaps(hb, LOOKUPS_OFF_DROPS)
+    if block:
+        # the community block after the handbook, before the Seeker's deck guide
+        hb = hb.rstrip("\n") + "\n\n" + block
     if tuned is None:
         # the host's default: the tuned guide, except for a seat with the lookups on (its combo sheet is the home of
         # its combos there, and both together pass the reply cap: test_s292_handbook); `--guide-seat` still decides
         tuned = tuned_guides_on() and not lk
-    p = _deck_section(key, tuned) if key else ""
+    p = _deck_section(key, tuned, mode or "off") if key else ""
     if p:
         hb += "\n\n" + p
         # the strategy layer: the Seeker's full notes after its deck guide (switch on, an entry for it)
         st = strategy_of(key) if (strategy_on() if strategy is None else strategy) else None
         if st and st.get("guide"):
             hb = hb.rstrip("\n") + "\n\n" + STRATEGY_HEAD + "\n" + "\n".join(st["guide"]) + "\n"
+    lb = deck_list_block(key, deck_list) if deck_list and key else ""
+    if lb:
+        # S302: the community list the seat plays, after its Seeker's guide (which describes the box deck)
+        hb = hb.rstrip("\n") + "\n\n" + lb
     if lk:
         # the lookups' help (docs/dev/agent_lookups.md): only with the switch on, so the handbook is unchanged while off
         hb += lookups_help()
@@ -1495,13 +1548,17 @@ def tuned_guides_on() -> bool:
     return os.environ.get("AGENT_BRIDGE_TUNED_GUIDES") != "0"
 
 
-def _deck_section(key: str | None, tuned: bool | None = None) -> str:
-    """The Seeker's section ("## <key>" exactly; S269: never a prefix) of DECKS_TUNED.md when `tuned` and it has
-    one, else of DECKS.md; "" when there is none. `tuned` None: the host's switch (tuned_guides_on)."""
+def _deck_section(key: str | None, tuned: bool | None = None, community: str | bool | None = None) -> str:
+    """The Seeker's section ("## <key>" exactly; S269: never a prefix) of DECKS_COMMUNITY.md when the community mode
+    is "seeker" and it has one, else of DECKS_TUNED.md when `tuned` and it has one, else of DECKS.md; "" when there is
+    none. `tuned` None: the host's switch (tuned_guides_on); `community` None: the host's mode (community_mode)."""
+    mode = _community_of(community)
     if tuned is None:
         tuned = tuned_guides_on()
-    for name in (DECKS_TUNED, "DECKS.md") if tuned else ("DECKS.md",):
-        f = HERE / name
+    files = [HERE / DECKS_TUNED, HERE / "DECKS.md"] if tuned else [HERE / "DECKS.md"]
+    if mode == "seeker":
+        files.insert(0, DECKS_COMMUNITY_PATH)
+    for f in files:
         if not key or not f.exists():
             continue
         for p in re.split(r"(?m)^(?=## )", f.read_text(encoding="utf-8")):
@@ -1510,38 +1567,278 @@ def _deck_section(key: str | None, tuned: bool | None = None) -> str:
     return ""
 
 
+# ---------------------------------------------------------------------------------------------- the community advice
+# docs/dev/agent_game_plan.md, "The community advice". General advice from community material (Malediction Stats,
+# Seekers of the Malediction) for an evaluation, OFF by default: AGENT_BRIDGE_COMMUNITY=general (`serve --community
+# general`, `mcp_server.py --community general`) adds HANDBOOK_COMMUNITY.md's block to the handbook and applies its
+# swaps of HANDBOOK.md passages; "seeker" also reads the Seeker's section from DECKS_COMMUNITY.md when it has one. One
+# seat's own in a two-agent game: `serve --two-seats --community-seat p1|p2|both|none --community-mode MODE`.
+COMMUNITY_MODES = ("general", "seeker")
+# Step 12: the `plan` mode, one seat's own only (`serve --two-seats --community-seat X --community-mode plan`; never the
+# host's AGENT_BRIDGE_COMMUNITY): the handbook takes the swaps (the plan's own W1 text, community_content.plan_swaps)
+# and the setup block alone (S1-S4), the deck guide is the tuned section, and the community content goes into the plan
+# (a seeded starting plan, a line a round), the lookups (community plays, matchup notes) and the notes
+SEAT_COMMUNITY_MODES = (*COMMUNITY_MODES, "plan")
+HANDBOOK_COMMUNITY_PATH = HERE / "HANDBOOK_COMMUNITY.md"
+DECKS_COMMUNITY_PATH = HERE / "DECKS_COMMUNITY.md"
+_BLOCK_RX = re.compile(r"<!-- block -->\n(.*?)<!-- /block -->", re.S)
+# the setup block's marker lines inside the general block (community_content.SETUP_OPEN / SETUP_CLOSE): the general
+# and seeker modes never show them
+_SETUP_MARKER_LINES = ("<!-- block setup -->\n", "<!-- /block setup -->\n")
+# a swap: its SOURCE (the community material that contradicts the OLD passage), OLD and NEW
+_SWAP_RX = re.compile(r"^### SWAP\nSOURCE: (.*?)\nOLD:\n~~~\n(.*?)\n~~~\nNEW:\n~~~\n(.*?)\n~~~$", re.S | re.M)
+
+
+def community_mode() -> str | None:
+    """The community mode's switch: "general" or "seeker" from AGENT_BRIDGE_COMMUNITY; None (off) when unset, "0" or
+    any other value; read at each call."""
+    v = os.environ.get("AGENT_BRIDGE_COMMUNITY", "").strip().lower()
+    return v if v in COMMUNITY_MODES else None
+
+
+def _community_of(community: str | bool | None) -> str | None:
+    """A seat's community mode: its own switch ("general" / "seeker" / "plan"; anything else is off), or with None the
+    host's (community_mode: never "plan")."""
+    if community is None:
+        return community_mode()
+    c = str(community).strip().lower() if isinstance(community, str) else None
+    return c if c in SEAT_COMMUNITY_MODES else None
+
+
+def community_parts(sources: bool = False) -> tuple[str, list]:
+    """HANDBOOK_COMMUNITY.md read: (the block added to the handbook, [(old, new)] the HANDBOOK.md passages it swaps;
+    with `sources`, [(source, old, new)])); ("", []) without the file. The setup block's marker lines are not shown."""
+    try:
+        text = HANDBOOK_COMMUNITY_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return "", []
+    m = _BLOCK_RX.search(text)
+    block = m.group(1) if m else ""
+    for marker in _SETUP_MARKER_LINES:
+        block = block.replace(marker, "")
+    rest = text[m.end() :] if m else text
+    swaps = _SWAP_RX.findall(rest)
+    return block, [tuple(s) for s in swaps] if sources else [(o, n) for _s, o, n in swaps]
+
+
+def _community_content_module():
+    """community_content.py (the Step 12 content's loaders and the setup block), or None where it is not installed."""
+    try:
+        import community_content  # noqa: PLC0415
+
+        return community_content
+    except ImportError:
+        return None
+
+
+def community_plan_parts() -> tuple[str, list]:
+    """Step 12, the `plan` mode's handbook parts: (the setup block: the community block's heading and its setup advice
+    alone, community_content.setup_block; the swaps of community_parts with the plan's own NEW text where
+    COMMUNITY_PLAN.json's `plan_swaps` names the OLD passage). ("", []) without the files."""
+    cc = _community_content_module()
+    try:
+        text = HANDBOOK_COMMUNITY_PATH.read_text(encoding="utf-8")
+        new_of = dict(cc.plan_swaps()) if cc is not None else {}
+    except (OSError, ValueError):
+        return "", []
+    _block, swaps = community_parts()
+    block = cc.setup_block(text) if cc is not None else ""
+    return block, [(o, new_of.get(o, n)) for o, n in swaps]
+
+
+def _mode_parts(mode: str | None) -> tuple[str, list]:
+    """The handbook's community block and swaps for a seat's community mode (None / off: none)."""
+    if mode == "plan":
+        return community_plan_parts()
+    return community_parts() if mode else ("", [])
+
+
+_COMMUNITY_DATA: dict = {}
+
+
+def community_data(name: str):
+    """Step 12, the `plan` mode's content as loaded (read once): "plan" (COMMUNITY_PLAN.json), "combos"
+    (COMBOS_COMMUNITY.json), "matchups" (MATCHUPS_COMMUNITY.json); None when it cannot be read."""
+    if name not in _COMMUNITY_DATA:
+        cc = _community_content_module()
+        load = {"plan": "load_plan", "combos": "load_combos", "matchups": "load_matchups"}[name]
+        try:
+            _COMMUNITY_DATA[name] = getattr(cc, load)() if cc is not None else None
+        except (OSError, ValueError):
+            _COMMUNITY_DATA[name] = None
+    return _COMMUNITY_DATA[name]
+
+
+# Step 12, fix round 3 (R2, decision 10): the four files the `plan` mode reads (the treatment of the cpr arm). Their
+# sha256 goes into the eval manifest at design time and into the treated seat's summary; `analyze` refuses games whose
+# hashes differ from the manifest's or from each other's. notes_community.json is the one notes_view reads
+# (AGENT_BRIDGE_COMMUNITY_NOTES_FILE when set).
+COMMUNITY_FILES = ("COMMUNITY_PLAN.json", "COMBOS_COMMUNITY.json", "MATCHUPS_COMMUNITY.json", "notes_community.json")
+_COMMUNITY_SHA: dict = {}
+
+
+def community_file_paths() -> dict:
+    """{file name: the path the `plan` mode reads it from} (COMMUNITY_FILES)."""
+    out = {n: HERE / n for n in COMMUNITY_FILES}
+    nv = _notes_module()
+    if nv is not None and hasattr(nv, "community_path"):
+        out["notes_community.json"] = Path(nv.community_path())
+    return out
+
+
+def community_files_sha(fresh: bool = False) -> dict:
+    """{file name: sha256 of its bytes, None when it cannot be read} for COMMUNITY_FILES; read once per process (as the
+    content is) unless `fresh` (the eval design reads the files as they are now)."""
+    if fresh or not _COMMUNITY_SHA:
+        got = {}
+        for n, p in community_file_paths().items():
+            try:
+                got[n] = hashlib.sha256(Path(p).read_bytes()).hexdigest()
+            except OSError:
+                got[n] = None
+        if fresh:
+            return got
+        _COMMUNITY_SHA.update(got)
+    return dict(_COMMUNITY_SHA)
+
+
+def community_problem() -> str | None:
+    """Why the `plan` mode cannot run as designed here, or None: community_content.py not installed, one of
+    COMMUNITY_FILES missing, or the community notes store refused (notes_view.snapshot_problem)."""
+    if _community_content_module() is None:
+        return "community_content.py is not installed"
+    missing = [n for n, s in community_files_sha(fresh=True).items() if s is None]
+    if missing:
+        return "missing: " + ", ".join(missing)
+    nv = _notes_module()
+    snap = nv.community_snapshot() if nv is not None and hasattr(nv, "community_snapshot") else None
+    if snap and snap.get("error"):
+        return f"the community notes store {snap.get('path')} {snap['error']}"
+    return None
+
+
+def _apply_swaps(text: str, swaps: list) -> str:
+    """Each (old, new) applied where `old` stands exactly once in `text`; a passage not found (HANDBOOK.md changed
+    under it: test_community_mode fails) is left as it is."""
+    for old, new in swaps:
+        if old and text.count(old) == 1:
+            text = text.replace(old, new)
+    return text
+
+
+# S300 (item 8): the HANDBOOK.md passages that name the lookups' commands, dropped for a seat with its lookups off
+LOOKUPS_OFF_DROPS = [
+    ("`threats [unit]` (odds\n  of ONE attack), ", ""),
+    ("`combos [unit]`, ", ""),
+    ("- Your Seeker's sheet is shown once at your first decision; `combos sheet` shows it again.\n", ""),
+]
+
 _HB_RAW: str | None = None
 
 
-def _handbook_raw() -> str:
-    """HANDBOOK.md as written (the game plan's copy check reads it; read once)."""
+def _handbook_raw(community: str | bool | None = "off") -> str:
+    """HANDBOOK.md as written (the game plan's copy check reads it; read once). `community` (a seat's community mode;
+    None: the host's): while on, with HANDBOOK_COMMUNITY.md's swaps and its block, as the seat's handbook shows them."""
     global _HB_RAW
     if _HB_RAW is None:
         try:
             _HB_RAW = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
         except OSError:
             _HB_RAW = ""
-    return _HB_RAW
+    mode = _community_of(community)
+    if not mode:
+        return _HB_RAW
+    block, swaps = _mode_parts(mode)
+    return _apply_swaps(_HB_RAW, swaps).rstrip("\n") + "\n\n" + block
 
 
-def _deck_guide(seeker: str | None, tuned: bool | None = None) -> str:
+# S302 (docs/dev/community_content_test_plan.md, step 3): the community deck lists a seat may play instead of its box
+# deck (`serve --two-seats --deck-seat X --deck-list NAME`; two_seats.py checks them) and their advice: the section
+# "## list advice" of DECKS_COMMUNITY.md, one "### <seeker key>" block each; a line "- {Card A; Card B} text" is shown
+# only when the list holds every card named in its braces (the braces are not shown).
+COMMUNITY_DECKS_PATH = HERE / "community_decks.json"
+LIST_ADVICE_HEAD = "## list advice"
+_LIST_TAG_RX = re.compile(r"^- \{([^}]*)\}\s*")
+
+
+def community_deck_entry(key: str | None, name: str | None) -> dict | None:
+    """community_decks.json's entry {"cards", "source"} of a Seeker's list, or None."""
+    try:
+        data = json.loads(COMMUNITY_DECKS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    e = (data.get(str(key or "")) or {}).get(str(name or ""))
+    return e if isinstance(e, dict) and isinstance(e.get("cards"), dict) else None
+
+
+def _list_advice(key: str, cards: dict) -> list:
+    """The "### <key>" block of DECKS_COMMUNITY.md's list advice: its lines whose cards the list holds, untagged."""
+    try:
+        text = DECKS_COMMUNITY_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    sec = next((p for p in re.split(r"(?m)^(?=## )", text) if p.split("\n", 1)[0].strip() == LIST_ADVICE_HEAD), "")
+    for blk in re.split(r"(?m)^(?=### )", sec):
+        if blk.split("\n", 1)[0].strip().lower() != "### " + key:
+            continue
+        out = []
+        for line in blk.split("\n")[1:]:
+            if not line.startswith("- "):
+                continue
+            m = _LIST_TAG_RX.match(line)
+            need = [c.strip() for c in m.group(1).split(";") if c.strip()] if m else []
+            if all(c in cards for c in need):
+                out.append("- " + line[m.end() :] if m else line)
+        return out
+    return []
+
+
+def deck_list_block(key: str | None, name: str | None) -> str:
+    """The handbook's block for a seat playing community list `name` of Seeker `key`: the list (its cards and copies,
+    its source) and its advice (_list_advice); "" when the list is not in community_decks.json."""
+    e = community_deck_entry(key, name)
+    if not e or not key:
+        return ""
+    cards = e["cards"]
+    lines = [
+        f"YOUR DECK LIST: {name} ({sum(int(n) for n in cards.values())} cards; {e.get('source') or 'community list'})",
+        "You play this community list, not your Seeker's box deck; your Seeker and Legacy are unchanged. The guide "
+        "above describes the box deck: a card it names that is not on this list is not in your deck.",
+        "Cards: " + ", ".join(f"{n}x {c}" for c, n in cards.items()),
+    ]
+    advice = _list_advice(key, cards)
+    if advice:
+        lines += [
+            "",
+            "LIST ADVICE (suggestions from Malediction Stats for this list's cards; never a reason to pass up a "
+            "better play):",
+            *advice,
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def _deck_guide(seeker: str | None, tuned: bool | None = None, community: str | bool | None = None) -> str:
     """The Seeker's DECKS.md section ("" when there is none); S323: `tuned`, its DECKS_TUNED.md section when it has
-    one (the same section the seat's handbook shows); None: the host's switch (tuned_guides_on)."""
+    one (the same section the seat's handbook shows); None: the host's switch (tuned_guides_on). `community`: the
+    seat's community mode (None: the host's), "seeker" reading DECKS_COMMUNITY.md's section first."""
     key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
-    return _deck_section(key, tuned)
+    return _deck_section(key, tuned, community)
 
 
 def decks_text() -> str:
     """DECKS.md as served whole (mcp_server.py's `malediction://decks` resource): with the tuned guides on
     (tuned_guides_on), each Seeker's section that DECKS_TUNED.md holds is replaced by its tuned section; off, DECKS.md
-    byte for byte."""
+    byte for byte. With the community mode "seeker" (community_mode), each section DECKS_COMMUNITY.md holds replaces
+    the one served otherwise."""
     text = (HERE / "DECKS.md").read_text(encoding="utf-8")
-    if not tuned_guides_on():
+    mode = community_mode()
+    tuned = tuned_guides_on()
+    if not tuned and mode != "seeker":
         return text
     out = []
     for p in re.split(r"(?m)^(?=## )", text):
         head = p.split("\n", 1)[0].strip().lower()
-        t = _deck_section(head[3:].strip(), True) if head.startswith("## ") else ""
+        t = _deck_section(head[3:].strip(), tuned, mode or "off") if head.startswith("## ") else ""
         # the tuned section in place, with the released section's own trailing newlines (the next heading's spacing)
         out.append(t.rstrip("\n") + p[len(p.rstrip("\n")) :] if t else p)
     return "".join(out)
@@ -1559,11 +1856,18 @@ def seat_handbook_kw(core) -> dict:
     # S323: the seat's own deck guide switch when the host gave it one (--guide-seat); else no key (the host's switch,
     # tuned_guides_on: since 2026-12-26 the tuned guide unless switched off)
     gd = getattr(core, "guide_switch", None)
+    # the seat's own community mode when the host gave it one (--community-seat); else no key (the host's,
+    # community_mode)
+    cm = getattr(core, "community_switch", None)
+    # S302: the community deck list the seat plays (--deck-seat); else no key (its box deck)
+    dk = getattr(core, "deck_switch", None)
     return {
         "plan": bool(core.plan_switch),
         "lessons": bool(core.lessons_switch),
         **({"lookups": bool(lk)} if lk is not None else {}),
         **({"tuned": bool(gd)} if gd is not None else {}),
+        **({"community": cm} if cm is not None else {}),
+        **({"deck_list": str(dk["name"])} if isinstance(dk, dict) and dk.get("name") else {}),
         **live,
     }
 
@@ -1878,6 +2182,35 @@ def own_melee_skill_cost(name: str) -> int | None:
     if not all(_OWN_MELEE_TEXT.match(str(t)) and "ranged" not in str(t).lower() for t in lv.values()):
         return None
     return int(sk["ap_cost"])
+
+
+# S332 (F57): the spell slot prompts' help words, and how they read for a skill walked through them (Graft)
+SPELL_SLOT_WORDS = {
+    "action_select_spell_target": (
+        "the target(s) of the spell you are casting",
+        "the target(s) of {}, the ability you are using",
+    ),
+    "action_select_spell_slot_mode": ("how the spell resolves (its modes)", "how {} resolves (its choices)"),
+    "action_select_spell_slot_position": ("the point the spell is cast at", "the point {} is used at"),
+}
+
+
+def skill_source(prompt) -> str | None:
+    """S332 (F57): the skill a spell slot prompt is about, from the engine's prompt words ("Graft — which ally ..."):
+    the name before " — " when data/skill_taxonomy.json lists it as a skill and no spell card has that name; else
+    None."""
+    m = re.match(r"^\s*([^—]+?)\s+—\s", str(prompt or ""))
+    if not m:
+        return None
+    name = m.group(1).strip()
+    own_melee_skill_cost(name)  # loads the skill table
+    if not any(str(k).lower() == name.lower() for k in (_SKILL_TAX or {})):
+        return None
+    th = _lookup_module("threats")
+    c = (th._db().get(name) or {}) if th is not None else {}
+    if str(c.get("card_type")) in ("swift", "channel"):
+        return None
+    return name
 
 
 def card_skill_level(name: str, skill: str) -> int | None:
@@ -2283,12 +2616,18 @@ class Orders:
         self.swift_quiet: set = set()  # round 12c: cards to be asked about at quiet points (else they are passed)
         # (round, card) of every card a silent quiet-point pass left uncast (Core names each once a round: round 14)
         self.quiet_passed: set = set()
-        # round 18c (X1): (round, activating unit, cards, units) of each quiet point the guard woke the seat for
-        self.quiet_woken: set = set()
+        # round 18c (X1): the quiet points the guard woke the seat for. S332 fix round (B-WAKE-SET-CHANGE): (round,
+        # activating unit, cards) -> {unit at stake: (its loss so far when last asked, the decision id asked at)}
+        # (Orders.apply; S342 step 12 V2: the id keeps a decision applied again a wake)
+        self.quiet_woken: dict = {}
         # Griza run 4 (item 12): Core's check of damage with no attack roll that can defeat the seat's Seeker or a
         # relic carrier this round (d -> (units, text) or None); None: no such check
         self.quiet_risk = None
         self.quiet_risk_woken: dict = {}  # its key (round, unit, cards, units) -> the decision id it woke the seat at
+        # S342 (step 12 V6, r008p2: the Body Harvest window for one defeat came back 4 times after passes): (round,
+        # activating unit, card, trigger text) -> the decision id that asked the seat about that event (S344: the
+        # activation is part of the key)
+        self.trig_woken: dict = {}
         # S269: the Lua damage record's rows (their `seq`) already named with a quiet-point pass -> the decision id that
         # named them (the same decision applied again names them again; any other does not). Reset per game.
         self.hit_reported: dict = {}
@@ -2308,6 +2647,9 @@ class Orders:
         self.kinds: dict = {}
         self.units: dict = {}  # the last view's units (Core sets it): an activating unit's SEEKER / RELIC flags
         self.hand: dict = {}  # round 14: card (lower case) -> copies in the last view's hand (Core sets it)
+        self.echo = None  # S344 (review12 P4): the seat's echo in the last view (Core sets it; None: not known)
+        # S300 (planeval10 item 5): the last view's `opp` (its hand size, its Legacy): can the enemy still cast?
+        self.opp: dict = {}
         self.held: dict = {}  # round 14: decision id -> the guard's line (the order it held, and why)
 
     @staticmethod
@@ -2371,10 +2713,17 @@ class Orders:
                 "quiet_passed",
                 "never_noted",
                 "hand",
+                "echo",
+                "opp",
                 "held",
                 "quiet_woken",
                 "quiet_risk",
                 "quiet_risk_woken",
+                "trig_woken",
+                # S344 (review12 P2): which carrier hits were told survives an 'orders ...' call (the woken quiet
+                # point invites one), else the next pass names them again
+                "hit_reported",
+                "hit_max_seq",
             )
         }
         self.__init__()
@@ -2716,13 +3065,95 @@ class Orders:
     # S320 (triage8 M15, 002p1 R2: the default declined Lobotomy on an enemy with Counterattack and Riposte, and the
     # attacker took both retaliations): on your OWN unit's activation, these on an enemy it can attack matter too
     LOBOTOMY_TARGET_SKILLS = ("Counterattack", "Riposte", "Persist", "Distract")
+    # S300 (planeval10 item 5, g019p1: E4 Conclave Scholar's Empower Spell + Twin Flames finished Jonru at 5 hp after the
+    # default declined): the activating unit's abilities that make the spells its side plays this activation hit
+    # harder or come more often (card text: Empower Spell / Witchcraft "1 extra damage", Dual Spell "a second one",
+    # Spell Focus "costs 1 fewer echo", Soul Sacrifice "damage ... instead of spending echo"); Lobotomy removes them.
+    # S322 (review): Syphon, "Whenever you play a spell during this unit's activation, you may discard a card. If you do,
+    # reduce the cost of that spell by 2." -- a cast-cost reduction during the unit's activation, as Spell Focus
+    LOBOTOMY_SPELL_SKILLS = ("Empower Spell", "Witchcraft", "Dual Spell", "Spell Focus", "Soul Sacrifice", "Syphon")
+
+    def _enemy_can_cast(self) -> bool:
+        """S300 (item 5): may the enemy play a spell now, by the last view's public facts: cards in hand, or a Legacy
+        that plays spells from its discard (Runefold Acquisition). Unknown (no view yet, no hand size): True."""
+        op = getattr(self, "opp", None)
+        op = op if isinstance(op, dict) else {}
+        hs = op.get("hand_size")
+        if not isinstance(hs, int | float) or hs > 0:
+            return True
+        return "runefold" in str(op.get("legacy") or "").lower()
+
+    # S342 (step 12 V3): "nearby" is 1" rim to rim; with no base radii in the view, a generous centre-to-centre bound
+    PROTECTION_NEAR = 3.5
+    CAST_FROM_DISCARD = ("Reclaim Spell", "Spell Recall")
+
+    def _damage_spell_in_hand(self) -> bool:
+        """S342 (step 12 V3): a spell in this seat's hand whose printed text deals damage (card data; none: False).
+        S344 (review12 P4): the card data's text field is `ability_text` (data/card_database.json; `text` read only as
+        a fallback), and the spell counts only when the seat can pay its echo cost now (the last view's echo; unknown:
+        counted), so a hand of dear spells at low echo does not wake the seat."""
+        threats = _lookup_module("threats")
+        db = threats._db() if threats is not None and hasattr(threats, "_db") else {}
+        low = {str(k).lower(): c for k, c in (db or {}).items()}
+        echo = self.echo if _number(self.echo) else None
+        for name in self.hand or {}:
+            c = low.get(str(name).lower()) or {}
+            text = str(c.get("ability_text") or c.get("text") or "")
+            cost = c.get("echo_cost")
+            if echo is not None and _number(cost) and cost > echo:
+                continue
+            if c.get("card_type") in ("channel", "swift") and re.search(r"\bdeals? \d+", text, re.I):
+                return True
+        return False
+
+    def _protection_near(self, uid, can_attack: list, foes: list, skills_of) -> bool:
+        """S342 (step 12 V3): a live non-Seeker enemy with Protection stands nearby (PROTECTION_NEAR, centres) an enemy
+        in `can_attack`, or nearby any enemy while this seat can deal spell damage now (the activating unit casts from a
+        discard: CAST_FROM_DISCARD, or a damage spell is in hand)."""
+
+        def pos(u):
+            x, z = u.get("x"), u.get("z")
+            return (x, z) if _number(x) and _number(z) else None
+
+        holders = [u for u in foes if re.search(r"\bProtection\b", str(u.get("skills") or "")) and pos(u) is not None]
+        if not holders:
+            return False
+        live = [
+            u
+            for u in (self.units or {}).values()
+            # S344 (review12 P5): hp 0 is a defeated unit (a missing hp still counts as standing)
+            if isinstance(u, dict)
+            and u.get("mine") is False
+            and (u["hp"] if _number(u.get("hp")) else 1) > 0
+            and pos(u) is not None
+        ]
+        spells = bool(uid) and any(re.search(rf"\b{k}\b", skills_of(uid)) for k in self.CAST_FROM_DISCARD)
+        spells = spells or self._damage_spell_in_hand()
+        wanted = {str(x).upper() for x in can_attack}
+        for t in live:
+            if not (str(t.get("id")).upper() in wanted or spells):
+                continue
+            for h in holders:
+                if h.get("id") == t.get("id"):
+                    continue
+                d = math.dist(pos(h), pos(t))
+                if _number(h.get("base_r")) and _number(t.get("base_r")):
+                    # the view's base radii: "nearby" as the engine reads it, 1" rim to rim (a hair over for rounding)
+                    if d - h["base_r"] - t["base_r"] <= 1.05:
+                        return True
+                elif d <= self.PROTECTION_NEAR:
+                    return True
+        return False
 
     def _lobotomy_default(self, d: dict):
         """S294 (info faults, group 11: an activation-start window with Lobotomy castable woke the pilot at almost every
         activation, own and enemy, and broke running plans): with no order naming Lobotomy, a window that offers only
         Lobotomy is declined unless it could matter this activation -- the activating ENEMY can attack something (its
-        `can_attack` list; no list: you are woken) or holds one of LOBOTOMY_SKILLS; on your OWN unit's activation, an
-        enemy it can attack holds one. Said once per game. Any 'swift lobotomy ...' order replaces this default."""
+        `can_attack` list; no list: you are woken) or holds one of LOBOTOMY_SKILLS, or (S300, item 5) a non-Seeker holds
+        one of LOBOTOMY_SPELL_SKILLS while its side can cast (_enemy_can_cast), or damage with no attack roll can defeat
+        your Seeker or a relic carrier this round (`quiet_risk`; a check that raises wakes you too); on your OWN unit's
+        activation, an enemy it can attack holds one. Said once per game. Any 'swift lobotomy ...' order replaces this
+        default."""
         if self.decline_swifts or self.trigger_kind(d) != "activation":
             return None
         cards = {str(o.get("card") or "").lower() for o in d.get("options") or [] if o.get("kind") == "swift"}
@@ -2751,6 +3182,7 @@ class Orders:
             sk = skills_of(code)
             return any(re.search(rf"\b{k}\b", sk) for k in self.LOBOTOMY_SKILLS)
 
+        seeker = False
         if own:
             if isinstance(ca, list) and any(
                 has_key_skill(x) or any(re.search(rf"\b{k}\b", skills_of(x)) for k in self.LOBOTOMY_TARGET_SKILLS)
@@ -2768,22 +3200,69 @@ class Orders:
                 return None
             if uid and re.search(r"\bGraft\b", skills_of(uid)) and any(has_key_skill(u.get("id")) for u in foes):
                 return None
+            # S342 (step 12 V3, r011p1: declined while E5's Protection stood beside E1, the target of the coming
+            # Reclaim Spell Discharge): Protection sits on the ABSORBER ("this unit may absorb damage that would be
+            # dealt to a nearby ally"), so a non-Seeker Protection holder nearby an enemy this unit can attack, or
+            # nearby any enemy while a damage spell can be cast (the unit's Reclaim Spell / Spell Recall, a damage
+            # spell in hand), matters too
+            if self._protection_near(uid, ca if isinstance(ca, list) else [], foes, skills_of):
+                return None
         else:
             if not isinstance(ca, list) or ca or (uid and has_key_skill(uid)):
                 return None
+            # S300 (item 5): a spell ability Lobotomy can strip (a non-Seeker's) while its side can still cast
+            seeker = bool(flags.get("seeker")) or bool((self.units.get(str(uid).upper()) or {}).get("seeker"))
+            if (
+                uid
+                and not seeker
+                and any(re.search(rf"\b{k}\b", skills_of(uid)) for k in self.LOBOTOMY_SPELL_SKILLS)
+                and self._enemy_can_cast()
+            ):
+                return None
+            # S300 (item 5): damage with no attack roll (a spell, an ability) can defeat your Seeker or a relic
+            # carrier this round (the quiet-point check, Core._quiet_no_roll): never declined for you; a check that
+            # cannot answer asks too
+            if callable(self.quiet_risk):
+                try:
+                    risk = self.quiet_risk(d)
+                except Exception:  # noqa: BLE001 (unsure: ask rather than decline)
+                    return None
+                if risk:
+                    # S322 (review): the wake says why. Lobotomy (card text: "choose a non-Seeker enemy. That enemy
+                    # loses all abilities until the end of the activation") cannot strip a Seeker's own abilities
+                    why = (
+                        str(risk[1])
+                        if isinstance(risk, tuple | list) and len(risk) > 1
+                        else "damage with no attack roll can defeat your Seeker or a relic carrier this round"
+                    )
+                    self.held[d.get("id")] = (
+                        f"LOBOTOMY: {why}. Lobotomy on a non-Seeker spell source may stop it (it cannot strip a "
+                        "Seeker's abilities). No order of yours covers this window: answer it ('orders swift lobotomy "
+                        "never' declines such windows)"
+                    )
+                    return None
         o = self._opt(d, "decline")
         if not o:
             return None
         note = f"declined Lobotomy as {uid or 'a unit'} activates" + (
             " (your own unit; no enemy it can attack has "
             + ", ".join(self.LOBOTOMY_SKILLS + self.LOBOTOMY_TARGET_SKILLS)
-            + "; no refreshed enemy has Overwatch)"
+            + "; no refreshed enemy has Overwatch; no enemy with Protection stands nearby one it can attack or damage "
+            "with a spell)"
             if own
-            else " (it can attack nothing and has none of " + ", ".join(self.LOBOTOMY_SKILLS) + ")"
+            else " (it can attack nothing and has none of "
+            + ", ".join(self.LOBOTOMY_SKILLS)
+            + (
+                # S332 (F49, r011p1): the spell-ability check skips a Seeker, as Lobotomy chooses "a non-Seeker enemy"
+                "; a Seeker: Lobotomy chooses a non-Seeker enemy, so it cannot take this unit's abilities"
+                if seeker
+                else "; no spell ability of " + ", ".join(self.LOBOTOMY_SPELL_SKILLS) + " while its side can cast"
+            )
+            + "; no no-roll damage can defeat your Seeker or a carrier)"
         )
         if not getattr(self, "lobotomy_noted", False):
             self.lobotomy_noted = True
-            note += " [default: Lobotomy at an activation start wakes you only when it could matter; any 'swift lobotomy ...' order replaces this]"
+            note += " [default: Lobotomy at an activation start wakes you only when it could matter; any 'orders swift lobotomy ...' replaces this]"
         return o["code"], note
 
     def _never_note(self, d: dict, cards) -> str:
@@ -2797,11 +3276,11 @@ class Orders:
             # Griza run 4 (item 14, l4p s18): a card whose only window is an attack's declaration (Rush of Salvation)
             # never opens at an activation start
             return (
-                f" ['swift {hit[0]} never' declines it at every window it opens in (it opens only as an opponent "
+                f" ['orders swift {hit[0]} never' declines it at every window it opens in (it opens only as an opponent "
                 "declares an attack or its target); 'vs ...' narrows it]"
             )
         return (
-            f" ['swift {hit[0]} never' declines it at every window, activation starts included; 'swift <card> when "
+            f" ['orders swift {hit[0]} never' declines it at every window, activation starts included; 'orders swift <card> when "
             "... activates' or 'vs ...' narrow it]"
         )
 
@@ -2833,6 +3312,9 @@ class Orders:
         out = [ln for k in keys for ln in self.kinds.get(k, [])]
         return " | ".join(f"'{x}'" for x in out) or "your orders"
 
+    # the Lua AB.spell_exposure line's lethal part ("...; LETHAL on M2 (hp 3)")
+    SPELL_LETHAL = "; LETHAL on "
+
     def _stake_facts(self, d: dict, st: dict, at_start: bool = False) -> str | None:
         """Round 14 (the guard): what is at stake for the seat in this window, as facts, or None: its relic carrier or
         Seeker hit / targeted (the stakes on its own unit), a lethal hit on its unit, or at an activation start the
@@ -2846,11 +3328,30 @@ class Orders:
                 for k, w in (("can_attack_carrier", "a relic carrier"), ("can_attack_seeker", "the Seeker"))
                 if fl.get(k)
             ]
-            if not bits:
-                return None
-            return (
-                f"{uid or 'the unit activating'} can attack {' and '.join(bits)} of yours this activation (reach check)"
-            )
+            out = []
+            if bits:
+                out.append(
+                    f"{uid or 'the unit activating'} can attack {' and '.join(bits)} of yours this activation (reach "
+                    "check)"
+                )
+            if fl.get("spell_lethal"):
+                # S332 fix round (D3, F7b, r006p1: a window declined while the activating side held a lethal Runefold
+                # Discharge): the Lua `spell_lethal` (AB.spell_exposure: a damage spell its side can cast now
+                # defeats a unit of yours), with the spell lines that say so
+                lines = [str(x) for x in fl.get("spells") or [] if self.SPELL_LETHAL in str(x)]
+                out.append(
+                    "a damage spell its side can cast now is LETHAL"
+                    + (
+                        ": "
+                        + " | ".join(
+                            f"{ln.split(' (', 1)[0]}: LETHAL on {ln.split(self.SPELL_LETHAL, 1)[1].split('; ', 1)[0]}"
+                            for ln in lines
+                        )
+                        if lines
+                        else ""
+                    )
+                )
+            return "; ".join(out) or None
         if not st or st.get("mine", True) is False:
             return None
         u = st.get("unit") or "your unit"
@@ -2952,6 +3453,32 @@ class Orders:
             )
         return ""
 
+    @staticmethod
+    def _quiet_hurt(qg: dict) -> list[str]:
+        """S332 (F2b): the units of the Lua `quiet_guard.unit_state` that lost health this activation (`lost` above 0)
+        or that the activating enemy likely kills (`why` holds "likely_kill"), each as "M2 (hp 3) lost 9 this
+        activation" / "M3 (hp 2) likely killed: kill 100%"; [] when none (or an older game side sends no rows)."""
+        out = []
+        for s in qg.get("unit_state") or []:
+            if not isinstance(s, dict) or not s.get("unit"):
+                continue
+            bits = []
+            if _number(s.get("lost")) and s["lost"] > 0:
+                bits.append(f"lost {_num(s['lost'])} this activation")
+            if "likely_kill" in (s.get("why") or []):
+                bits.append("likely killed" + (f": kill {_num(s['kill'])}%" if _number(s.get("kill")) else ""))
+            if bits:
+                hp = f" (hp {_num(s['hp'])})" if _number(s.get("hp")) else ""
+                out.append(f"{s['unit']}{hp} " + ", ".join(bits))
+        return out
+
+    def _shown(self, d: dict):
+        """S342 (step 12 A11, r005p2: a quiet point the seat answered itself showed it the carrier's hits; the next
+        auto-pass named the same hits as its reason): a quiet point shown to the seat marks this round's carrier-hit
+        rows as told (Core reads them at the decision the seat sees). Returns None (the seat is woken)."""
+        self._carrier_hits(d)
+        return None
+
     def _carrier_hits(self, d: dict) -> str:
         """S269: the Lua side's `carriers_hit` rows (AB.quiet_carriers_hit: { seq, unit, amount, source }, a pure read
         of this round's hits) not named yet, as "M3 lost 3 hp (an attack by E2)"; each row is named at one decision
@@ -3008,11 +3535,31 @@ class Orders:
             # names it
             sw = [o for o in d.get("options") or [] if o.get("kind") == "swift"]
             cards = {str(o.get("card") or "") for o in sw}
+            # S332 fix round (D2, F2c undone): the seat's own activation-start swift step wakes the seat for this order
+            # too. The engine raises it for the active seat ONLY when an activation-start effect is about to resolve
+            # (spells_swift.lua offer_activation_start_swifts: Hazardous, Decaying, Regeneration, Noxious Fumes, a
+            # legacy), so it is the one cast before that effect; the decision names no effect, so a harmful one cannot
+            # be told from a heal, and a real window is never thrown away (r000p2's repeated wakes were such steps)
             if any(c.lower() in self.swift_quiet for c in cards):
-                return None
+                return self._shown(d)
             trig = {str(o.get("card") or "") for o in sw if swift_trigger(o, d)}
-            if any(c.lower() not in self.swift_never for c in trig):
-                return None
+            # S342 (step 12 V6, r008p2: the TRIGGERED Body Harvest window came back 4 times in one enemy activation for
+            # the same defeat): a card's event asks once an activation; the same decision applied again asks again,
+            # another event (another defeat) asks too. S344 (review12 P1): the trigger texts do not name the event (the
+            # discard / channel kinds are fixed words, a defeat names only the card and its cost), so the activation
+            # (the decision's activating unit, else the guard's) is part of the key: the same event in another
+            # activation of the round asks again
+            did = d.get("id")
+            qg0 = d.get("quiet_guard") if isinstance(d.get("quiet_guard"), dict) else {}
+            act = str(d.get("unit") or qg0.get("act") or "")
+            asked_trig = set()
+            for o in sw:
+                c, why = str(o.get("card") or ""), swift_trigger(o, d)
+                if not why or c.lower() in self.swift_never:
+                    continue
+                if self.trig_woken.setdefault((d.get("round"), act, c.lower(), why), did) == did:
+                    return self._shown(d)
+                asked_trig.add(c)
             # round 18c (review16d X1, SEVERE): the Lua `quiet_guard` (this window's stake: a Seeker, relic carrier,
             # one-defeat unit or sole denier the activating enemy, or an enemy still to act, has a 10% kill chance on;
             # S281: a Seeker or carrier hit this enemy activation, or at half health or less and attackable) wakes the
@@ -3020,6 +3567,9 @@ class Orders:
             # never', 'decline swifts') still passes, except the guard's carrier / Seeker rule (an order ending in '!'
             # passes)
             qg = d.get("quiet_guard") if isinstance(d.get("quiet_guard"), dict) else None
+            # S332 (F2b): a unit at stake that lost health this activation, or that the activating enemy likely kills
+            # (the Lua `quiet_guard.unit_state`): a pass in that state is never silent
+            hurt = self._quiet_hurt(qg) if qg and qg.get("units") else []
             if qg and qg.get("units"):
                 open_cards = sorted(
                     c for c in cards if c and c.lower() not in self.swift_never and not self.decline_swifts
@@ -3027,17 +3577,38 @@ class Orders:
                 if not open_cards:
                     keys = self._swift_keys(c.lower() for c in cards)
                     if qg.get("carrier_seeker") and self._held_by(d, keys, str(qg.get("text") or "a quiet point")):
-                        return None
+                        return self._shown(d)
                 else:
-                    k = (d.get("round"), qg.get("act"), tuple(open_cards), tuple(sorted(str(u) for u in qg["units"])))
-                    if k not in self.quiet_woken:
-                        self.quiet_woken.add(k)
+                    # S332 (F2a, r011p1: passed once, then the Seeker carrier lost 9 more hp in the same activation
+                    # with no second ask): the health each unit lost this activation is kept (its hp when the game
+                    # side sends no `lost`), so a new loss asks again. Fix round (B-WAKE-SET-CHANGE): only something
+                    # NEW asks again, a unit not at stake before in this activation or more health lost; a unit
+                    # leaving the stake (its kill chance dropped, or it was defeated) is nothing new
+                    seen = self.quiet_woken.setdefault((d.get("round"), qg.get("act"), tuple(open_cards)), {})
+                    rows = {
+                        str(s.get("unit")): s
+                        for s in qg.get("unit_state") or []
+                        if isinstance(s, dict) and s.get("unit")
+                    }
+                    now = {}
+                    for u in [str(x) for x in qg["units"]]:
+                        s = rows.get(u) or {}
+                        # the loss so far: `lost`, or minus the hp (a lower hp is more lost); 0 with neither
+                        now[u] = s["lost"] if _number(s.get("lost")) else -s["hp"] if _number(s.get("hp")) else 0
+                    # S342 (step 12 V2, r009p2: the same decision evaluated twice found nothing new the second time
+                    # and passed "asked already" though the seat had never seen it): each unit keeps the decision id
+                    # that asked about it, and that decision applied again is still new (as the no-roll path below)
+                    did = d.get("id")
+                    new = [u for u, v in now.items() if u not in seen or v > seen[u][0] or seen[u][1] == did]
+                    for u in new:
+                        seen[u] = (now[u], did)
+                    if new:
                         self.held[d.get("id")] = (
                             f"QUIET POINT: {qg.get('text')}. No order of yours covers this window: answer it ('pass' "
-                            "passes; asked once per activation for these units; 'swift <card> never' passes such "
-                            "windows)"
+                            "passes; asked again when one of these units loses health or another unit is at stake; "
+                            "'orders swift <card> never' passes such windows)"
                         )
-                        return None
+                        return self._shown(d)
             # Griza run 4 (item 12, b4p s18 L97: Somber Surrender passed while the carrier stood at 2 and the enemy
             # held Liastrum Discharge, which then defeated it): damage with no attack roll the public facts show able to
             # defeat the Seeker or a relic carrier this round wakes the seat too, once an activation per card and units
@@ -3049,10 +3620,10 @@ class Orders:
                 if self.quiet_risk_woken.setdefault(k, d.get("id")) == d.get("id"):
                     self.held[d.get("id")] = (
                         f"QUIET POINT: {', '.join(open_cards)} castable now; {risk[1]}. No order of yours covers this "
-                        "window: answer it ('pass' passes; asked once per activation for these units; 'swift <card> "
-                        "never' passes such windows)"
+                        "window: answer it ('pass' passes; asked once per activation for these units; 'orders swift "
+                        "<card> never' passes such windows)"
                     )
-                    return None
+                    return self._shown(d)
             o = self._opt(d, "pass") or next(
                 (x for x in d.get("options") or [] if str(x.get("label")).lower() == "pass"), None
             )
@@ -3060,17 +3631,38 @@ class Orders:
                 return None
             self.quiet_passed |= {(d.get("round"), c) for c in cards if c}
             if trig:
-                keys = self._swift_keys(c.lower() for c in trig)
-                return o[
-                    "code"
-                ], f"passed {', '.join(sorted(trig))} at a quiet point after its event ({self._order_text(keys)})"
+                keys = self._swift_keys(c.lower() for c in trig - asked_trig)
+                why = (
+                    "you were asked at this event already"
+                    if asked_trig and not trig - asked_trig
+                    else self._order_text(keys)
+                    + ("; asked at this event already: " + ", ".join(sorted(asked_trig)) if asked_trig else "")
+                )
+                return o["code"], f"passed {', '.join(sorted(trig))} at a quiet point after its event ({why})"
             hit = self._carrier_hits(d)
+            if hurt:
+                # S332 (F2b, r008p2 / r010p1: Experiment 2 died at quiet points "passed for you" with Chimer Improvement
+                # in hand): a unit at stake losing health, or likely killed, is said with the pass
+                names = ", ".join(sorted(c for c in cards if c))
+                ot = self._order_text(self._swift_keys(c.lower() for c in cards))
+                why = (
+                    "asked already for this state this activation"
+                    if open_cards
+                    else ("your orders pass it" if ot == "your orders" else f"{ot} passes it")
+                )
+                return o["code"], (
+                    f"passed a quiet point while {'; '.join(hurt)} ({names} castable then; {why})"
+                    + (f"; carrier damage since the last one: {hit}" if hit else "")
+                )
             if hit:
                 # S267 (J): the seat's relic carrier was damaged since the last quiet point named it: said with the pass
                 names = ", ".join(sorted(c for c in cards if c))
+                # S342 (step 12 A11 / V11: old hits already shown, and hits summed across activations, read as new): the
+                # rows are this round's since the last quiet point shown to you or passed with this note
                 return o["code"], (
-                    f"passed a quiet point after your carrier was damaged: {hit} "
-                    f"({names} castable then; 'swift <card> at quiet points' asks you there)"
+                    f"passed a quiet point after your carrier was damaged: {hit} (this round, since the last quiet "
+                    f"point you saw or that named it; {names} castable then; 'orders swift <card> at quiet points' asks you "
+                    "there)"
                 )
             return o["code"], None
         if st.get("decides"):
@@ -3468,6 +4060,9 @@ class Core:
         self._plan_sent = False  # a step of the running plan was sent (the last view's echo / hand may be stale)
         self.units_now: dict = {}  # unit id -> its entry in the last view
         self.hand_costs: list = []  # (card, cost) of the seat's hand in the last view
+        # S342 (G0-15): the Relentless Surge default's note was given; S344 (review12 P3): set here, so a new game
+        # (_new_game re-runs this) says it again
+        self.surge_noted = False
         self.end_all_round = None  # round 10: the round an 'end all' was sent in and has not finished (it goes on)
         self.end_all_force = False
         self.end_all_except: set = set()  # round 14: the units an 'end all except M1' leaves (kept while it goes on)
@@ -3645,6 +4240,18 @@ class Core:
         # S323: the seat's own deck guide switch (set_seat_switches with --guide-seat; None: the host's switch,
         # tuned_guides_on)
         self.guide_switch: bool | None = None
+        # the seat's own community mode (set_seat_switches with --community-seat: "general", "seeker" or "off"; None:
+        # the host's, community_mode)
+        self.community_switch: str | None = None
+        # S302: the community deck list the seat plays (set_seat_switches with --deck-seat: {"seeker", "name", "cards",
+        # "source"}); None: its Seeker's box deck
+        self.deck_switch: dict | None = None
+        # Step 12: the trail-only cond_log row at each decision (two_seats.apply_seat_switches turns it on for BOTH seats
+        # of a game where a seat has the `plan` community mode); it changes no reply. The decision last logged, and the
+        # effect tags it read (their lists' key)
+        self.community_cond_log = False
+        self._cond_logged = None
+        self._cond_eff: tuple | None = None
         self.plan_parts = plan_parts()
         self.plan = None
         self._ensure_plan()
@@ -3711,6 +4318,9 @@ class Core:
         "lookups_switch",
         "sheet_on",
         "guide_switch",
+        "community_switch",
+        "deck_switch",
+        "community_cond_log",
         "game_dir",
     )
 
@@ -3762,7 +4372,13 @@ class Core:
         self.notes_state = fresh_notes_state()
 
     def set_seat_switches(
-        self, plan: bool, lessons: bool, lookups: bool | None = None, guide: bool | None = None
+        self,
+        plan: bool,
+        lessons: bool,
+        lookups: bool | None = None,
+        guide: bool | None = None,
+        community: str | bool | None = None,
+        deck: dict | bool | None = None,
     ) -> None:
         """This seat's own game plan and lessons switches (a two-agent host with --game-plan-seat / --lessons-seat;
         docs/dev/agent_game_plan.md, "Per-seat switches"), set before its first decision: a seat with both off reads
@@ -3771,11 +4387,17 @@ class Core:
         no sheet, no lookups' start line or pointer, no lookups' handbook section (cli.check_request refuses `threats`
         / `combos` for it). S323: `guide` (--guide-seat; None: unchanged, the host's switch) is the seat's tuned deck
         guide (True: its handbook and the plan's copy check read DECKS_TUNED.md's section for its Seeker when there is
-        one; False: the released DECKS.md)."""
+        one; False: the released DECKS.md). `community` (--community-seat; None: unchanged, the host's mode) is the
+        seat's community mode: "general", "seeker" or "plan", anything else "off". S302: `deck` (--deck-seat; None: unchanged)
+        is the community deck list the seat plays (two_seats.community_list's dict); False: its box deck."""
         self.plan_switch, self.lessons_switch = bool(plan), bool(lessons)
         self.seat_switched = True
         if guide is not None:
             self.guide_switch = bool(guide)
+        if community is not None:
+            self.community_switch = _community_of(community) or "off"
+        if deck is not None:
+            self.deck_switch = dict(deck) if isinstance(deck, dict) and deck else None
         if lookups is not None:
             self.lookups_switch = bool(lookups)
             self.lookups = bool(lookups)
@@ -3819,8 +4441,9 @@ class Core:
         self.plan = None
         self._ensure_plan()  # a new game, a new plan (the switch as the session had it)
         self.orders.quiet_passed = set()
-        self.orders.quiet_woken = set()
+        self.orders.quiet_woken = {}
         self.orders.quiet_risk_woken = {}
+        self.orders.trig_woken = {}
         self.orders.hit_reported = {}  # S269: the damage rows named belong to the old game
         self.orders.hit_max_seq = 0
 
@@ -3996,6 +4619,8 @@ class Core:
                 return o["code"], f"{ty}: {o.get('label')} (its one real answer" + (f": {why}" if why else "") + ")"
         if not opts or d.get("stakes"):
             return None
+        if ty == "relentless_surge":
+            return self._surge_default(d)
         ctx = d.get("context") if isinstance(d.get("context"), dict) else {}
         if ty == "concurrent_trigger_order" and (d.get("immaterial") or ctx.get("immaterial")):
             labs = ", ".join(str(o.get("label")) for o in opts)
@@ -4038,6 +4663,64 @@ class Core:
             ], f"claim order: {who} a claim at this end phase, so the order changes nothing ({o['label']})"
         return None
 
+    # S344 (review12 P3): only the Lua INFO's whole "nothing" sentence (AB.CHOICE_INFO.relentless_surge's first form);
+    # its second form ("... with the 3\" move alone; with its AP after the move it can attack ...") opens an attack
+    SURGE_NOTHING = re.compile(
+        r'^RELENTLESS SURGE: no enemy ([ME]\d+) cannot attack now comes into its reach with the 3" move, nor by a '
+        r"charge or a move and an attack after it\s*$"
+    )
+    # Consume Carcass: "If a unit card entered a discard pile during this activation, this card gains Quicken."
+    SURGE_DISCARD_FEEDS = ("Consume Carcass",)
+
+    def _surge_discard_feeds(self, d: dict) -> bool:
+        """S344 (review12 P3): a discard the Surge offers has a value of its own: a unit card it discards gives a card
+        in hand (SURGE_DISCARD_FEEDS) Quicken this activation (FULL.relentless_surge says so). Card data or hand
+        unknown: False."""
+        hand = {str(k).lower() for k in (getattr(self.orders, "hand", None) or {})}
+        if not any(c.lower() in hand for c in self.SURGE_DISCARD_FEEDS):
+            return False
+        types = getattr(self, "hand_types", None) or {}
+        for o in d.get("options") or []:
+            card = str(o.get("card") or "")
+            if o.get("kind") == "discard" and card and str(types.get(card.lower()) or "").lower() == "unit":
+                return True
+        return False
+
+    def _surge_default(self, d: dict):
+        """S342 (step 12 G0-15, r001p1: Relentless Surge woke the seat 11 times with nothing to do): with no
+        'legacy relentless_surge ...' order (Orders answers first), the prompt is declined when its INFO says the 3"
+        move brings no enemy into the unit's reach, nor a charge or a move and an attack after it (S344: the whole
+        sentence, never the "alone" form with its tail), no husk lists the unit as claiming with Relentless Surge (the
+        view's `could_with`), the unit's EXPOSURE this round is under the stop bar (nothing to escape), and (S344) no
+        unit card it would discard gives Consume Carcass in hand its Quicken. Said once a game; (code, note) or None
+        (the agent decides)."""
+        if d.get("unit_mine") is False:
+            return None
+        m = self.SURGE_NOTHING.match(str(d.get("info") or ""))
+        uid = str(d.get("unit") or (m.group(1) if m else ""))
+        if not m or not uid or m.group(1) != uid:
+            return None
+        v = self.view_now if isinstance(getattr(self, "view_now", None), dict) else {}
+        for h in v.get("husks") or []:
+            for w in (h.get("could_with") or []) if isinstance(h, dict) else []:
+                if str(w).startswith(uid + " with") and "Relentless Surge" in str(w):
+                    return None
+        if _max_kill((getattr(self, "last", None) or {}).get("xp:" + uid) or "") >= EXPOSURE_STOP_KILL:
+            return None
+        if self._surge_discard_feeds(d):
+            return None
+        o = Orders._opt(d, "decline")
+        if not o:
+            return None
+        if getattr(self, "surge_noted", False):
+            return o["code"], None
+        self.surge_noted = True
+        return o["code"], (
+            f'declined Relentless Surge as {uid} activates: its 3" move brings no enemy into reach, no husk into claim '
+            "range, and its EXPOSURE this round is under 10% [default, said once a game: such a prompt is declined "
+            "for you; 'legacy relentless_surge always' or 'never' replaces it]"
+        )
+
     def _pull(self, timeout_s: float) -> dict:
         """The next decision for the agent, routine ones answered meanwhile."""
         t0 = time.monotonic()
@@ -4066,6 +4749,10 @@ class Core:
                 self.trail("auto", {"type": d.get("type"), "code": code, "order": by_order and by_order[1]}, "")
                 self.stats["auto_answers"] += 1
                 self.auto_by_type[d.get("type")] = self.auto_by_type.get(d.get("type"), 0) + 1
+                if d.get("type") == "deploy_equip_select" and not by_order:
+                    note = self._no_bearer_note(d)
+                    if note:
+                        self.events.append(note)
                 if d.get("type") == "action_select_unit" and not by_order:
                     # round 16 (review13a E5: Revalis was activated for the seat and died to its own Decaying, with
                     # no line that it had been activated): the forced pick is said, with the row's own facts
@@ -4093,6 +4780,26 @@ class Core:
                     return {"status": "waiting"}
                 continue
             return d
+
+    def _no_bearer_note(self, d: dict) -> str | None:
+        """S342 (step 12 G0-20, r000p2: the R6 deploy skipped Liastrum Mindcage in hand with no word): the item step
+        answered for the seat with its one option `done` while the last view's hand holds items: said, with the rule
+        (an item goes on a unit deployed now or an unengaged one), as the engine offered no bearer."""
+        opts = d.get("options") or []
+        if len(opts) != 1 or str(opts[0].get("kind") or opts[0].get("label") or "").lower() != "done":
+            return None
+        v = self.view_now if isinstance(getattr(self, "view_now", None), dict) else {}
+        items = [
+            str(c.get("card"))
+            for c in (v.get("me") or {}).get("hand") or []
+            if isinstance(c, dict) and str(c.get("type") or "").lower() in ("item", "attachment") and c.get("card")
+        ]
+        if not items:
+            return None
+        return (
+            f"(deploy items: {', '.join(dict.fromkeys(items))} in hand, but the item step offered no bearer, so it "
+            "ended for you: an item goes on a unit deployed now or an unengaged one, and none was there)"
+        )
 
     def _released(self) -> bool:
         """LD3-2 (b): a newer call of this seat released this call's waits (session.Session.interrupt)."""
@@ -4262,7 +4969,56 @@ class Core:
                 pub.append(p)
             if pub:
                 out.append(f"{head}: {', '.join(pub)}" if head else pub[0])
-        return self._rolled_damage([_runefold_step(WALK_MARK.sub("", x)) if isinstance(x, str) else x for x in out])
+        return self._rolled_damage(
+            self._exprop_lines([_runefold_step(WALK_MARK.sub("", x)) if isinstance(x, str) else x for x in out])
+        )
+
+    EXPROP_CANCEL = re.compile(r"^\[Expropriate\] (.+?) banishes .+?: (.+?) is cancelled\.?\s*$")
+    EXPROP_CAST = re.compile(r"^\[(?:spell|swift)\] (.+?) casts (.+?)(?: \((?:channel|swift)[^()]*\)| on .*)?\s*$")
+    # (step 12 fix round 3, VERIFY12 P11: the replay ANSWER is named on the Lua side on both paths, the console's
+    # AB.opp_answer_text and the mod journal's answer_words, "Expropriate: plays <card> ..."; no bare "replay" answer
+    # line reaches core any more, so core no longer rewrites one)
+    # the engine's own line for the replay (lua/effects/jonru_spells.lua), which the console now gives the other seat
+    EXPROP_PLAYS = re.compile(r"^\[Expropriate\] (.+?) plays (.+?) without spending echo")
+
+    def _exprop_lines(self, lines: list) -> list:
+        """S342 (step 12 V4 / R9, r008p1: Expropriate cancelled the seat's Twin Flames and its caster replayed it on the
+        seat's units; this seat read only "[spell] Blue (enemy) casts Twin Flames" and a bare "[OPP] ability_choice ->
+        replay", took it for Reclaim Spell and stored a false lesson): the engine's "[Expropriate] ... plays X without
+        spending echo." line reaches the replaying seat only (the console harness keeps a cast walk's engine lines
+        with its seat, scripts/play_console/helpers.lua privatize), so the replay's cast line after an Expropriate
+        cancel of the same card by the same side, says what it is. Kept across replies. The replay answer is named on
+        the Lua side (AB.opp_answer_text, answer_words) and left as it is here.
+        S344 (review12 P11, one owner per path): a cast line is tagged only when the engine's own "[Expropriate] <side>
+        plays <card> without spending echo" line is not among the lines (this reply or earlier, since the cancel), so
+        the seat reads the replay once."""
+        said = self.__dict__.setdefault("_exprop_said", set())
+        for x in lines:
+            mp = self.EXPROP_PLAYS.match(x) if isinstance(x, str) else None
+            if mp:
+                said.add((mp.group(1).strip(), mp.group(2).strip().lower()))
+        out = []
+        for x in lines:
+            if not isinstance(x, str):
+                out.append(x)
+                continue
+            m = self.EXPROP_CANCEL.match(x)
+            if m:
+                self._exprop_pending = (m.group(1).strip(), m.group(2).strip())
+                out.append(x)
+                continue
+            pend = getattr(self, "_exprop_pending", None)
+            mc = self.EXPROP_CAST.match(x)
+            if mc and pend:
+                if mc.group(1).strip() == pend[0] and mc.group(2).strip().lower() == pend[1].lower():
+                    self._exprop_pending = None
+                    if "without spending echo" not in x and (pend[0], pend[1].lower()) not in said:
+                        x += f" (Expropriate's replay of the cancelled {pend[1]}: played free, no echo spent)"
+                    said.discard((pend[0], pend[1].lower()))
+                elif mc.group(1).strip() == pend[0]:
+                    self._exprop_pending = None
+            out.append(x)
+        return out
 
     ROLL_DAMAGE = re.compile(
         r"^(.*?(?:\bvs|\bfree-hits) (.+?)(?: \([^()]*\))? — d20=.*?(?:→|->) (\w+)), damage=(\d+)(.*)$"
@@ -4297,6 +5053,11 @@ class Core:
                 md = self.DAMAGE_LINE_CARD.match(x) if isinstance(x, str) else None
                 if md:
                     seen[md.group(1).strip().lower()] = seen.get(md.group(1).strip().lower(), 0) + int(md.group(2))
+                    # S342 (step 12 A1): and by the unit's code, as this seat names it (two units may share a card)
+                    mc = self.DAMAGE_LINE_CODE.match(x)
+                    if mc:
+                        by_code = self.__dict__.setdefault("_dmg_code", {})
+                        by_code[mc.group(1)] = by_code.get(mc.group(1), 0) + int(mc.group(2))
                 mh = self.HEAL_LINE_CARD.match(x) if isinstance(x, str) else None
                 if mh:
                     k = mh.group(1).strip().lower()
@@ -4370,6 +5131,7 @@ class Core:
     # the engine's rider line after a roll ("Rogarth, the Breaker's Devastate adds 2 damage to the attack.")
     RIDER_LINE = re.compile(r"^.+?'s [\w' -]+? adds (\d+) damage to the attack\b")
     DAMAGE_LINE_CARD = re.compile(r"^\[damage\] [ME]\d+ \(([^()]*)\) lost (\d+) health\b")
+    DAMAGE_LINE_CODE = re.compile(r"^\[damage\] ([ME]\d+) \([^()]*\) lost (\d+) health\b")
     # bridge.lua's Combat.recover_health hook: "[heal] M1 (<card>) 3 -> 6 (healed 3, ...)"
     HEAL_LINE_CARD = re.compile(r"^\[heal\] [ME]\d+ \(([^()]*)\) \d+ -> \d+ \(healed (\d+)\b")
     # a printed condition on a Resistance an attachment grants (Helm of Wrath: "Resistance 2 skill is active only when
@@ -4528,6 +5290,11 @@ class Core:
             return out
 
         need = me.get("need") or op.get("need") or 2
+        # S342 (step 12 V13, r009p1: "(2/Refresh)" for both seats while the enemy's Feverish Study draws 3): each seat's
+        # own rate when the two differ
+        mn, on = me.get("need"), op.get("need")
+        rate = f"you {_num(mn)}/Refresh, enemy {_num(on)}/Refresh" if _number(mn) and _number(on) and mn != on else None
+        rate = rate or f"{need}/Refresh"
         first, rnd = ck.get("first_short"), v.get("round") or 0
         m = (v.get("me") or {}).get("mastery") or 0
         o = (v.get("opp") or {}).get("mastery") or 0
@@ -4545,10 +5312,9 @@ class Core:
                 return n
 
             return (
-                f"DECK CLOCK ({need}/Refresh): you {count(me)} | enemy {count(op)}; no deck end within {DECK_END_NEAR} "
-                "rounds"
+                f"DECK CLOCK ({rate}): you {count(me)} | enemy {count(op)}; no deck end within {DECK_END_NEAR} rounds"
             )
-        s = f"DECK CLOCK ({need}/Refresh, no extra draws counted): you {side(me)} | enemy {side(op)}"
+        s = f"DECK CLOCK ({rate}, no extra draws counted): you {side(me)} | enemy {side(op)}"
         # who comes up short first, in the words the strategy layer's last_round_claims line repeats
         ft = self._clock_first_text(ck, m, o)
         if ft:
@@ -4667,7 +5433,7 @@ class Core:
 
     # ------------------------------------------------------------------ rendering
     @staticmethod
-    def _gains_line(gains, husks, active=None) -> str | None:
+    def _gains_line(gains, husks, active=None, carriers=None) -> str | None:
         """S174 (anti-stall): the GAINS line: per own unit that can still attack this round, the Lua side's AB.gains
         entry (that unit alone on its best target: the plan's attacks, the kill chance and mean damage of the kill
         plan's reading, the defeat's worth, a carrier's swing), the active unit first; then the husks the seat can
@@ -4684,13 +5450,16 @@ class Core:
                 + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
                 + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}"
-                + f"{_move_to_words(g)}): "
+                + f"{_move_to_words(g)}{_dash_words(g)}): "
                 + f"{_gains_kill_words(g)}, mean {_num(g.get('mean') or 0)} dmg, worth {_num(g.get('worth'))}"
+                + _hazard_words(g)
             )
             if g.get("carrier") and g.get("swing") is not None:
                 pen = (g.get("swing") or 0) - (g.get("worth") or 0)
                 s += f", swing {_num(g.get('swing'))} (+{_num(g.get('worth'))} you, -{_num(pen)} the enemy)"
+                s += Core._reclaim_words(g, carriers)
             s += _leaves_husk_words(g) + _doomed_words(g) + _draws_words(g)
+            s += Core._shot_free_hits(g)  # S343 (step 12 join, R3): as BEST SHOTS
             rows.append(s)
         hparts = []
         for h in husks or []:
@@ -4720,6 +5489,60 @@ class Core:
             return None
         return "GAINS this round (each unit alone, its best target): " + " | ".join(rows)
 
+    RECLAIM_NET = re.compile(r"their reclaim: ([ME]\d+)\b.*?\(net (-?\d+) if reclaimed\)")
+
+    @staticmethod
+    def _reclaim_words(g: dict, carriers) -> str:
+        """S342 (step 12 A18, r007p1: GAINS "swing 12" for a carrier kill CARRIERS called "net 0 if reclaimed"): the
+        enemy carrier row's reclaim (the Lua race.me.carriers `text`: "their reclaim: E2 (...) (net N if reclaimed)") on
+        the GAINS row of an attack on that carrier, "" when the row says none."""
+        for c in carriers or []:
+            if not (isinstance(c, dict) and str(c.get("target")) == str(g.get("target"))):
+                continue
+            m = Core.RECLAIM_NET.search(str(c.get("text") or ""))
+            if m:
+                # S344 (review12 P14): the Lua figure (agent_view: 10 - the penalty) is the carrier owner's (the
+                # enemy's) net mastery change once its reclaim gives 10 back, never the swing: said as the enemy's,
+                # with the swing after the reclaim (your gain less the enemy's net)
+                net = int(m.group(2))
+                tail = f"; if {m.group(1)} reclaims its husk at the End Phase, the enemy's net is {net:+d}"
+                if _number(g.get("worth")):
+                    tail += f" and the swing {_num(g['worth'] - net)}"
+                return tail
+        return ""
+
+    DRAWS_FREE_HIT = re.compile(r"draws a free hit first from ([^()]+?) \(")
+
+    @staticmethod
+    def _shot_free_hits(g: dict) -> str:
+        """S342 (step 12 G0-02, r002p1: "kill 100%" for a 1-hp Fleshgrafter whose move out of its engagement drew the
+        free hit that killed it): the free hits that come before the attack (the Lua row's `free_hits`, unit codes:
+        its move or charge out of an engagement, or an engaged shot; AB.shot_rows). S343 (step 12 join): the Lua row's
+        own fields, `falls_first` (the % those hits defeat the attacker first; absent when they cannot) and
+        `kill_if_stands` (the kill % if it stands); the row's `kill` already counts the fall. "" when the row carries no
+        free hits."""
+        fh = g.get("free_hits")
+        if not (isinstance(fh, list) and fh):
+            return ""
+        unit = g.get("unit") or "the attacker"
+        ff = g.get("falls_first")
+        # S344 (review12 P12): an engaged shot's DRAWS words (AB.attack_answers: "draws a free hit first from E1, E2
+        # (...)") already name these hits: only the figures are added, never the same enemies a second time
+        md = Core.DRAWS_FREE_HIT.search(str(g.get("draws") or ""))
+        named = {x.strip() for x in md.group(1).split(",")} if md else set()
+        if named and {str(c) for c in fh} <= named:
+            if not _number(ff):
+                return ""
+            s = f" [those free hits defeat {unit} first {_num(ff)}%"
+        else:
+            s = f" [free hits before it attacks: {', '.join(str(c) for c in fh)}"
+            if not _number(ff):
+                return s + f"; they cannot defeat {unit} first]"
+            s += f"; they defeat {unit} first {_num(ff)}%"
+        if _number(g.get("kill_if_stands")):
+            s += f"; kill {_num(g['kill_if_stands'])}% if it stands"
+        return s + "; the kill % above counts that]"
+
     @staticmethod
     def _shot_texts(bs, skip=(), live=False) -> list[str]:
         """S175: the BEST SHOTS entries (the Lua side's me.best_shots.shots) as texts, the units in `skip` left out;
@@ -4738,13 +5561,15 @@ class Core:
                 + _other_source(g)
                 + (" (carrier)" if g.get("carrier") else "")
                 + f" ({g.get('kind') or 'melee'} x{_num(g.get('n') or 1)}{via_w.get(str(g.get('via')), '')}"
-                + f"{_move_to_words(g)}): "
+                + f"{_move_to_words(g)}{_dash_words(g)}): "
                 + f"hit {_num(g.get('hit') or 0)}% an attack, mean {_num(g.get('mean') or 0)} dmg, "
                 + f"{_kill_words(g)}, worth {_num(g.get('worth'))} if killed"
+                + _hazard_words(g)
             )
             if g.get("carrier") and g.get("swing") is not None:
                 s += f" (swing {_num(g.get('swing'))})"
             s += f", kill x worth {_num(g.get('ev') or 0)}" + _doomed_words(g) + _draws_words(g)
+            s += Core._shot_free_hits(g)
             out.append(s)
         return out
 
@@ -4965,7 +5790,10 @@ class Core:
                             " or ".join(f"{g.get('husk')}{deny_tail(g)}" for g in grp) + f" by {by[0]} (one claim)"
                         )
                     continue
-                claims.append(f"{c.get('husk')} by {_join(c.get('by') or [])}" + deny_tail(c))
+                # S303 (g009p2: "husk_5 by M5, M3" read as two claims): one husk is one claim; several units that
+                # can make it are alternatives
+                who = (" or ".join(str(x) for x in by) + " (either one)") if len(by) > 1 else _join(c.get("by") or [])
+                claims.append(f"{c.get('husk')} by {who}" + deny_tail(c))
             if claims:
                 s += "; end-phase claims as things stand (+10 each): " + "; ".join(claims)  # S181 item 8
             ac = r.get("after_claims")
@@ -5262,11 +6090,20 @@ class Core:
                 # S189 (item 8): the seat's own win by one or two enemy defeats (the Lua side's AB.win_defeats)
                 L["one_win"] = ow if ow.startswith("!!!") else "!!! " + ow
             ol = rc["me"].get("own_loss")
+            # S303 (10e, g007p2: "!!! YOUR 46 IS NOT SAFE" with no enemy able to attack the carrier): the Lua side
+            # (S301) sends that case as `own_loss_quiet` (or flags it `quiet`): the plain fact, without the alarm
+            ol_quiet = isinstance(ol, dict) and bool(ol.get("quiet"))
+            if not ol:
+                ol = rc["me"].get("own_loss_quiet")
+                ol_quiet = bool(ol)
             ol = ol.get("text") if isinstance(ol, dict) else ol
             if isinstance(ol, str) and ol:
                 # S190 (item 12): the seat at 40 or more, and one own defeat (a relic carrier's -10) takes it below
                 # (the Lua side's AB.race, from the CARRIERS entries' own figures)
-                L["own_loss"] = ol if ol.startswith("!!!") else "!!! " + ol
+                if ol_quiet:
+                    L["own_loss"] = re.sub(r"^!!!\s*", "", ol)
+                else:
+                    L["own_loss"] = ol if ol.startswith("!!!") else "!!! " + ol
             if rparts and v.get("phase") != "game_over":
                 # round 17 (J2): the defeat lists, a line of their own, repeated only when they change
                 L["race_defs"] = "RACE DEFEATS: " + " | ".join(f"{k}: {t}" for k, t in rparts.items())
@@ -5451,7 +6288,13 @@ class Core:
         # S174 (anti-stall, the owner: "stating what it can gain, not just the risks"): beside the risks, what the
         # seat's units can gain this round (the Lua side's AB.gains: each unit alone, its best target) and the husks
         # it can claim or deny (the HUSKS facts); shown when it changes, never deferred (not a DEFER block)
-        gl = self._gains_line(me.get("gains"), v.get("husks"), v.get("active"))
+        rc_me = (v.get("race") or {}).get("me") if isinstance(v.get("race"), dict) else None
+        gl = self._gains_line(
+            me.get("gains"),
+            v.get("husks"),
+            v.get("active"),
+            (rc_me or {}).get("carriers") if isinstance(rc_me, dict) else None,
+        )
         if gl:
             L["gains"] = gl
         # S273: GAINS lists something besides attacks on a target the Pact of Demise defeats anyway (the PLAY line)
@@ -5483,6 +6326,8 @@ class Core:
             for c in me.get("hand") or []:
                 counts[str(c.get("card")).lower()] = counts.get(str(c.get("card")).lower(), 0) + 1
             self.orders.hand = counts
+        if isinstance(me.get("echo"), int | float):
+            self.orders.echo = me["echo"]  # S344 (review12 P4): what the seat can pay for now
         # round 9 (review6): the husk lines are the engine's checks only; who would "win" with a claim is not said
         # (the RACE line has the totals and the claims allowed now)
         self.own_claim = {}
@@ -5554,7 +6399,13 @@ class Core:
         L["hand"] = "HAND: " + (
             "; ".join(f"{c['card']} ({c.get('type')}, {_num(c.get('cost'))})" for c in hand) if hand else "empty"
         )
-        L["k:hand"] = L["hand"]
+        # S332 fix round (D4): a Disruptor surcharge arriving or leaving is a change of the line too (the echo figure
+        # in it is not: the line is not repeated for every echo spent)
+        L["k:hand"] = L["hand"] + "".join(
+            f" {c['card']}:" + re.sub(r"more than your echo \d+", "over", self._disruptor_mark(c["disruptor"]))
+            for c in hand
+            if c.get("disruptor")
+        )
         a = v.get("active")
         self.active_id = a.get("id") if isinstance(a, dict) else None
         self.active_rim = {
@@ -5590,9 +6441,12 @@ class Core:
             str(u.get("card")) for u in self.units_now.values() if u.get("mine") and u.get("card")
         )
         self._dmg_seen = {}  # Griza run 4 (item 5): the damage seen since this view (Core._rolled_damage)
+        self._dmg_code = {}  # S342 (step 12 A1): the same, by unit code
         self._heal_seen = {}  # fix round (view_verify A5): and the health recovered since it
         self.view_now = v  # the lookups read the last view (Core._lookup)
         self.orders.units = self.units_now
+        if isinstance(v.get("opp"), dict):
+            self.orders.opp = v["opp"]  # S300 (item 5): the enemy's hand size and Legacy (a view without it: kept)
         self.hand_costs = [
             (str(c.get("card")), c.get("cost") or 0)
             for c in me.get("hand") or []
@@ -5798,6 +6652,14 @@ class Core:
                             if isinstance(u, dict) and (u.get("carrier") or u.get("seeker"))
                         }
                         urgent = {x for x in chk if x in urgent and _max_kill(lines[x]) >= EXPOSURE_STOP_KILL}
+                        # S303 (triage 10f, g016p1: a held line kept naming an enemy that had died): a line whose last
+                        # shown text names an enemy no longer on the board is reprinted, not held
+                        on_board = {str(u.get("id")).upper() for u in v.get("units") or [] if isinstance(u, dict)}
+                        urgent |= {
+                            x
+                            for x in chk
+                            if any(e not in on_board for e in re.findall(r"\bE\d+\b", str(self.last.get(x) or "")))
+                        }
                         held_x = [x for x in chk if x != f"xp:{active}" and x not in urgent]
                         chk = [x for x in chk if x == f"xp:{active}" or x in urgent]
                         hold.update(held_x)
@@ -5912,6 +6774,7 @@ class Core:
             + self._notes_lines(d, v)
             + hl
         )
+        self._community_cond_row(d, v)
         if sl:
             out += sl
             self._strat_tail = "".join("\n" + x for x in sl)
@@ -6076,6 +6939,10 @@ class Core:
         the game: an imported deck that passed round 1 is caught at round 2 once one shows)."""
         if self._own_share is not None:
             return self._own_share
+        dk = self.deck_switch
+        if isinstance(dk, dict) and isinstance(dk.get("cards"), dict):
+            # S302: the seat plays a community list: its share is the list's, never the box list's
+            return ranged_share(dk["cards"])
         if self._own_foreign:
             return None
         me = v.get("me") or {}
@@ -6138,7 +7005,7 @@ class Core:
         self.sheet_said = True
         mod = _combos_module()
         try:
-            text = mod.sheet(self.my_seeker) if mod is not None else None
+            text = self._seat_sheet(mod, "first") if mod is not None else None
         except Exception:  # the sheet never breaks a reply: counted, shown nowhere
             self._trigger_failed("combos")
             return []
@@ -6173,6 +7040,9 @@ class Core:
             # (2026-12-23) the table's planning step: its line each time it is shown (the setup plan's start line's
             # place); the step is the setup plan's one stop
             book.stops_said.add("setup")
+            # Step 12, fix round 3 (R3, decision 9): the book holds the community starting plan here too, so a `plan
+            # game` written at the step keeps its role: / r1: to r4: (the plan mode only)
+            self._seed_plan(book, gp)
             out = [gp.SETUP_STEP_DONE_LINE if book.complete() else gp.setup_step_line(self.lessons_switch)]
             if not self.plan_started:
                 self.plan_started = True
@@ -6210,6 +7080,7 @@ class Core:
             # _notes_lines
         if book is None:
             return out
+        self._seed_plan(book, gp)
         if (
             "game" in parts
             and not self.plan_game_said
@@ -6218,7 +7089,23 @@ class Core:
             and str(d.get("type")) in gp.GAME_DECISIONS
         ):
             self.plan_game_said = True
-            if not book.written("game"):
+            if getattr(book, "seed", None) is not None:
+                # Step 12: the community starting plan in the start line's place (suggestions; nothing waits). Fix
+                # round 3 (R3, decision 9): shown also when a game plan is already written (at the planning step, at a
+                # setup decision, or by an early `plan amend`), headed as suggestions beside that plan. R28: the row's
+                # `chars` count the community text without the head (`head_chars` apart)
+                lines = gp.game_start_lines(book.seed)
+                if book.written("game"):
+                    lines = [self._seed_beside_head(gp, book), *lines[1:]]
+                out += lines
+                self._community_row(
+                    "start",
+                    ids=gp.seed_ids(book.seed),
+                    chars=len("\n".join(lines[1:])),
+                    head_chars=len(lines[0]),
+                    plan_written=book.written("game"),
+                )
+            elif not book.written("game"):
                 out.append(gp.GAME_START_LINE)
         if "setup" in parts and str(d.get("type")) == "setup_bid" and "bid" not in book.stops_said:
             # S313 (why6): once a game, a neutral line at the setup bid: the bid is decided now, from the hand
@@ -6235,7 +7122,162 @@ class Core:
             except Exception:  # the plan never breaks a reply: counted, shown nowhere
                 self._trigger_failed("game_plan")
             self._plan_flush()
+        if getattr(book, "seed", None) is not None and not self._out_of_turn(d):
+            # Step 12: the round's line of the community starting plan, once a round from R2 (game_plan.PlanBook.
+            # round_line); a re-show at this decision already holds it. Never a stop: nothing waits for it. Fix round 3
+            # (R23): never at any prompt inside the enemy's activation (a Jinx discard, a knockback or pull choice
+            # included), not only at the DEFER_AT reactions
+            try:
+                line = book.round_line(rnd, self._plan_where()["decision"])
+                if line and not self._reshown_now:
+                    out.append(line)
+            except Exception:  # the plan never breaks a reply: counted, shown nowhere
+                self._trigger_failed("game_plan")
+            self._plan_flush()
         return out
+
+    def _community_cond_row(self, d: dict, v: dict) -> None:
+        """Step 12: the trail-only `cond_log` row (kind `community`), once per decision, on BOTH seats of a game where a
+        seat has the `plan` mode (community_cond_log): the community notes' condition tags true now and the community
+        notes due now (notes_view.community_cond_log), whatever this seat is shown. Read from the view, the decision and
+        what the seat already holds (no query of its own); it changes no reply and never raises."""
+        if not self.community_cond_log or d.get("status") != "decision" or not isinstance(v, dict):
+            return
+        if v.get("phase") == "game_over" or (d.get("id"), v.get("round")) == self._cond_logged:
+            return
+        # fix round 3 (R24): the row is written while this reply's hints wait for the reply's own row (session._trail
+        # puts them on the first row written): they are held back and given back, so the reply row keeps them
+        held = getattr(self, "_hint_shown_since", None)
+        try:
+            nv = _notes_module()
+            if nv is None or not hasattr(nv, "community_cond_log"):
+                return
+            self._cond_logged = (d.get("id"), v.get("round"))
+            # fix round 3 (R9, decision 3): every input is data both seats hold alike (the view, the decision, the
+            # printed lists): never the enemy's piles nor a cache the treated seat's own lookups fill
+            row = nv.community_cond_log(
+                nv.community_snapshot(),
+                v,
+                d,
+                None,
+                self._my_key(),
+                self._cond_enemy_key(v),
+                self._cond_effects(nv, v),
+            )
+            self._hint_shown_since = []
+            self.trail("community", {"event": "cond_log", **self._plan_where(), "id": d.get("id"), **row}, "")
+        except Exception:  # noqa: BLE001 (a trail-only row: never a reply, never a count the seat's summary shows)
+            return
+        finally:
+            if held is not None:
+                self._hint_shown_since = held
+
+    def _cond_enemy_key(self, v: dict) -> str | None:
+        """Fix round 3 (R9): the enemy's Seeker key for the cond_log row from the view alone (its Legacy card, else its
+        Seeker's row), else the Seeker the host started the game with; never the lists a seat's own queries read."""
+        leg = (v.get("opp") or {}).get("legacy")
+        names = [leg.get("card") if isinstance(leg, dict) else None]
+        names += [u.get("card") for u in self._enemy_units(v) if u.get("seeker")]
+        for n in names:
+            k = seeker_key(n) if n else None
+            if k:
+                return k
+        return self.host_seekers[1] if self.host_seekers else None
+
+    def _cond_lists(self, v: dict) -> tuple:
+        """Fix round 3 (R9, decision 3): the two STARTING lists the cond_log row reads, from data both seats hold
+        alike: the seat's own community list (--deck-seat), else its Seeker's printed list; the enemy's printed list
+        when the view's standard-list fact says it plays its Seeker's box deck (Core.std_list), else None (an imported
+        deck's list is hidden from both seats). Never a `deck` / `deck enemy` answer (the list read at the first
+        decision, the hints' and the lookups' caches): only some seats read those."""
+        dk = self.deck_switch
+        if isinstance(dk, dict) and isinstance(dk.get("cards"), dict):
+            own = dict(dk["cards"])
+        else:
+            own = standard_deck(self._my_key()) if self._my_key() else None
+        enemy = None
+        if self.std_list:
+            k = self._cond_enemy_key(v)
+            enemy = standard_deck(k) if k else None
+        return own or None, enemy or None
+
+    def _cond_effects(self, nv, v: dict) -> list:
+        """Step 12: the effect tags the cond_log row reads, the same way for both seats and with no query of its own:
+        the two starting lists of _cond_lists (fix round 3, R9: never a cache only some seats fill), with both Seekers
+        and Legacies (the enemy's Legacy is how `enemy:damage_prevent` holds against Sigrith's Andravon)."""
+        me, op = v.get("me") or {}, v.get("opp") or {}
+        own, enemy = self._cond_lists(v)
+        own_x = (me.get("seeker"), (me.get("legacy") or {}).get("card") if isinstance(me.get("legacy"), dict) else None)
+        en_seeker = next((u.get("card") for u in self._enemy_units(v) if u.get("seeker")), None)
+        en_x = (en_seeker, (op.get("legacy") or {}).get("card") if isinstance(op.get("legacy"), dict) else None)
+        key = (tuple(sorted((own or {}).items())), tuple(sorted((enemy or {}).items())), own_x, en_x)
+        if self._cond_eff is not None and self._cond_eff[0] == key:
+            return self._cond_eff[1]
+        eff = nv.effects_for(own, enemy, own_x, en_x) + nv.community_effects(own, enemy, own_x, en_x)
+        self._cond_eff = (key, eff)
+        return eff
+
+    def _plan_mode(self) -> bool:
+        """Step 12: the seat's own community mode is `plan` (--community-seat X --community-mode plan)."""
+        return _community_of(self.community_switch) == "plan" if self.community_switch is not None else False
+
+    def _seed_plan(self, book, gp) -> None:
+        """Step 12: in the `plan` mode, the plan book holds the community starting plan of the seat's Seeker
+        (game_plan.make_seed over COMMUNITY_PLAN.json) once the Seeker is known; outside it, nothing."""
+        if not self._plan_mode() or getattr(book, "seed", None) is not None or not hasattr(gp, "make_seed"):
+            return
+        key = self._my_key()
+        if not key:
+            return
+        data = community_data("plan")
+        if data is not None:
+            book.seed = gp.make_seed(data, key)
+            community_files_sha()  # R2: the files' hashes as this process read them (the summary records them)
+        elif not getattr(self, "_community_missing", False):
+            # fix round 3 (R20): the plan mode asked for and its content not here (community_content.py or
+            # COMMUNITY_PLAN.json missing): counted once a game, shown nowhere
+            self._community_missing = True
+            self._trigger_failed("community")
+
+    @staticmethod
+    def _seed_beside_head(gp, book) -> str:
+        """Fix round 3 (R3): the start block's head when a game plan is already written: the community starting plan
+        as suggestions beside it (nothing waits; an amend takes a role or round into the plan)."""
+        take = (
+            " `plan amend role: <text>` or `plan amend r1: <text>` to `r4:` puts one into your plan."
+            if (book.seed or {}).get("fields")
+            else ""
+        )
+        return f"{gp.START_PREFIX}your game plan v{book.v} is stored; {gp.SEED_HEAD} beside it.{take}"
+
+    def _community_row(self, event: str, **args) -> None:
+        """Step 12: one `community` trail row (the community items shown, by id, and their characters)."""
+        self.trail("community", {"event": event, **self._plan_where(), **args}, "")
+
+    def _community_own_deck(self) -> dict | None:
+        """Step 12: the seat's own starting list for the community plays' card gates: its community list, else the list
+        read at its first decision, else its Seeker's printed list (no query of its own)."""
+        dk = self.deck_switch
+        if isinstance(dk, dict) and isinstance(dk.get("cards"), dict):
+            return dict(dk["cards"])
+        if self.plan_own:
+            return dict(self.plan_own)
+        return standard_deck(self._my_key()) if self._my_key() else None
+
+    def _seat_sheet(self, mod, at: str) -> str | None:
+        """The seat's combo sheet (combos.sheet); in the `plan` mode the community plays after it (combos.
+        sheet_with_community: the sheet the unchanged prefix), their ids and characters in a `community` row."""
+        base = mod.sheet(self.my_seeker)
+        if not self._plan_mode() or not hasattr(mod, "sheet_with_community"):
+            return base
+        try:
+            text, ids = mod.sheet_with_community(self.my_seeker, self._community_own_deck(), community_data("combos"))
+        except Exception:  # fix round 3 (R25): the community part never costs the base sheet: counted, base shown
+            self._trigger_failed("community")
+            return base
+        if ids:
+            self._community_row("combos", at=at, ids=list(ids), chars=len(text or "") - len(base or ""))
+        return text
 
     # ------------------------------------------------------------------------------------- S298: the mined notes
     AT_OF_TYPE = {"setup_bid": "bid", "relic_claim": "claim"}
@@ -6303,6 +7345,10 @@ class Core:
             return []
         snap = nv.snapshot()
         notes = {n.get("id"): n for n in ((snap or {}).get("store") or {}).get("notes") or []}
+        if self._plan_mode() and hasattr(nv, "community_snapshot"):
+            # Step 12: a community note shown is looked up in its own store (ours win an id both hold)
+            for n in ((nv.community_snapshot() or {}).get("store") or {}).get("notes") or []:
+                notes.setdefault(n.get("id"), n)
         return [notes[i] for i in ids if i in notes]
 
     @staticmethod
@@ -6321,15 +7367,23 @@ class Core:
         if not self.lessons_switch:
             return out
         snap = nv.snapshot()
-        if not snap or not snap["store"].get("notes"):
+        # Step 12: the community notes store (notes_community.json), read beside ours in the `plan` mode only
+        csnap = nv.community_snapshot() if self._plan_mode() and hasattr(nv, "community_snapshot") else None
+        has_c = bool(((csnap or {}).get("store") or {}).get("notes"))
+        if (not snap or not snap["store"].get("notes")) and not has_c:
             return out
         own, enemy = self._my_key(), self._enemy_key()
         if not own or not enemy:
             return out
         # S322 (merge8.md B1): the decision (prompt_card) and the enemy's piles (enemy_left, enemy_discard) too
-        live = nv.live_tags(v, d, self._notes_piles(v))
+        piles = self._notes_piles(v)
+        live = nv.live_tags(v, d, piles)
         eff = self._notes_effects(nv)
-        notes = {n.get("id"): n for n in snap["store"]["notes"]}
+        if csnap is not None:
+            # Step 12: the community notes' condition tags and both decks' community effect tags (plan mode only)
+            live = live | nv.community_tags(v, d, piles)
+            eff = eff + self._community_effects(nv)
+        notes = {n.get("id"): n for n in ((snap or {}).get("store") or {}).get("notes") or []}
         where = self._plan_where()
         if not st["block"]:
             st["block"] = True
@@ -6394,10 +7448,26 @@ class Core:
                 out.append(nv.at_line(n))
                 self.trail("notes", {"event": "at", **where, "id": n["id"], "at": at}, "")
                 break
-        out += self._notes_timed_lines(nv, snap, d, v, ty, own, enemy, eff, live, where, len(out) - n_before)
+        out += self._notes_timed_lines(
+            nv, snap, d, v, ty, own, enemy, eff, live, where, len(out) - n_before, **({"csnap": csnap} if has_c else {})
+        )
         return out
 
-    def _notes_timed_lines(self, nv, snap, d, v, ty, own, enemy, eff, live, where, said_here) -> list[str]:
+    def _community_effects(self, nv) -> list:
+        """Step 12: both decks' community effect tags (notes_view.community_effects over the lists _notes_effects
+        reads: "enemy:hand_discard" from the enemy's STARTING list), kept once the enemy's list is read."""
+        st = self.notes_state
+        if st.get("c_effects") is not None:
+            return st["c_effects"]
+        L = self._plan_lists()
+        eff = nv.community_effects(
+            L["own"], L["enemy"], (L["own_seeker"], L["own_legacy"]), (L["enemy_seeker"], L["enemy_legacy"])
+        )
+        if self._plan_lists_cache is not None:
+            st["c_effects"] = eff
+        return eff
+
+    def _notes_timed_lines(self, nv, snap, d, v, ty, own, enemy, eff, live, where, said_here, csnap=None) -> list[str]:
         """S318 (fix round 7, why7: every note was shown at R1 decision 1): the notes timed to this decision's kind
         (notes_view.decision_kind; `when` decision, rounds and cond tags): at most notes_view.PER_DECISION a decision
         (an `at` note said here counts), PER_ROUND a round, each note at most PER_GAME times a game and once a round.
@@ -6415,8 +7485,12 @@ class Core:
         skip = [i for i, rs in times.items() if len(rs) >= nv.PER_GAME or rnd in rs]
         offered = self._claim_offer(d) if kind == "relic_claim" else None
         out: list = []
+        # Step 12: the community store joins ours in the one pick (the `plan` mode only; the same limits)
+        ckw = {"community": csnap} if csnap is not None else {}
         for _try in range(5):
-            r = nv.pick(snap, own, enemy, eff, live, skip=skip, limit=room, offered=offered, decision=kind, rnd=rnd)
+            r = nv.pick(
+                snap, own, enemy, eff, live, skip=skip, limit=room, offered=offered, decision=kind, rnd=rnd, **ckw
+            )
             fresh = [n for n in r["picked"] if n["id"] not in skip]
             if not fresh:
                 break
@@ -6429,10 +7503,15 @@ class Core:
                 room -= 1
                 times.setdefault(n["id"], []).append(rnd)
                 per_round[str(rnd)] = per_round.get(str(rnd), 0) + 1
-                out.append(nv.timed_line(n, kind))
+                line = nv.timed_line(n, kind)
+                out.append(line)
                 row = {"event": "timed", **where, "id": n["id"], "kind": kind, "type": ty}
                 if n.get("favours"):
                     row["favours"] = n["favours"]
+                if n.get("community") is True:
+                    # Step 12: a community note (notes_community.json), its characters for the analysis
+                    row["community"] = True
+                    row["chars"] = len(line)
                 self.trail("notes", row, "")
             if room <= 0:
                 break
@@ -6548,6 +7627,10 @@ class Core:
         )
         own_legacy = (me.get("legacy") or {}).get("card") if isinstance(me.get("legacy"), dict) else None
         own, note = self.plan_own, "your starting list"
+        dk = self.deck_switch
+        if not own and isinstance(dk, dict) and isinstance(dk.get("cards"), dict):
+            # S302: the community list the seat plays (its starting list), never the box list
+            own, note = dict(dk["cards"]), f"your community list {dk.get('name')}"
         if not own and mk:
             std = standard_deck(mk) or {}
             own = {k: n for k, n in std.items() if (db.get(k) or {}).get("card_type") not in ("seeker", "legacy")}
@@ -7173,11 +8256,20 @@ class Core:
         and kept apart from the hints' read, so every other line stays as it was). Whatever the lookups' switch says;
         it names no lookup."""
         codes, parts = [], []
+        # S342 (step 12 A1, r004p2: "M1 (RELIC carrier, hp 1) can be defeated" in the reply whose events defeated M1):
+        # the last view is older than this decision's events; a unit the damage seen since it (Core._rolled_damage,
+        # by code) has taken to 0 is gone, not at risk
+        dmg = self.__dict__.get("_dmg_code") or {}
         for u, named in self._no_roll_risks(self.view_now):
+            if _number(u.get("hp")) and dmg.get(str(u.get("id")), 0) >= u["hp"]:
+                continue
             tag = ", ".join(t for k, t in (("seeker", "your Seeker"), ("carrier", "RELIC carrier")) if u.get(k))
+            if not tag and isinstance(self.view_now, dict) and self._ends_game(u, self.view_now):
+                tag = "its defeat alone takes the enemy to the win total"
             codes.append(str(u.get("id")))
+            hp_now = u["hp"] - dmg.get(str(u.get("id")), 0) if _number(u.get("hp")) else u.get("hp")
             parts.append(
-                f"{u.get('id')} ({tag}, hp {_num(u.get('hp'))}) can be defeated this round by damage with no attack "
+                f"{u.get('id')} ({tag}, hp {_num(hp_now)}) can be defeated this round by damage with no attack "
                 f"roll: {', '.join(n + (' ' + c if c else '') for n, c in named[:4])}"
             )
         return (tuple(codes), "; ".join(parts)) if codes else None
@@ -7209,7 +8301,10 @@ class Core:
         no_roll class: lethal sources with a known amount; Persist not ready): [(unit row, [(name, condition)])], the
         sources nothing saves it from first. The condition (Core._nr_cond) is the save threats.py works out and the view
         does not measure: an ally's absorb or area Resistance in range, Shielded refreshed; "" for none. The piles are
-        read (Core._no_roll_deck) only when such a unit stands, whatever the lookups' switch says."""
+        read (Core._no_roll_deck) only when such a unit stands, whatever the lookups' switch says. S342 (step 12 A4 /
+        A13): a unit whose defeat alone takes the enemy to the win total (Core._ends_game) is read too, and it, or a
+        carrier / the Seeker while an enemy with Dual Spell or Empower Spell stands (Core._spell_raiser), is read
+        whatever its health."""
         if not isinstance(v, dict) or v.get("phase") != "action":
             return []
         own = [
@@ -7217,12 +8312,12 @@ class Core:
             for u in v.get("units") or []
             if isinstance(u, dict)
             and u.get("mine")
-            and (u.get("carrier") or u.get("seeker"))
+            and (u.get("carrier") or u.get("seeker") or self._ends_game(u, v))
             and not u.get("wail")
             and _number(u.get("hp"))
             and _number(u.get("max_hp"))
             and u["hp"] > 0
-            and u["hp"] * 2 <= u["max_hp"]
+            and (u["hp"] * 2 <= u["max_hp"] or self._ends_game(u, v) or self._spell_raiser(v))
         ]
         if not own:
             return []
@@ -7265,6 +8360,30 @@ class Core:
                 named.setdefault(n, self._nr_cond(s))
             out.append((u, list(named.items())))
         return out
+
+    def _ends_game(self, u: dict, v: dict) -> bool:
+        """S342 (step 12 A4, r004p2: a 5-hp unit whose defeat alone took the enemy to 40 lost 2 to Twin Flames, and no
+        no-roll tail was given: the tail read carriers and the Seeker at half health or less only): this own unit's
+        defeat alone takes the enemy to the win total (its `defeat` words, Core._worth, against the enemy's mastery)."""
+        w = self._worth(u)
+        o = (v.get("opp") or {}).get("mastery")
+        win = v.get("win_at") or WIN_AT
+        return bool(w and w[0] == "enemy" and _number(o) and _number(win) and o + w[1] >= win)
+
+    SPELL_RAISERS = ("Dual Spell", "Empower Spell")
+
+    def _spell_raiser(self, v: dict) -> bool:
+        """S342 (step 12 A13, r006p1: a full-health 12-hp carrier died to a shot and two Liastrum Discharges under Dual
+        Spell; the no-roll check read carriers at half health or less only): an enemy unit standing with Dual Spell
+        (two channels in one activation) or Empower Spell (more spell damage) -- then a carrier or the Seeker is read
+        whatever its health (threats.unit_facts still judges each source and the discard sum against its health)."""
+        return any(
+            isinstance(u, dict)
+            and u.get("mine") is False
+            and (u.get("hp") or 0) > 0
+            and any(re.search(rf"\b{k}\b", str(u.get("skills") or "")) for k in self.SPELL_RAISERS)
+            for u in v.get("units") or []
+        )
 
     @staticmethod
     def _nr_cond(s: dict) -> str:
@@ -8303,6 +9422,25 @@ class Core:
         rest = len(ids) - sum(1 for i in ids if self.last.get("ck:" + i) != lines["ck:" + i])
         return "CARRIERS: " + " | ".join(parts) + (f" (the other {rest}: as before)" if rest and parts else "")
 
+    # S332 fix round (D4): one bearer's part of the Lua AB.disruptor_note
+    DISRUPTOR_PART = re.compile(
+        r"Disruptor (\d+) \(([^()]+)\): during [^,]+, and during the activation of a unit of yours within "
+        r"([\d.]+)\" of it, this costs \d+ more: (\d+) at its printed price(, more than your echo \d+)?"
+    )
+
+    @classmethod
+    def _disruptor_mark(cls, note) -> str:
+        """S332 fix round (D4): the Lua Disruptor note of a hand card ("[Disruptor 2 (E3): during E3's activation, and
+        during the activation of a unit of yours within 3\\" of it, this costs 2 more: 5 at its printed price, more than
+        your echo 4]"), short: "[Disruptor 2 (E3): 5 in E3's activation or a unit of yours within 3\\" of it, more than
+        your echo 4]"; a note of another shape as it comes."""
+        parts = [
+            f"Disruptor {m.group(1)} ({m.group(2)}): {m.group(4)} in {m.group(2)}'s activation or a unit of yours within "
+            f'{m.group(3)}" of it{m.group(5) or ""}'
+            for m in cls.DISRUPTOR_PART.finditer(str(note))
+        ]
+        return f"[{'; '.join(parts)}]" if parts else str(note)
+
     def _hand_line(self, full: bool) -> str:
         """Round 13 (review10a/b efficiency: the same card texts in every HAND line): each card's text the first time
         a HAND line shows it this game (and in a full state); later only its name, type and cost ('rules <card>'
@@ -8314,11 +9452,18 @@ class Core:
         for c in hand:
             name = str(c.get("card"))
             s = f"{name} ({c.get('type')}, {_num(c.get('cost'))})"
+            shown = ""
             if c.get("text") and (full or name not in self.text_seen):
-                s += f": {c['text']}"
+                shown = str(c["text"])
+                s += f": {shown}"
                 self.text_seen.add(name)
             elif c.get("text"):
                 cut = True
+            dn = c.get("disruptor")
+            if dn and str(dn) not in shown:
+                # S332 fix round (D4, F56a: the Lua Disruptor note rode only in the text, shown at first sight; a
+                # bearer comes near later): the surcharge whenever it applies, short, without the card's text
+                s += " " + self._disruptor_mark(dn)
             parts.append(s)
         out = "HAND: " + "; ".join(parts)
         if cut and not self.texts_noted:
@@ -8335,7 +9480,7 @@ class Core:
         self.quiet_shown |= new
         names = sorted({c for _, c in new}, key=str.lower)
         return (
-            f"QUIET POINTS: castable then and passed for you: {', '.join(names)} ('swift <card> at quiet points' to be "
+            f"QUIET POINTS: castable then and passed for you: {', '.join(names)} ('orders swift <card> at quiet points' to be "
             "asked)"
         )
 
@@ -8439,6 +9584,22 @@ class Core:
 
     FREE_PICK = re.compile(r"\bcast free\b|\bwithout spending echo\b", re.I)
 
+    @staticmethod
+    def _jinx_help(d: dict) -> str | None:
+        """S342 (step 12 V14, r008p2: the `jinx_discard` ASKED named both Jinx and Feverish Study): the one that raised
+        it, by the decision's `feverish` flag when the game side sends one, else its INFO's first words; None when
+        neither says."""
+        fv = d.get("feverish")
+        if fv is None:
+            info = str(d.get("info") or "")
+            fv = True if info.startswith("Feverish Study") else (False if info.startswith("Jinx") else None)
+        tail = ": choose the card from your hand you discard (it goes face up)"
+        if fv is True:
+            return "Feverish Study (your Legacy, the refresh)" + tail
+        if fv is False:
+            return "Jinx (an enemy unit with Jinx was defeated)" + tail
+        return None
+
     def _free_pick_decline_note(self, d: dict) -> str | None:
         """S310 (triage5, g009p1 lines 178-179: "3=decline" at "Rippling Potential -- which revealed spell is cast
         free?" undid the whole cast, echo 24 -> 24 and the card back on the menu, with no word): a target-walk pick of
@@ -8528,6 +9689,14 @@ class Core:
         head += f" ap left {d['ap']}" if d.get("ap") is not None else ""
         ty0 = prompt_key(d)
         help_line = PROMPT_HELP.get(ty0) or PROMPT_HELP.get(":".join(ty0.split(":")[:2]))
+        if ty0 == "jinx_discard":
+            help_line = self._jinx_help(d) or help_line
+        sk_src = skill_source(d.get("prompt")) if help_line and ty0 in SPELL_SLOT_WORDS else None
+        if sk_src:
+            # S332 (F57, r003p1: Graft's prompts said "the spell you are casting"): a skill walked through the spell
+            # slot prompts is named as the ability it is
+            old, new = SPELL_SLOT_WORDS[ty0]
+            help_line = help_line.replace(old, new.format(sk_src))
         if PROMPT_HELP_MORE.get(ty0) and PROMPT_HELP_MORE[ty0] not in self.help_seen:
             # S292 (H1): the syntax block moved out of the handbook, the first time its prompt appears
             self.help_seen.add(PROMPT_HELP_MORE[ty0])
@@ -8623,7 +9792,7 @@ class Core:
                 lines.append(
                     f"NOT IN THIS WINDOW: {', '.join(dict.fromkeys(miss))} (in hand and affordable; the engine offers "
                     "a swift only in windows its trigger matches; one with no trigger in the enemy's activation only "
-                    "at quiet points ('swift <card> at quiet points' asks you there), in yours on your unit's menu)"
+                    "at quiet points ('orders swift <card> at quiet points' asks you there), in yours on your unit's menu)"
                 )
         held = self.orders.held.get(d.get("id")) if d.get("id") is not None else None
         if held:
@@ -9972,6 +11141,18 @@ class Core:
                 return " ".join(re.sub(r"\([^()]*\)|[\"”″]", " ", t).lower().split())
 
             exact = exact or [o for o in opts if not routed and _bare(str(o.get("label"))) == _bare(low)]
+            # S303 (g020p2 #69: 'cast Lobotomy (6)' refused "not in hand" against "cast Lobotomy (6) [3 + 3 Disruptor
+            # (E1)]"): the label as printed, less its trailing price tail in square brackets
+            exact = exact or [
+                o
+                for o in opts
+                if not routed
+                and "[" in str(o.get("label"))
+                and (
+                    re.sub(r"\s*\[[^\]]*\]\s*$", "", str(o.get("label"))).strip().lower() == low
+                    or _bare(re.sub(r"\s*\[[^\]]*\]\s*$", "", str(o.get("label")))) == _bare(low)
+                )
+            ]
             # round 15 (B3): a duplicated label named with its husk, as the OPTIONS line prints it ('... at husk_5')
             exact = exact or [
                 o
@@ -10622,7 +11803,9 @@ class Core:
                 rr = str(q.get("route") or "")
                 rr = f" (route search: {rr})" if rr and rr not in str(q.get("error") or "") else ""
                 return None, None, f"no closer point: {q.get('error')}{rr} (nothing was spent)"
-            pf = q.get("plan_first") if "move_toward" in step and not step.get("force") else None
+            # S303 (g022p1 l112-113: the stop was shown on the husks line's first move; the same step with '!' then
+            # sent the one-move walk's landing, a 28.8" way round): '!' overrides the route's stops, never the route
+            pf = q.get("plan_first") if "move_toward" in step else None
             if isinstance(pf, dict) and pf.get("x") is not None and pf.get("z") is not None and not q.get("legs"):
                 # S292 (B1a / B2, 031_p2 / 098_p2: 'move toward husk_4' walked one move its own way, ended short, and the
                 # note on the husks line's other route came only after the AP was spent): the husks line's own first
@@ -10697,7 +11880,12 @@ class Core:
                     for i in range(1, len(legs)):
                         self.legs_queued[
                             (self.round_now, str(unit), round(float(legs[i]["x"]), 4), round(float(legs[i]["z"]), 4))
-                        ] = {"mid": i < len(legs) - 1, "shown": (shown or {}).get(i) or []}
+                        ] = {
+                            "mid": i < len(legs) - 1,
+                            "shown": (shown or {}).get(i) or [],
+                            # S342 (step 12 A3): the husks clearly outside the unit's claim range at the walk's start
+                            "husk_far": sorted(self._husks_far_at_start(unit)),
+                        }
                 ends = (
                     self._left_words({"left": legs[-1].get("left"), "claim_rim": q.get("final_claim_rim")}, goal)
                     .lstrip(",; ")
@@ -10718,6 +11906,13 @@ class Core:
                     # unit had legal moves): the moves exist; none reaches a spot to attack from
                     return None, None, f"no move reaches a spot to attack from (nothing was sent): {q.get('error')}"
                 return None, None, f"no legal move: {q.get('error')}"
+            if len(legs) > 1 and isinstance(legs[-1], dict) and isinstance(legs[-1].get("check"), dict):
+                # S332 (F30, r007p1: 'move toward X all' was stopped on its FIRST landing's EXPOSURE, a point the unit
+                # moves on from): with the last leg judged by its own check (_later_legs_stop), the first leg keeps
+                # its other stops, not its exposure
+                q = {k: v for k, v in q.items() if k not in ("exposed", "exposure")}
+                if isinstance(q.get("stops"), list):
+                    q["stops"] = [e for e in q["stops"] if self._stop_kind(e) != "exposure"]
             # S256: a planned move out of a husk's 1" stops before it is sent ('!' sends it; the WARNING stays)
             stop = self._stops(q, unit, bool(step.get("force")), extra=self._husk_leave(q))
             far = self._bang_farther(q, unit, step) if not stop else None
@@ -10840,7 +12035,9 @@ class Core:
                 elif err:
                     return None, None, err
             ha = q.get("hazard_alt")
-            if clean_nudge(q.get("warning")):
+            # S342 (step 12 G0-16: "WARNING: M2 crosses Hazardous 3" twice in one reply): the move check above
+            # (_hazard_check) may have said the same warning already
+            if clean_nudge(q.get("warning")) and f"WARNING: {clean_nudge(q['warning'])}" not in self.events:
                 self.events.append(f"WARNING: {clean_nudge(q['warning'])}")
             lw = self._left_words(q, step.get("move_toward"))
             # faults7 #49 (Londriel b1i_s10 #24: 'move toward husk_1 max 6' stopped by speed, then 'end' with 1 AP): a
@@ -11162,6 +12359,7 @@ class Core:
         # S313 (H3b, g016p2: a leg's Hazardous stop hid that the walk ended 0.4" short; '!' then sent it all): a leg
         # stop says the walk's shortfall too
         tail = (f"; after {n} moves " + short.replace("it ends", f"{unit} ends", 1) if short else "") + keep
+        far = self._husks_far_at_start(unit)
         for i in range(1, n):
             lg = legs[i]
             cm = lg.get("check")
@@ -11175,7 +12373,12 @@ class Core:
                 cq = {k: v for k, v in cq.items() if k not in ("exposed", "exposure")}
                 if isinstance(cq.get("stops"), list):
                     cq["stops"] = [e for e in cq["stops"] if self._stop_kind(e) != "exposure"]
-            said = self._stops(cq, unit, False, tail=tail, extra=self._husk_leave(cq))
+            # S342 (step 12 A3, r004p2: leg 2 "leaves husk_6's 1\" (0.2\"->7\")" stopped a walk that starts 6" from
+            # husk_6 and ends outside it): a later leg leaves only a husk the walk itself came into, unless the unit
+            # may have stood within its 1" at the walk's start
+            cq = self._drop_husk_leaves(cq, far)
+            hl = self._husk_leave(cq)
+            said = self._stops(cq, unit, False, tail=tail, extra=hl)
             if said:
                 # pass 2: every stop of this leg was in the text shown (_stops joins them): an '!' answers them all
                 # S317 (triage7 H3): the leg's own Hazardous crossing is said in that text too (it was recorded as
@@ -11218,6 +12421,44 @@ class Core:
                 )
         return None
 
+    # S342 (step 12 A3): a unit whose centre is farther than this from a husk's centre at the walk's start stands
+    # outside its claim range (1" rim to rim; the view gives centres only, so a generous bound)
+    HUSK_START_FAR = 3.0
+
+    def _husks_far_at_start(self, unit) -> set:
+        """S342 (step 12 A3): the husks clearly out of the unit's claim range where it stands now (the walk's start:
+        the last view's unit and husk centres farther apart than HUSK_START_FAR); empty when unknown."""
+        u = (getattr(self, "units_now", None) or {}).get(str(unit)) or {}
+        v = self.view_now if isinstance(getattr(self, "view_now", None), dict) else {}
+        if not (_number(u.get("x")) and _number(u.get("z"))):
+            return set()
+        return {
+            str(h.get("id"))
+            for h in v.get("husks") or []
+            if isinstance(h, dict)
+            and h.get("id")
+            and _number(h.get("x"))
+            and _number(h.get("z"))
+            and math.dist((u["x"], u["z"]), (h["x"], h["z"]))
+            > self.HUSK_START_FAR + (u["base_r"] if _number(u.get("base_r")) else 0)
+        }
+
+    @staticmethod
+    def _drop_husk_leaves(q: dict, far: set) -> dict:
+        """S342 (step 12 A3): `q` without the 'leaves husk_N's 1"' warning parts of the husks in `far` (the unit
+        stood clearly outside them at its walk's start: a later leg leaves only what the walk itself came into); a
+        warning left with nothing but the unit's code goes."""
+        if not far or not q.get("warning"):
+            return q
+        w = str(q["warning"])
+        for m in list(re.finditer(r"(?:\b[ME]\d+ )?leaves (husk_\w+)'s 1\"[^;]*;?\s*", w)):
+            if m.group(1) in far:
+                w = w.replace(m.group(0), "")
+        w = re.sub(r"^[\s;,]+|[\s;,]+$", "", w)
+        if w == str(q["warning"]).strip():
+            return q
+        return dict(q, warning=None if re.fullmatch(r"(?:[ME]\d+)?", w) else w)
+
     def _leg_stop_keys(self, q: dict) -> list:
         """S294 pass 2 (group 1): the keys of the stops a move check `q` makes (_stops' sources: each Lua stop by its
         kind or its words, leaving an engagement, the last denier, a husk left; Hazardous on the path)."""
@@ -11235,7 +12476,7 @@ class Core:
         first leg went: a middle leg's EXPOSURE (the unit moves on from there) and the stops shown for this leg and
         answered with '!'. A stop not shown before is kept. Returns (q, whether Hazardous on the path was answered)."""
         drop = set(leg.get("shown") or ())
-        q = dict(q)
+        q = self._drop_husk_leaves(dict(q), set(leg.get("husk_far") or ()))
         if leg.get("mid"):
             q.pop("exposed", None)
             q.pop("exposure", None)
@@ -11254,7 +12495,10 @@ class Core:
                 for s in src:
                     q.pop(s, None)
         if "husk_leave" in drop and q.get("warning"):
-            q["warning"] = re.sub(r"leaves husk_\w+'s 1\"[^;]*;?\s*", "", str(q["warning"])).strip() or None
+            # S342 (step 12 A2, r004p2: a bare "WARNING: M4"): the Lua warning is "<code> <parts>", so the unit code
+            # goes with the clause when nothing else is left
+            w = re.sub(r"(?:\b[ME]\d+ )?leaves husk_\w+'s 1\"[^;]*;?\s*", "", str(q["warning"])).strip()
+            q["warning"] = None if re.fullmatch(r"(?:[ME]\d+)?[\s;,]*", w) else w
         return q, "hazard" in drop
 
     @classmethod
@@ -11349,7 +12593,14 @@ class Core:
             return str(mw.get("text") or f"{mw.get('unit') or 'unit'} has not moved yet (its move waits on a prompt)")
         mv = r.get("moved_to")
         if isinstance(mv, dict) and mv.get("x") is not None:
-            return f"{mv.get('unit') or 'unit'} moved to ({_num(mv['x'])},{_num(mv['z'])})"
+            # S303 (g021p2 R8: "charge E6: M8 moved to (8.8,-10)", the point it stood on to a tenth: a charge into base
+            # contact from 1.1" away): a short move says its length (bridge.lua `moved`, in inches)
+            short = _number(mv.get("moved")) and not mv.get("stayed") and mv["moved"] < 0.5
+            return (
+                f"{mv.get('unit') or 'unit'} moved "
+                + (f'{_num(max(mv["moved"], 0.1))}" to ' if short else "to ")
+                + f"({_num(mv['x'])},{_num(mv['z'])})"
+            )
         if isinstance(value, dict) and isinstance(value.get("targets"), list):
             return "targets " + ", ".join(str(t) for t in value["targets"])
         if isinstance(value, dict):
@@ -11541,6 +12792,14 @@ class Core:
             if (ex or "EXPOSURE " in joined) and _number(q.get("x")) and _number(q.get("z")):
                 # S317 (triage7 A10): the landing's EXPOSURE was shown in this stop (the 'end' there reads it)
                 self.exposure_shown_at.add((self.round_now, str(unit), float(q["x"]), float(q["z"])))
+            h = q.get("hazard")
+            if _number(h) and h > 0 and not q.get("around") and "hazardous" not in joined.lower():
+                # S342 (step 12 G0-16, r001p1: the 'move toward E4' stop named the detour and the landing's exposure
+                # but not the Hazardous 3 its path crossed; the '!' resend then took 3): the stop names it too
+                hp = q.get("hp")
+                st = st + [
+                    f"the path takes Hazardous {_num(h)}" + (f" ({unit} at {_num(hp)} hp)" if _number(hp) else "")
+                ]
             return (
                 "; ".join(st)
                 + ("" if not land else " | AT THE LANDING: " + "; ".join(land))
@@ -12523,7 +13782,9 @@ class Core:
         gp = _game_plan_module()
         if book is None or gp is None or self.cur is None or self.cur.get("status") != "decision":
             return self._act_run(plan)
-        pre, rest = gp.split_plan_steps(plan)
+        # Step 12, fix round 3 (R1): in the `plan` mode role: and r1: to r4: after "plan game" are fields of that plan
+        # step (the start block invites them), never game steps; elsewhere the split is what it was
+        pre, rest = gp.split_plan_steps(plan, seed=True) if self._plan_mode() else gp.split_plan_steps(plan)
         done = [self._plan_apply_ok(str(s), in_act=True) for s in pre]
         lines = [r for _ok, r in done]
         if pre and not rest:
@@ -14108,6 +15369,8 @@ class Core:
         damage). An attack line names its target by card only: where another unit has that card too, the hit is said
         with that doubt. "" when the events hold no later hit."""
         st = st or {}
+        if ty == "retaliation_offer":
+            return self._retaliation_split(unit, hp0, hp1, evs)
         # faults7 #37 (Londriel b1i_s3 #138: "AFTER YOUR damage_absorb ANSWER: M4 hp 8 -> 7 (lost 1)", the 1 from E8's
         # next attack): an absorb too, and a swift reaction whose hit was already rolled (its stakes carry the damage;
         # a swift at the declaration comes before the roll, whose line would read as a later hit)
@@ -14196,6 +15459,53 @@ class Core:
                 else "the distracted hit (a critical graze)"
             )
         return f"{first}; then, in these events: " + "; ".join(later)
+
+    # S332 (F58): the engine's line of the seat's own retaliation / free hit (combat.lua: "... retaliates vs <card>" or
+    # "... free-hits <card>")
+    FREE_HIT_LINE = re.compile(r"\b(?:retaliates vs|free-hits) ")
+
+    def _retaliation_split(self, unit: str, hp0, hp1, evs: list | None) -> str:
+        """S332 (F58, r018p1: "AFTER YOUR retaliation_offer ANSWER: E11 hp 10 -> defeated" after a free hit of 4; the
+        enemy's Pact of Demise defeated E11 later in the same wait): only for a unit gone from the board. The free hit's
+        roll line comes AFTER the answer, so the first such line on the unit's card is the answered hit; later attack
+        lines and damage lines on it are said apart. "" when the free hit's own figure reaches the health (the defeat is
+        its), when no such line is found, or when the unit is still on the board (the plain "lost N" stands)."""
+        if hp1 is not None or not evs or not _number(hp0):
+            return ""
+        card = str((self.units_now.get(unit) or {}).get("card") or self._react_card or "").lower()
+        if not card:
+            return ""
+        # S332 fix round (TC8): the unit is gone from the board, so ANY unit on it with that card is another one (the
+        # count "> 1" missed a single other unit of the same card)
+        shared = any(
+            uid != unit and str(x.get("card") or "").lower() == card for uid, x in (self.units_now or {}).items()
+        )
+        answered, later = None, []
+        for e in evs:
+            line = str(e)
+            m = self.ATTACK_LINE.search(line)
+            if m and m.group(1).strip().lower() == card:
+                mr = self.ROLL_RESULT.search(line)
+                res = self.RESULT_WORDS.get(mr.group(1)) if mr else None
+                dealt = int(m.group(2))
+                ma = self.AFTER_CUT.search(line[m.end() :])
+                if ma:
+                    dealt = int(ma.group(1))
+                if answered is None and self.FREE_HIT_LINE.search(line):
+                    answered = (dealt, res)
+                elif answered is not None and dealt > 0 and not shared:
+                    # (an attack line names its target by card only: with another unit of that card, not claimed)
+                    later.append(f"{dealt} from a later attack" + (f" ({res})" if res else ""))
+                continue
+            md = self.DAMAGE_LINE.match(line)
+            if md and md.group(1) == unit and answered is not None:
+                later.append(f"{md.group(2)} to {md.group(3)}")
+        if answered is None or answered[0] >= hp0:
+            return ""
+        first = f"your free hit: {answered[0]}" + (f" ({answered[1]})" if answered[1] else "") + f" on hp {_num(hp0)}"
+        if later:
+            return f"{first}; then, in these events: " + "; ".join(later)
+        return f"{first}; the defeat came after it, in the events below"
 
     # faults8 F25: the reaction prompts raised on an attack before its damage lands; a swift reaction only at that
     # attack's own pre-damage windows (lua AB.prompt_stakes: `window`, and `attacker` for an attack's damage)
@@ -14412,8 +15722,14 @@ class Core:
 
     def _husk_short_texts(self, d: dict, stop: bool = False) -> list[str]:
         """The menu's husk_short texts for husks no other unit of the seat can claim already (round 13, review10c
-        W25: that unit takes the husk's one claim, the view's "YOU CAN CLAIM with ...": no stop for it)."""
+        W25: that unit takes the husk's one claim, the view's "YOU CAN CLAIM with ...": no stop for it). S303 (g023p1,
+        g009p2: "one more move reaches claim range" for M6 under Single Minded after it attacked): none when the engine
+        refuses the unit's move now (a gated move row, the engine's Phases.action_gate_refusal: Single Minded, the
+        Frenzied charge duty) and the menu offers no move."""
         out = []
+        gated_move = any(isinstance(g, dict) and g.get("kind") == "move" for g in d.get("gated") or [])
+        if gated_move and not any(o.get("kind") == "move" for o in d.get("options") or []):
+            return out
         for e in d.get("husk_short") or []:
             if isinstance(e, dict) and e.get("husk") and e.get("text"):
                 others = [
@@ -14517,8 +15833,8 @@ class Core:
         # fix round 4: a card whose window is the attack's declaration never knows the damage ('if lethal' never holds)
         cond = "vs carrier | seeker | any" if declared_window_card(c0) else "if lethal | carrier | seeker"
         return (
-            f"  (you have declined {n} {', '.join(cards)} window{'s' if n != 1 else ''} by hand this game; the orders "
-            f"'swift {c0} {cond}' or 'swift {c0} never' answer such windows, and the GUARD still wakes you when your "
+            f"  (you have declined {n} {', '.join(cards)} window{'s' if n != 1 else ''} by hand this game; "
+            f"'orders swift {c0} {cond}' or 'orders swift {c0} never' answer such windows, and the GUARD still wakes you when your "
             "carrier, Seeker or a lethal hit is at stake)"
         )
 
@@ -14918,8 +16234,9 @@ class Core:
     def _pre_activate(self, plan: list, i: int, uid: str, stale: bool = False) -> str | None:
         """Round 13 (review10a T11, review10b U9): before 'activate X' is sent (it exhausts X at once): a later
         'cast <card>' step of this activation whose card is not in the hand (the last view's), or a first step
-        'attack / charge / move to reach E4' the reach check (as if X were activated now) says is not legal: the fact,
-        else None. A step or the 'activate' ending in '!' is not checked."""
+        'attack / charge / move to reach E4' (S332: or 'skill <charge skill> on E4', checked as the charge) the reach
+        check (as if X were activated now) says is not legal: the fact, else None. A step or the 'activate' ending in
+        '!' is not checked."""
         hand = self.hand_now
         k = i + 1
         while k < len(plan) and isinstance(plan[k], str) and not plan[k].strip().lower().startswith("end"):
@@ -14941,10 +16258,16 @@ class Core:
             return sm
         # S320 (triage8 M16, 005p2 l133: 'activate M5', 'move to reach E7 ranged' refused after the activation was
         # sent): the 'move to reach' kind ('melee' / 'ranged', bracketed or not) is the same step for this check
-        m = re.match(r"^(attack|charge|move\s+to\s+reach)\s+([me]\d+)(?:\s+\(?(?:melee|ranged)\)?)?$", s, re.I)
-        if not m or (m.group(1).lower() != "move to reach" and s.lower() != f"{m.group(1)} {m.group(2)}".lower()):
-            return None
-        verb, t = m.group(1).lower(), m.group(2).upper()
+        # S332 (F17, r012p1: 'activate M4', 'skill Rushdown on E1' activated M4, then "Rushdown is a charge: this menu
+        # offers no charge now"): a charge skill's step is checked as the 'charge E1' it performs
+        mk = re.match(r"^skill\s+(.+?)\s+(?:on\s+)?([me]\d+)$", s, re.I)
+        if mk and mk.group(1).strip().lower() in CHARGE_SKILLS:
+            verb, t = "charge", mk.group(2).upper()
+        else:
+            m = re.match(r"^(attack|charge|move\s+to\s+reach)\s+([me]\d+)(?:\s+\(?(?:melee|ranged)\)?)?$", s, re.I)
+            if not m or (m.group(1).lower() != "move to reach" and s.lower() != f"{m.group(1)} {m.group(2)}".lower()):
+                return None
+            verb, t = m.group(1).lower(), m.group(2).upper()
         verb = "move to reach" if verb.startswith("move") else verb
         rows = self._reach_rows(uid)
         if not rows:
@@ -15107,7 +16430,7 @@ class Core:
             # `combos sheet` (any seat), bare `combos` with the lookups on: the seat's sheet
             mod = _combos_module()
             try:
-                text = mod.sheet(self.my_seeker) if mod is not None and self.my_seeker else None
+                text = self._seat_sheet(mod, form) if mod is not None and self.my_seeker else None
             except Exception:  # the sheet's module never breaks a reply: counted, said plainly / the old answer
                 self._trigger_failed("combos")
                 self._count_lookup(form, "failed")
@@ -15170,11 +16493,38 @@ class Core:
             self._count_lookup("threats deck", "refused")
             return "threats deck: no view has been read yet; call wait first"
         try:
-            text = threats.profile_text(self._lookup_deck(v, self.cur), v)
+            deck = self._lookup_deck(v, self.cur)
+            text = threats.profile_text(deck, v)
         except Exception:  # the lookup never breaks a reply: counted
             self._trigger_failed("threats")
             self._count_lookup("threats deck", "failed")
             return "threats deck: the lookup failed here; `deck enemy` lists the enemy's piles"
+        if self._plan_mode() and hasattr(threats, "profile_with_matchups"):
+            # Step 12: the community matchup notes after the profile (its unchanged prefix), by id in the trail. Fix
+            # round 3 (R25): a failure in this part costs nothing of the profile: counted, the profile alone shown
+            base = text
+            try:
+                me, op = v.get("me") or {}, v.get("opp") or {}
+                own_leg = (me.get("legacy") or {}).get("card") if isinstance(me.get("legacy"), dict) else None
+                en_leg = (op.get("legacy") or {}).get("card") if isinstance(op.get("legacy"), dict) else None
+                full, ids = threats.profile_with_matchups(
+                    deck,
+                    v,
+                    community_data("matchups"),
+                    self._my_key(),
+                    self._enemy_key(),
+                    own_list=self._community_own_deck(),
+                    own_extra=[x for x in (me.get("seeker"), own_leg) if x],
+                    enemy_extra=[x for x in ((deck or {}).get("seeker"), en_leg) if x],
+                )
+                if not str(full).startswith(base):
+                    raise ValueError("the matchup trailer did not keep the profile as its prefix")
+            except Exception:  # noqa: BLE001
+                self._trigger_failed("community")
+            else:
+                text = full
+                if ids:
+                    self._community_row("matchups", ids=list(ids), chars=len(text) - len(base))
         ok = text.startswith(threats.PROFILE_HEAD)
         self._count_lookup("threats deck", "answered" if ok else "refused")
         return text
@@ -15244,8 +16594,8 @@ class Core:
                 if isinstance(units, list)
                 else None
             ),
-            "handbook_text": _handbook_raw(),
-            "guide_text": _deck_guide(key, self.guide_switch),
+            "handbook_text": _handbook_raw(self.community_switch),
+            "guide_text": _deck_guide(key, self.guide_switch, self.community_switch),
             "sheet_text": sheet,
         }
 
@@ -15673,7 +17023,20 @@ class Core:
             else:
                 s += f"no claim from here ({h.get('why')})"
                 m = h.get("after_move")
-                if m:
+                if (
+                    m
+                    and not m.get("in_range")
+                    and _number(m.get("rim"))
+                    and _number(h.get("rim"))
+                    and m["rim"] > h["rim"] + 0.05
+                ):
+                    # S332 (F35, r006p1: "a move to (...) leaves it 6.5\" away" from 2.8"): a point farther from the
+                    # husk than where the unit stands is not offered
+                    s += (
+                        f"; the move point found along the route leaves it {_num(m['rim'])}\" away, farther than now "
+                        "(the route bends round what is in the way): no move point is offered"
+                    )
+                elif m:
                     s += f"; a move to ({_num(m['x'])},{_num(m['z'])}) leaves it {_num(m.get('rim'))}\" away" + (
                         " (in claim range)" if m.get("in_range") else ""
                     )
@@ -15888,6 +17251,8 @@ class Core:
             ),
             **({"lessons": dict(self.lessons_calls)} if self.lessons_switch else {}),
             **({"notes": self._notes_summary()} if self.lessons_switch else {}),
+            # Step 12, fix round 3 (R2): the community content files this seat's `plan` mode read (sha256 each)
+            **({"community_files": community_files_sha()} if self._plan_mode() else {}),
         }
 
     def _layers(self) -> dict:

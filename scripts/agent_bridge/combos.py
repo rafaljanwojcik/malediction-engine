@@ -253,6 +253,78 @@ def sheet(seeker_key: str | None) -> str | None:
     return render(key, entry) if entry else None
 
 
+# ---- Step 12 (the `plan` community mode): the community plays, a block of its own after the unchanged sheet
+COMMUNITY_HEAD = "COMMUNITY PLAYS (from community guides; suggestions, not orders):"
+DECK_TYPES = ("unit", "channel", "swift", "attachment")  # the cards a deck may hold or lack
+_DB_TYPES: dict | None = None
+
+
+def _db_types() -> dict:
+    global _DB_TYPES
+    if _DB_TYPES is None:
+        cards = json.loads(CARD_DB_FILE.read_text(encoding="utf-8")).get("cards") or []
+        _DB_TYPES = {str(c.get("name")): c.get("card_type") for c in cards if isinstance(c, dict)}
+    return _DB_TYPES
+
+
+def _holds(deck, names) -> bool:
+    """Every card of `names` is in `deck` ({card: copies}, [card, ...]; None: not known, holds nothing)."""
+    have = {k for k, v in deck.items() if v} if isinstance(deck, dict) else set(deck or ())
+    return all(n in have for n in names)
+
+
+def community_block(seeker_key: str | None, deck, community: dict | None) -> tuple[str | None, list]:
+    """(the community plays of a Seeker that `deck` can make, their ids): COMBOS_COMMUNITY.json as loaded
+    (`community`), a play only while the deck holds its `cards`, a watch line only while it holds the deck cards it
+    brackets. Ids (fix round 3, R21): a shown play's own `ids` (the advice ids it carries) and a shown watch line's
+    `watch_ids` entry, in order; a play or watch line with none keeps its place id, C-<key>-<n> / C-<key>-watch (or
+    C-<key>-watch-<i>). No cap: a play is shown whole. (None, []) with no data, no entry or nothing the deck can make."""
+    key = _seeker_key(seeker_key) if isinstance(community, dict) else None
+    e = community.get(key) if key and key != "about" else None
+    if not isinstance(e, dict):
+        return None, []
+    lines, ids = [], []
+    shown = 0
+    for i, p in enumerate(e.get("plays") or [], 1):
+        if not isinstance(p, dict) or not _holds(deck, p.get("cards") or []):
+            continue
+        shown += 1
+        own = [x for x in p.get("ids") or [] if isinstance(x, str)] if isinstance(p.get("ids"), list) else []
+        ids += own or [f"C-{key}-{i}"]
+        lines.append(f"C{shown}. {_plain(p['name'])}")
+        lines.append(" Do: " + _plain(p["how"]))
+        lines.append(" Needs: " + _plain(p["needs"]))
+        lines.append(" Fails: " + _plain(p["fails"]))
+        if p.get("hold"):
+            lines.append(" Hold: " + _plain(p["hold"]))
+    watch = e.get("watch") or []
+    wids = e.get("watch_ids") if isinstance(e.get("watch_ids"), list) else []
+    seen = []
+    for i, t in enumerate(watch, 1):
+        # its own Seeker and Legacy, relics and terrain are no deck cards: never needed
+        need = [n for n in re.findall(r"\[([^\]]*)\]", t) if _db_types().get(n) in DECK_TYPES]
+        if _holds(deck, need):
+            seen.append(t)
+            w = wids[i - 1] if i <= len(wids) and isinstance(wids[i - 1], list) else []
+            w = [x for x in w if isinstance(x, str)]
+            ids += w or [f"C-{key}-watch" if len(watch) == 1 else f"C-{key}-watch-{i}"]
+    if seen:
+        lines.append("Watch: " + " ".join(_plain(t) for t in seen))
+    if not lines:
+        return None, []
+    return "\n".join([COMMUNITY_HEAD] + lines), ids
+
+
+def sheet_with_community(seeker_key: str | None, deck, community: dict | None) -> tuple[str | None, list]:
+    """(the sheet, then the community block when it has one; the block's ids). With no community data: (sheet(),
+    []), byte for byte. The sheet is the unchanged prefix."""
+    base = sheet(seeker_key)
+    block, ids = community_block(seeker_key, deck, community) if community is not None else (None, [])
+    if block is None:
+        return base, []
+    return (base + "\n" + block if base else block), ids
+
+
 def start_line(seeker_key: str | None) -> str | None:
     """One line for the start of a game saying the sheet exists, or None when there is no sheet."""
     key = _seeker_key(seeker_key)

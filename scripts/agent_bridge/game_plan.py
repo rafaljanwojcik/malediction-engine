@@ -307,6 +307,10 @@ RULES_MAX = 5
 AMENDS_PER_ROUND = 3
 COPY_SHARE = 0.35  # a field with this share of its word 3-grams in the handbook + deck guide + sheet is a copy
 COPY_MIN_GRAMS = 5  # a field with fewer 3-grams is too short to call a copy
+# S344 (review12 P16 / R38, the owner's rule: r007p2's own "husks:" sentence, naming the enemy Seeker, was refused as
+# 38% copied for one reused advice phrase): a field whose every sentence names this game's things (has_anchor) is a
+# copy only when this share or more of it is copied
+COPY_ANCHORED_SHARE = 0.5
 GENERIC_MAX = 1  # sentences a field may hold that name nothing of this game
 RULE_FORMS = (
     "keep <N> echo [until R<n>] [while <enemy> stands]",
@@ -357,6 +361,14 @@ GAME_START_LINE = (
     "carrier:, echo:, husks:, rule:, note:); `plan help` gives the forms."
 )
 GAME_LATE_LINE = START_PREFIX + "no game plan is written (optional: `plan game` and one field a line; `plan help`)."
+# Step 12 (the `plan` community mode): the community starting plan (COMMUNITY_PLAN.json, passed in already loaded) seeds
+# the game plan. Its fields are taken only while the book holds a seed; with none every reply is what it was.
+SEED_FIELDS = ("role", "r1", "r2", "r3", "r4")
+SEED_CAPS = {"role": 80, "r1": 200, "r2": 200, "r3": 200, "r4": 200}  # their own caps, outside GAME_CAP
+SEED_ROUND_TOP = 4  # r4 is round 4 and later
+SEED_HEAD = "COMMUNITY STARTING PLAN (suggestions; yours to change)"
+SEED_FROM = "from the community starting plan"
+KEPT_FROM_SETUP = "r1 kept from your setup plan"
 CHECK_HEAD = "GAME PLAN CHECK ("
 # `plan keep` (S296): no round check waits for an answer; the old habit is accepted and changes nothing
 NO_CHECK_KEEP = "plan keep: nothing to answer (the plan stays as it is)"
@@ -482,6 +494,10 @@ class PlanCtx:
         self._grams: set | None = None
         self.parse_rule = c.get("parse_rule") if callable(c.get("parse_rule")) else None
         self.v = c.get("v")
+        # Step 12: the community starting plan's role / r1..r4 (PlanBook._ctx, only while the book holds a seed);
+        # None: no seed, the seed fields are no fields
+        sf = c.get("seed_fields")
+        self.seed_fields = dict(sf) if isinstance(sf, dict) else None
         # the skills either seat's cards print (an anchor: "Onslaught on a wounded unit" is of this game's decks)
         held = set(self.own or {}) | set(self.enemy or {}) | extra_own | extra_enemy
         self.skills = _skill_names_of(held)
@@ -548,13 +564,19 @@ def _short_names(seekers: set) -> list:
     return sorted(out)
 
 
+def _esc(w: str) -> str:
+    """S344 (review12 P16 / R38, r007p2: "Nartak's" named the enemy Seeker but read as nothing of this game): a word's
+    inner apostrophe may be left out ("nar'tak" reads "nartak" too)."""
+    return "'?".join(re.escape(p) for p in w.split("'"))
+
+
 def _word_rx(w: str) -> str:
     """One word of a card name, any case, its plural too (knight/knights, crossbowman/crossbowmen)."""
     if w.endswith("man") and len(w) > 4:
-        return re.escape(w[:-3]) + "m[ae]n"
+        return _esc(w[:-3]) + "m[ae]n"
     if w.endswith("y") and len(w) > 3:
-        return re.escape(w[:-1]) + "(?:y|ies)"
-    return re.escape(w) + "(?:e?s)?"
+        return _esc(w[:-1]) + "(?:y|ies)"
+    return _esc(w) + "(?:e?s)?"
 
 
 def _loose_rx(cards: set) -> list:
@@ -573,7 +595,8 @@ def _loose_rx(cards: set) -> list:
             if not words or (len(words) == 1 and len(words[0]) < 4):
                 continue
             body = r"[\s,\-]+".join(_word_rx(w) for w in words)
-            out.append((re.compile(rf"(?<![\w'-]){body}(?![\w'-])"), name))
+            # S344 (R38): a possessive ("Nar'Tak's melee") is the name too
+            out.append((re.compile(rf"(?<![\w'-]){body}(?:'s)?(?![\w'-])"), name))
         words = re.findall(r"[a-z0-9']+", head.lower())
         if (db().get(name) or {}).get("card_type") == "unit" and len(words) > 1:
             # a unit by one word of its name after an article ("the Maulers", "their Knights"): its first or last
@@ -601,6 +624,13 @@ def copied_share(text: str, ctx: PlanCtx) -> float:
     if not src:
         return 0.0
     return len(g & src) / len(g)
+
+
+def copy_limit(text: str, ctx: PlanCtx) -> float:
+    """S344 (R38): the copied share at which `text` is refused: COPY_ANCHORED_SHARE when every sentence of it names
+    something of this game (has_anchor), else COPY_SHARE."""
+    ss = sentences(text)
+    return COPY_ANCHORED_SHARE if ss and all(has_anchor(x, ctx) for x in ss) else COPY_SHARE
 
 
 def sentences(text: str) -> list[str]:
@@ -634,17 +664,41 @@ def _clip(text: str, n: int = 80) -> str:
     return t if len(t) <= n else t[: n - 3].rstrip() + "..."
 
 
-def text_checks(field: str, text: str, ctx: PlanCtx) -> str | None:
+SEED_SENTENCE_SHARE = 0.5  # a sentence with this share of its word 3-grams in its field's seed text is the seed's
+
+
+def _words(text: str) -> list:
+    return re.findall(r"[a-z0-9']+", _norm(str(text or "")).lower())
+
+
+def seed_sentence(sentence: str, seed_text: str | None) -> bool:
+    """Fix round 3 (R4): `sentence` is one of the seed text's own, as adopted with small edits (a period dropped, a
+    word changed, a prefix): SEED_SENTENCE_SHARE of its word 3-grams are in the seed text (a sentence under three words:
+    every word is). False with no seed text."""
+    if not isinstance(seed_text, str) or not seed_text.strip():
+        return False
+    w = _words(sentence)
+    if not w:
+        return False
+    if len(w) < 3:
+        return set(w) <= set(_words(seed_text))
+    g = _grams(sentence)
+    return len(g & _grams(seed_text)) / len(g) >= SEED_SENTENCE_SHARE
+
+
+def text_checks(field: str, text: str, ctx: PlanCtx, seed_text: str | None = None) -> str | None:
     """The two text checks every field but `rule` passes: at most GENERIC_MAX sentences that name nothing of this
-    game, and not a copy of the handbook, the deck guide or the sheet. The refusal's text, or None."""
-    gen = generic_sentences(text, ctx)
+    game, and not a copy of the handbook, the deck guide or the sheet. The refusal's text, or None. Fix round 3 (R4):
+    with `seed_text` (the field's community seed text) a sentence of the seed's own (seed_sentence) is not counted as
+    one that names nothing of this game."""
+    gen = [s for s in generic_sentences(text, ctx) if not seed_sentence(s, seed_text)]
     if len(gen) > GENERIC_MAX:
         return (
             f'{field}: "{_clip(gen[GENERIC_MAX])}" names nothing of this game (a husk, a card, a unit, a round); a '
             f"field may hold {GENERIC_MAX} such sentence, this one holds {len(gen)}"
         )
     share = copied_share(text, ctx)
-    if share >= COPY_SHARE:
+    if share >= copy_limit(text, ctx):
         return (
             f"{field}: {round(share * 100)}% of it is copied from the handbook, your deck guide or your sheet; write "
             "what you will do in this game, in your own words"
@@ -894,6 +948,18 @@ def _chars(fields: dict) -> int:
     return sum(len(f"{k}: {v}") for k, v in fields.items() if v)
 
 
+def _main_chars(fields: dict) -> int:
+    """The game plan's size against GAME_CAP: the seed fields (Step 12) have caps of their own (SEED_CAPS)."""
+    return _chars({k: v for k, v in fields.items() if k not in SEED_FIELDS})
+
+
+def same_text(a, b) -> bool:
+    """Two texts equal but for whitespace and curly quotes (a seed field adopted word for word)."""
+    if not isinstance(a, str) or not isinstance(b, str):
+        return False
+    return re.sub(r"\s+", " ", _norm(a)).strip() == re.sub(r"\s+", " ", _norm(b)).strip()
+
+
 class SetupPlan:
     """The setup plan: terrain, husks, bid, corner, r1. S313: the bid is optional free text (what the corner is worth);
     no rule is made from it (the card is picked at the bid, from the hand then)."""
@@ -934,7 +1000,7 @@ class SetupPlan:
             drop("corner", "corner: say what you take if you win the bid: zone, initiative or either (and why)")
         for f in list(fields):
             share = copied_share(fields[f], c)
-            if share >= COPY_SHARE:
+            if share >= copy_limit(fields[f], c):
                 drop(
                     f,
                     f"{f}: {round(share * 100)}% of it is copied from the handbook, your deck guide or your sheet; "
@@ -975,13 +1041,17 @@ class GamePlan:
     @staticmethod
     def check_field(field: str, text: str, ctx: PlanCtx) -> str | None:
         """Why `text` cannot be field `field` (cap, unit codes, anchor, the two text checks), or None."""
-        cap = FIELD_CAPS.get(field)
+        cap = FIELD_CAPS.get(field) or SEED_CAPS.get(field)
         if cap and len(text) > cap:
             return f"{field}: {len(text)} characters, over {cap}"
+        # Step 12: a seed field the agent adopts word for word is never refused as a copy or as generic text; fix
+        # round 3 (R4): adopted with edits, the seed's own sentences are not counted as generic (the copy check stays)
+        seed_text = (ctx.seed_fields or {}).get(field) if field in SEED_FIELDS else None
+        adopted = seed_text is not None and same_text(text, seed_text)
         return (
             _code_check(field, text, ctx)
             or anchor_check(field, text, ctx)
-            or (text_checks(field, text, ctx) if field != "rule" else None)
+            or (text_checks(field, text, ctx, seed_text) if field != "rule" and not adopted else None)
         )
 
     @staticmethod
@@ -1019,17 +1089,18 @@ class GamePlan:
         c = PlanCtx(ctx)
         label = "plan game"
         no = f"{label}: REFUSED, nothing stored: "
-        fields, rule_lines, dropped = parse_fields_lenient(GAME_HEAD_RX.sub("", str(text or ""), count=1), GAME_FIELDS)
+        names = GAME_FIELDS + (SEED_FIELDS if c.seed_fields is not None else ())
+        fields, rule_lines, dropped = parse_fields_lenient(GAME_HEAD_RX.sub("", str(text or ""), count=1), names)
         fields = {k: v for k, v in fields.items() if v}
         self.dropped = dropped
-        for f in GAME_FIELDS:
+        for f in names:
             if f in fields:
                 why = self.check_field(f, fields[f], c)
                 if why:
                     fields.pop(f)
                     dropped.append(why)
         for f in reversed(GAME_FIELDS):
-            if f in fields and _chars(fields) > GAME_CAP:
+            if f in fields and _main_chars(fields) > GAME_CAP:
                 fields.pop(f)
                 dropped.append(f"{f}: the plan is over {GAME_CAP:,} characters without the rules with it")
         if len(rule_lines) > RULES_MAX:
@@ -1045,7 +1116,7 @@ class GamePlan:
         if not fields and not rules:
             return False, no + (" | ".join(dropped) or "no field found (fields: " + ", ".join(GAME_FIELDS) + ")")
         self.fields, self.rules = fields, rules
-        n = _chars(fields)
+        n = _main_chars(fields)
         v = f" as v{c.v}" if c.v else ""
         reply = f"{label}: stored{v} ({n:,} of {GAME_CAP:,} characters; {rules_said(rules)})" + unchecked_said(rules)
         miss = [f for f in GAME_REQUIRED if f not in fields]
@@ -1057,12 +1128,14 @@ class GamePlan:
         return True, reply + dropped_line(label, dropped)
 
     def lines(self) -> list[str]:
-        return [f"{f}: {self.fields[f]}" for f in GAME_FIELDS if f != "rule" and self.fields.get(f)] + [
-            f"rule {r['n']}: {r['text']}" for r in self.rules
-        ]
+        return (
+            [f"{f}: {self.fields[f]}" for f in GAME_FIELDS if f != "rule" and self.fields.get(f)]
+            + [f"{f}: {self.fields[f]}" for f in SEED_FIELDS if self.fields.get(f)]
+            + [f"rule {r['n']}: {r['text']}" for r in self.rules]
+        )
 
     def chars(self) -> int:
-        return _chars(self.fields)
+        return _main_chars(self.fields)
 
     def to_dict(self) -> dict:
         return {
@@ -1083,13 +1156,112 @@ def rules_said(rules: list) -> str:
     return f"{len(rules)} rule{'s' if len(rules) != 1 else ''}: " + " | ".join(f"{r['n']} {r['text']}" for r in rules)
 
 
+# ---- Step 12: the community starting plan (the `plan` community mode)
+def make_seed(plan: dict | None, seeker_key: str | None) -> dict | None:
+    """The seed a PlanBook holds, from COMMUNITY_PLAN.json as loaded (`plan`; None outside the `plan` mode: no seed):
+    {seeker, fields {role, r1..r4 that are not null}, timing, round (the Seeker's deploy round or None), carriers, ids
+    {field: [advice ids]}, general [{id, rounds [lo, hi], text}]}. A Seeker without an entry gets the general items;
+    the general items an entry's `exclude` names are left out for that Seeker (start block and round lines)."""
+    if not isinstance(plan, dict):
+        return None
+    e = plan.get(seeker_key) if seeker_key and seeker_key not in ("about", "general", "plan_swaps") else None
+    e = e if isinstance(e, dict) else {}
+    out_ids = set(e.get("exclude") or []) if isinstance(e.get("exclude"), list) else set()
+    items = [
+        g for g in (plan.get("general") or {}).get("items") or [] if isinstance(g, dict) and g.get("id") not in out_ids
+    ]
+    return {
+        "seeker": seeker_key,
+        "fields": {f: e[f] for f in SEED_FIELDS if isinstance(e.get(f), str) and e[f].strip()},
+        "timing": e.get("seeker_timing") or None,
+        "round": e.get("seeker_round") if isinstance(e.get("seeker_round"), int) else None,
+        "carriers": e.get("carriers") or None,
+        "ids": {k: list(v) for k, v in (e.get("ids") or {}).items() if isinstance(v, list)},
+        "general": [
+            {"id": g.get("id"), "rounds": list(g.get("rounds") or []), "text": g.get("text")}
+            for g in items
+            if isinstance(g, dict) and g.get("text") and len(g.get("rounds") or []) == 2
+        ],
+    }
+
+
+def seed_general(seed: dict | None, rnd: int) -> list:
+    """The seed's general items a round line of round `rnd` says, in file order: those whose range STARTS in `rnd`, from
+    round 2 (fix round 3, decision 1: a general item is in the start block and at most once more, in the line of the
+    first round of its range; an item starting in round 1 is the start block's only)."""
+    r = int(rnd)
+    return [g for g in (seed or {}).get("general") or [] if r >= 2 and g["rounds"][0] == r]
+
+
+def _rounds_label(lo: int, hi: int) -> str:
+    def one(r):
+        return f"R{r}+" if r >= SEED_ROUND_TOP else f"R{r}"
+
+    return one(lo) if lo == hi else f"{one(lo)}-{one(hi)}"
+
+
+def seed_text_lines(seed: dict | None) -> list:
+    """The seed's lines as the start block and `plan` show them: the Seeker's role, rounds, deploy timing and
+    carriers, then the general items with their rounds."""
+    if seed is None:
+        return []
+    sf = seed.get("fields") or {}
+    out = [SEED_HEAD + ":"]
+    for f in SEED_FIELDS:
+        if sf.get(f):
+            out.append(f"  {f} (R4 and later): {sf[f]}" if f == "r4" else f"  {f}: {sf[f]}")
+    if seed.get("timing"):
+        out.append(f"  Seeker: {seed['timing']}")
+    if seed.get("carriers"):
+        out.append(f"  carriers: {seed['carriers']}")
+    for g in seed.get("general") or []:
+        out.append(f"  any Seeker, {_rounds_label(*g['rounds'])}: {g['text']}")
+    return out
+
+
+def game_start_lines(seed: dict | None) -> list:
+    """The lines at the seat's first R1 deploy decision: GAME_START_LINE alone with no seed; with one, the community
+    starting plan in its place (it invites a plan; nothing waits for it)."""
+    if seed is None:
+        return [GAME_START_LINE]
+    if seed.get("fields"):
+        head = (
+            START_PREFIX
+            + SEED_HEAD
+            + ". Optional: your own game plan, `plan game` and one field a line (win:, targets:, "
+            "carrier:, echo:, husks:, rule:, note:; role:, r1: to r4: replace those below); a role or round you leave "
+            "out is kept from here; a second `plan game` replaces your whole plan (plan amend <field>: <text> changes "
+            "one field). `plan help` gives the forms."
+        )
+    else:
+        # fix round 3 (R27 b): a Seeker with no entry has no role or round to replace
+        head = (
+            START_PREFIX
+            + SEED_HEAD
+            + ". Optional: your own game plan, `plan game` and one field a line (win:, targets:, "
+            "carrier:, echo:, husks:, rule:, note:); a second `plan game` replaces your whole plan (plan amend "
+            "<field>: <text> changes one field). `plan help` gives the forms."
+        )
+    return [head] + seed_text_lines(seed)[1:]
+
+
+def seed_ids(seed: dict | None) -> list:
+    """The advice ids the start block shows (the trail's record of it)."""
+    if seed is None:
+        return []
+    out = []
+    for f in ("role", "r1", "r2", "r3", "r4", "seeker_timing", "carriers"):
+        out += (seed.get("ids") or {}).get(f) or []
+    return list(dict.fromkeys(out + [g["id"] for g in seed.get("general") or []]))
+
+
 # ---- the plan book: both plans, their versions, the round check
 class PlanBook:
     """One game's plans (core.py keeps it on `self.plan`, carried in PLAN_STATE): the setup plan, the game plan, every
     version, the round check and its snapshot, the rule nudges, the counts. Trail rows (kind `plan`, docs/dev/
     agent_game_plan.md "What is recorded") are queued in `events`; core writes them (drain_events)."""
 
-    def __init__(self, parse_rule=None):
+    def __init__(self, parse_rule=None, seed: dict | None = None):
         self.setup: SetupPlan | None = None
         self.game: GamePlan | None = None
         self.versions: list = []
@@ -1111,6 +1283,12 @@ class PlanBook:
         self.legacy: dict | None = None  # an old three-part plan carried from an older connector
         self.events: list = []
         self._parse = parse_rule
+        # Step 12 (the `plan` community mode): the community starting plan (make_seed), None outside it; the round
+        # whose line (round_line) was said last; the seed fields the game plan's last write took from the seed
+        self.seed: dict | None = seed
+        self.round_said: int | None = None
+        self.seeded: list = []
+        self.round_lines = 0
 
     # -- helpers
     @property
@@ -1123,6 +1301,8 @@ class PlanBook:
             c["parse_rule"] = self._parse
         if v is not None:
             c["v"] = v
+        if self.seed is not None:
+            c["seed_fields"] = dict(self.seed.get("fields") or {})
         return c
 
     def _event(self, event: str, rnd, dno, **args) -> None:
@@ -1187,12 +1367,17 @@ class PlanBook:
             self.refused += 1
             self._event("refused", rnd, dno, cmd="game", field=None, why=reply)
             return ok, reply
+        seeded, kept = self._fill_from_seed(gp)
+        # S343 (step 12 V20, r008p1: a second `plan game` replaced the whole plan; the texts read as a merge)
+        if self.game is not None:
+            reply += "; it replaced your earlier game plan whole (plan amend <field>: <text> changes one field)"
         self.game = gp
         v = self._version("game", rnd, dno)
         # fix round (review lifecycle #3): a whole new game plan answers an open round check
         self._answer("game")
         if snap is not None:
             self.snap = snap
+        extra = ({"seeded": seeded, **({"kept": kept} if kept else {})}) if self.seed is not None else {}
         self._event(
             "game_write",
             rnd,
@@ -1202,10 +1387,47 @@ class PlanBook:
             rules=[{"n": r["n"], "text": r["text"], "form": r.get("form")} for r in gp.rules],
             chars=gp.chars(),
             dropped=list(gp.dropped),
+            **extra,
         )
+        if seeded:
+            reply += f"\n{SEED_FROM}: {', '.join(seeded)} (plan amend <field>: <text> changes one)"
+        if kept:
+            reply += "\n" + KEPT_FROM_SETUP
         # S303 (M1): a win that counts on the deck end, with the live clock and lead no longer behind it: one line
         line = hold_line(gp.fields.get("win"), snap) if snap is not None else None
         return ok, reply + ("\n" + line if line else "")
+
+    def _fill_from_seed(self, gp: GamePlan) -> tuple[list, list]:
+        """Step 12: (the seed fields a game plan leaves out (or that were dropped) taken from the seed, in SEED_FIELDS
+        order; the fields kept from the setup plan): ([], []) with no seed. Fix round 3 (R5): r1 left out is the setup
+        plan's r1 when it holds one (the agent's own, written before the seed was shown), never the seed's."""
+        if self.seed is None:
+            return [], []
+        sf = self.seed.get("fields") or {}
+        kept = []
+        setup_r1 = self.setup.fields.get("r1") if self.setup is not None else None
+        if setup_r1 and not gp.fields.get("r1"):
+            gp.fields["r1"] = setup_r1
+            kept.append("r1")
+        out = [f for f in SEED_FIELDS if sf.get(f) and not gp.fields.get(f)]
+        for f in out:
+            gp.fields[f] = sf[f]
+        self.seeded = out
+        return out, kept
+
+    def _fill_from_seed_fields(self, gp: GamePlan, field: str) -> tuple[list, list]:
+        """Fix round 3 (R26): a game plan begun by `plan amend <field>` with none written: the seed's fields but
+        `field` (the setup plan's r1 first, R5), as (seeded, kept)."""
+        sf = self.seed.get("fields") or {}
+        kept = []
+        setup_r1 = self.setup.fields.get("r1") if self.setup is not None else None
+        if setup_r1 and field != "r1":
+            gp.fields["r1"] = setup_r1
+            kept.append("r1")
+        out = [f for f in SEED_FIELDS if sf.get(f) and f != field and not gp.fields.get(f)]
+        for f in out:
+            gp.fields[f] = sf[f]
+        return out, kept
 
     def _changes_left(self, rnd) -> bool:
         return self.changes.get(rnd, 0) < AMENDS_PER_ROUND
@@ -1225,11 +1447,23 @@ class PlanBook:
         label = "plan amend"
         if field == "rule":
             return False, f"{label}: a rule is changed with plan rule <n>: <rule> (or plan rule <n> off)"
-        target = self.game if (self.game is not None and field in GAME_FIELDS) else None
+        seed_field = self.seed is not None and field in SEED_FIELDS
+        fresh = None
+        fresh_note = ""
+        if seed_field and self.game is None and not (self.setup is not None and field in SETUP_FIELDS):
+            # Step 12: a round of the community starting plan changed before any game plan is written: the game plan
+            # starts as the seed's fields (no win yet), stored only if the amend passes (r1 with a setup plan and no
+            # game plan stays the setup plan's r1, as before)
+            fresh = GamePlan()
+            fresh_seeded, fresh_kept = self._fill_from_seed_fields(fresh, field)
+        game = self.game if self.game is not None else fresh
+        target = game if (game is not None and (field in GAME_FIELDS or seed_field)) else None
         if target is None and self.setup is not None and field in SETUP_FIELDS and self.game is None:
             target = self.setup
         if target is None:
             have = GAME_FIELDS if self.game is not None else SETUP_FIELDS if self.setup is not None else ()
+            if self.seed is not None and self.game is not None:
+                have = GAME_FIELDS + SEED_FIELDS
             if not have:
                 return False, f"{label}: no plan is written yet (plan setup ... or plan game ...)"
             return False, f"{label}: {field!r} is no field of your plan (fields: {', '.join(have)})"
@@ -1240,21 +1474,30 @@ class PlanBook:
             return False, f"{label}: no text (plan amend {field}: <text>)"
         c = PlanCtx(self._ctx(ctx))
         old = target.fields.get(field)
-        if target is self.game and field == "win" and score_only(text, c):
+        if target is game and field == "win" and score_only(text, c):
             # S296: the win field is no score report; an amend that only restates the score is taken (no refusal,
             # no change, no version: the score is in every view)
             return True, f"plan amend win: the score is in every view; your plan stays v{self.v}"
-        if target is self.game:
+        if target is game:
             why = GamePlan.check_field(field, text, c)
             new_fields = {**target.fields, field: text}
-            if not why and _chars(new_fields) > GAME_CAP:
-                why = f"{_chars(new_fields):,} characters without the rules, over {GAME_CAP:,}"
+            if not why and _main_chars(new_fields) > GAME_CAP:
+                why = f"{_main_chars(new_fields):,} characters without the rules, over {GAME_CAP:,}"
             if why:
                 self.refused += 1
                 self._event("refused", rnd, dno, cmd="amend", field=field, why=why)
                 return False, f"{label}: REFUSED, nothing changed: {why}"
             target.fields = new_fields
+            self.game = game
             kind = "game"
+            if fresh is not None:
+                # fix round 3 (R26): the game plan made from the seed: the fields taken from it named and recorded
+                self.seeded = fresh_seeded
+                tail = [f"{SEED_FROM}: {', '.join(fresh_seeded)}"] if fresh_seeded else []
+                tail += [KEPT_FROM_SETUP] if fresh_kept else []
+                fresh_note = "\n" + "; ".join(tail + ["no win yet (plan amend win: <text> adds it)"])
+            elif field in self.seeded:
+                self.seeded = [f for f in self.seeded if f != field]  # R26: amended, no longer the seed's
         else:
             trial = SetupPlan()
             fields = {**target.fields, field: text}
@@ -1276,8 +1519,9 @@ class PlanBook:
         v_from = self.v
         v = self._version(kind, rnd, dno)
         self._answer("amend")
-        self._event("amend", rnd, dno, v_from=v_from, v_to=v, field=field, old=old, new=text)
-        return True, f"plan amended: v{v} ({field})"
+        extra = {"seeded": list(self.seeded)} if self.seed is not None and kind == "game" else {}
+        self._event("amend", rnd, dno, v_from=v_from, v_to=v, field=field, old=old, new=text, **extra)
+        return True, f"plan amended: v{v} ({field})" + fresh_note
 
     def set_rule(self, n, text: str, ctx: dict | None, rnd=None, dno=None) -> tuple[bool, str]:
         """`plan rule <n>: <rule>`: rule n replaced (n = one past the last adds one), parsed by plan_rules."""
@@ -1395,11 +1639,61 @@ class PlanBook:
             if self.base_round != rnd:
                 self.base, self.base_round = now, rnd
             return None
-        text = reshow_block(self, now, changes)
+        text = reshow_block(self, now, changes, dno)
         self.check = {"round": rnd, "shown_decision": dno, "answered": "advisory"}
         self._event("check_shown", rnd, dno, v=self.v, deltas=snap_diff(now, base), trigger=[k for k, _t in changes])
         self.snap = self.base = now
         self.base_round = rnd
+        return text
+
+    # -- Step 12: the community starting plan's round line
+    def seed_field(self, field: str) -> tuple[str | None, bool]:
+        """(the text of seed field `field` in force, whether it is the agent's own): the game plan's when written
+        there and not the seed's own text, else the seed's."""
+        sf = (self.seed or {}).get("fields") or {}
+        own = (self.game.fields.get(field) if self.game is not None else None) or None
+        if own is not None:
+            return own, not same_text(own, sf.get(field))
+        return sf.get(field), False
+
+    def round_text(self, rnd) -> tuple[str | None, list, bool]:
+        """(the round's line, the advice ids it carries, whether the Seeker's part is the agent's own text). Fix round
+        3 (decision 1): only what is new in round `rnd`: the Seeker's r2 / r3 in their round, r4 once, at round 4
+        (labelled R4+), and the general items whose range starts in `rnd` (seed_general). (None, [], False) with no
+        seed, in round 1 (the start block's), from round 5, or with nothing new. Marked a community suggestion when it
+        holds community text; the amend hint only when it has a Seeker part (R27). Pure (round_line says it once)."""
+        if self.seed is None or not isinstance(rnd, int) or rnd < 2:
+            return None, [], False
+        f = f"r{rnd}"
+        text, own = self.seed_field(f)
+        parts, ids = [], []
+        if text:
+            parts.append(text)
+            if not own:
+                ids += list(((self.seed.get("ids") or {}).get(f)) or [])
+        general = seed_general(self.seed, rnd)
+        for g in general:
+            parts.append(g["text"])
+            ids.append(g["id"])
+        if not parts:
+            return None, [], False
+        tail = ["community suggestion"] if (text and not own) or general else []
+        if text:
+            tail.append(f"plan amend {f}: ... to change it")
+        label = f"R{rnd}+" if rnd >= SEED_ROUND_TOP else f"R{rnd}"
+        return f"PLAN {label}: " + " ".join(parts) + " (" + "; ".join(tail) + ")", ids, own
+
+    def round_line(self, rnd, dno=None) -> str | None:
+        """Step 12: once a round from round 2, the round's line (round_text); never a stop, nothing waits for it.
+        None with no seed, in round 1, when said already this round, or with nothing for the round."""
+        if self.seed is None or not isinstance(rnd, int) or rnd < 2 or self.round_said == rnd:
+            return None
+        text, ids, own = self.round_text(rnd)
+        if text is None:
+            return None
+        self.round_said = rnd
+        self.round_lines += 1
+        self._event("round_line", rnd, dno, ids=ids, own=own, chars=len(text))
         return text
 
     # -- the rule nudges (core records them; the check block says them)
@@ -1461,10 +1755,14 @@ class PlanBook:
     # -- reading
     def text(self) -> str:
         """`plan`: both plans as stored, the version, the rules."""
+        seed_lines = seed_text_lines(self.seed) if self.seed is not None and self.game is None else []
         if not self.written() and not self.legacy:
-            return (
-                "No plan written yet: `plan setup` (at your first decision) and `plan game` (at your first deploy "
-                "decision), one field a line; `plan help` gives the forms."
+            return "\n".join(
+                [
+                    "No plan written yet: `plan setup` (at your first decision) and `plan game` (at your first deploy "
+                    "decision), one field a line; `plan help` gives the forms."
+                ]
+                + seed_lines
             )
         out = [f"YOUR PLAN (v{self.v}):"]
         if self.setup is not None:
@@ -1477,7 +1775,7 @@ class PlanBook:
         if self.legacy:
             out.append("AN EARLIER PLAN (an older connector's three parts):")
             out += [f"  {PART_HEADS.get(p, p.upper())}: {b}" for p, b in self.legacy.items() if b]
-        return "\n".join(out)
+        return "\n".join(out + seed_lines)
 
     def summary(self) -> dict:
         """summary.game_plan (docs/dev/agent_game_plan.md "What is recorded")."""
@@ -1504,6 +1802,7 @@ class PlanBook:
             "refused": self.refused,
             "reads": self.reads,
             "material_reads": self.material_reads,
+            **({"community": {"seeded": list(self.seeded), "round_lines": self.round_lines}} if self.seed else {}),
         }
 
     def to_dict(self) -> dict:
@@ -1517,6 +1816,16 @@ class PlanBook:
             "base": self.base,
             "base_round": self.base_round,
             "legacy": self.legacy,
+            **(
+                {
+                    "seed": self.seed,
+                    "round_said": self.round_said,
+                    "seeded": list(self.seeded),
+                    "round_lines": self.round_lines,
+                }
+                if self.seed is not None
+                else {}
+            ),
         }
 
     @classmethod
@@ -1548,6 +1857,11 @@ class PlanBook:
         b.base = d.get("base") if isinstance(d.get("base"), dict) else None
         b.base_round = d.get("base_round") if isinstance(d.get("base_round"), int) else None
         b.legacy = d.get("legacy") if isinstance(d.get("legacy"), dict) else None
+        if isinstance(d.get("seed"), dict):
+            b.seed = d["seed"]
+            b.round_said = d.get("round_said") if isinstance(d.get("round_said"), int) else None
+            b.seeded = list(d.get("seeded") or [])
+            b.round_lines = d.get("round_lines") if isinstance(d.get("round_lines"), int) else 0
         return b
 
     @classmethod
@@ -1592,13 +1906,15 @@ def _field_item(s, fields: tuple) -> bool:
     return re.match(rf"^\s*(?:[-*]\s+)?(?:{alts})\s*:", s, re.I) is not None
 
 
-def split_plan_steps(steps) -> tuple[list, list]:
+def split_plan_steps(steps, seed: bool = False) -> tuple[list, list]:
     """An act's plan pseudo-steps ("plan keep", "plan amend ...", "plan rule ...") wherever they stand, and its game
     steps in their order (S303, B1: a plan step after a game step no longer stops the act or drops what follows).
     S310 (triage5, g022p1: act ["plan game", "win: ...", "rule: ..."] was refused "no field found" and its fields
     sent to the game as steps): the items right after a "plan game" / "plan setup" step that are fields of that plan
     are joined into it, one a line, as a plan step of one string reads them; the first item that is no such field
-    ends the plan step (a game answer is never joined)."""
+    ends the plan step (a game answer is never joined). Fix round 3 (R1): with `seed` (the book holds a community
+    starting plan) role: and r1: to r4: are fields of a "plan game" step too; without it the split is what it was."""
+    game_fields = GAME_FIELDS + (SEED_FIELDS if seed else ())
     steps = list(steps or [])
     plan, game = [], []
     fields: tuple | None = None
@@ -1610,7 +1926,7 @@ def split_plan_steps(steps) -> tuple[list, list]:
         if _is_plan_step(s):
             plan.append(s)
             if re.match(r"^\s*plan\s+game\b", s, re.I):
-                fields = GAME_FIELDS
+                fields = game_fields
             elif re.match(r"^\s*plan\s+setup\b", s, re.I):
                 fields = SETUP_FIELDS
         else:
@@ -1769,9 +2085,11 @@ def reshow_changes(then: dict | None, now: dict | None) -> list:
     return out
 
 
-def reshow_block(book: PlanBook, now: dict, changes: list) -> str:
+def reshow_block(book: PlanBook, now: dict, changes: list, dno=None) -> str:
     """S296: the short block that shows the plan again: what changed, the game plan's fields (names resolved to
-    codes) and its rules, and that `plan amend` is there. Nothing waits for an answer."""
+    codes) and its rules, and that `plan amend` is there. Nothing waits for an answer. Step 12 (fix round 3, R7): the
+    round's line of the community starting plan when it was not said this round yet, through round_line (its trail
+    row, `dno` its decision, and its count); never twice in a round."""
     rnd = now.get("round")
     out = [
         f"{CHECK_HEAD}R{rnd}, plan v{book.v}): " + "; ".join(t for _k, t in changes) + ". If your plan no longer "
@@ -1788,6 +2106,9 @@ def reshow_block(book: PlanBook, now: dict, changes: list) -> str:
     line = hold_line(f.get("win"), now)
     if line:
         out.append("  " + line)
+    rl = book.round_line(rnd, dno) if book.seed is not None else None
+    if rl:
+        out.append("  " + rl)  # Step 12: the round's line of the community starting plan
     return "\n".join(out)
 
 
