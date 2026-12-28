@@ -59,6 +59,10 @@ describe("S388 L: a Decks half's layout", function()
         assert.is_true(ring.y - 74 >= 14, "name row to icons: " .. (ring.y - 74))
         -- the row's header sits in that gap, under the hint, above the ring
         assert.is_true(head.y >= hint.y + hint.h and head.y + head.h <= ring.y)
+        -- AMENDED (owner, sixth look: it touched the portrait live): a clear gap under the portrait (60 px at y 12,
+        -- so its bottom is 72) and its own gap above the icon ring
+        assert.is_true(head.y - 72 >= 10, "portrait to header: " .. (head.y - 72))
+        assert.is_true(ring.y - (head.y + head.h) >= 6, "header to icons: " .. (ring.y - (head.y + head.h)))
         assert.is_true(label.y >= ring.y + ring.h)
         assert.is_true(custom.y - (label.y + label.h) >= 6)
         assert.is_true(count.y >= custom.y + custom.h)

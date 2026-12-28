@@ -1202,7 +1202,7 @@ local ENGINE_XML = [[
              attribute of engineLandingAnalyserArt (a registered asset; for now the Hard level card's). -->
         <Panel id="engineLandingAnalyser" width="262" height="360" rectAlignment="MiddleCenter" offsetXY="420 -20">
             <Panel color="#2A2416F2" outline="#F0C85A" outlineSize="2 2" raycastTarget="false" />
-            <Image id="engineLandingAnalyserArt" image="engineMenu_hard" width="210" height="210"
+            <Image id="engineLandingAnalyserArt" image="engineMenu_workshop" width="210" height="210"
                 rectAlignment="UpperCenter" offsetXY="0 -22" preserveAspect="true" raycastTarget="false" />
             <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
                 raycastTarget="false">

@@ -227,13 +227,15 @@ local MENU_ART = {
     hard = "11334418619528447870/600B55CAAFF26FC01EE8B534E1BA484E881794AC/",
     learn = "10324448137450370698/FAA026CDF818B41EDA0EF1039E20CCF67133E8D1/",
     normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
+    -- the Deck Workshop card: a card in a flask, drawn for the engine (2026-12-28)
+    workshop = "16118021488478157063/BFF63C35D96A15BA6EBAB12D689C5F1566E9799F/",
 }
 -- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
 -- at each side, red on the left and blue on the right; past each vortex its arms die out into one even colour
 -- that shades from red to blue across the middle (lines across the middle were tried and refused).
 -- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
 local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
-local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal" }
+local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal", "workshop" }
 local TILE_SIZE = 76
 local TILE_GAP = 6
 local TILE_FRAME = 3

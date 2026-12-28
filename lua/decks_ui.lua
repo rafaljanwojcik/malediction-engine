@@ -38,11 +38,14 @@ do
     -- S388 (owner, fourth look): a half's rows from the top (half pixels): the name row (portrait 12..74), the row
     -- header, the icon row (ring ICON_SIZE at ICON_Y; the style pills level with it), the labels (or the style's
     -- description), the custom link row, the count line, then the wall down to WALL_BOTTOM, above READY (708).
-    D.ROW_HEAD_Y = 74
-    D.ICON_SIZE, D.ICON_Y = 84, 94
-    D.LABEL_Y, D.LABEL_H, D.LABEL_FONT = 184, 38, 15
+    -- (sixth look: the header touched the portrait live) the header 12 px under the portrait (it ends at 72), the
+    -- ring 8 px under the header; the rows below are packed tighter so the wall keeps its 290..704 and no card shrinks
+    D.ROW_HEAD_Y, D.ROW_HEAD_H = 84, 14
+    D.ICON_SIZE, D.ICON_Y = 84, 106
+    D.LABEL_Y, D.LABEL_H, D.LABEL_FONT = 194, 36, 15
     D.PILL_H, D.PILL_FONT = 54, 19
-    D.CUSTOM_Y, D.COUNT_Y = 228, 262
+    D.CUSTOM_Y, D.CUSTOM_H = 236, 28
+    D.COUNT_Y, D.COUNT_H = 266, 20
     D.WALL_Y, D.WALL_BOTTOM = 290, 704
     ---The wall: 4 rows of cards in a card's proportions (78 x 109) filling WALL_Y..WALL_BOTTOM, 8 to a row, centred.
     D.CARD_GAP = 6
@@ -441,8 +444,9 @@ do
     ---Slot i's upper left in its half, for the card size `sz` (D.card_size_for; default the 4-row size).
     function D._slot_xy(i, sz)
         sz = sz or D.card_size_for(D.SLOTS)
-        local col = (i - 1) % D.COLS
-        local row = math.floor((i - 1) / D.COLS)
+        local cols = sz.cols or D.COLS
+        local col = (i - 1) % cols
+        local row = math.floor((i - 1) / cols)
         return sz.x + col * (sz.w + D.CARD_GAP), D.WALL_Y + row * (sz.h + D.CARD_GAP)
     end
 
@@ -450,21 +454,30 @@ do
     ---wall's left edge in the half), rows }. Up to 3 rows (24): the largest card in a card's proportions (78 x 109)
     ---that fits 8 to a row inside the half (14 px each side) and 3 rows in WALL_Y..WALL_BOTTOM; 4 rows: CARD_W x
     ---CARD_H (S388). The wall's top is WALL_Y either way, so the two halves stay level.
+    ---(sixth look) Three sizes: up to 18 distinct cards six to a row (3 rows), 19..24 eight to a row (3 rows), 25..32
+    ---eight to a row (4 rows, S388's CARD_W x CARD_H). `cols` is in the result.
     ---@return table
     function D.card_size_for(n)
-        local g = D.CARD_GAP
-        if (tonumber(n) or 0) > 3 * D.COLS then
-            return { w = D.CARD_W, h = D.CARD_H, x = D.WALL_X, rows = 4 }
+        n = tonumber(n) or 0
+        if n > 3 * D.COLS then
+            return { w = D.CARD_W, h = D.CARD_H, x = D.WALL_X, rows = 4, cols = D.COLS }
         end
+        return D._largest_card(n <= 18 and 6 or D.COLS, 3)
+    end
+
+    ---The largest card in a card's proportions with `cols` to a row inside the half (14 px each side) and `rows`
+    ---rows in WALL_Y..WALL_BOTTOM, centred: { w, h, x, rows, cols }.
+    function D._largest_card(cols, rows)
+        local g = D.CARD_GAP
         local function h_of(w)
             return math.floor(w * 109 / 78 + 0.5)
         end
-        local w = math.floor((D.HALF_W - 28 - (D.COLS - 1) * g) / D.COLS)
-        while w > 1 and 3 * h_of(w) + 2 * g > D.WALL_BOTTOM - D.WALL_Y do
+        local w = math.floor((D.HALF_W - 28 - (cols - 1) * g) / cols)
+        while w > 1 and rows * h_of(w) + (rows - 1) * g > D.WALL_BOTTOM - D.WALL_Y do
             w = w - 1
         end
-        local x = math.floor((D.HALF_W - (D.COLS * w + (D.COLS - 1) * g)) / 2)
-        return { w = w, h = h_of(w), x = x, rows = 3 }
+        local x = math.floor((D.HALF_W - (cols * w + (cols - 1) * g)) / 2)
+        return { w = w, h = h_of(w), x = x, rows = rows, cols = cols }
     end
 
     ---S389: the card size a half's wall is painted at now (the 4-row size before its first paint).
@@ -1179,10 +1192,11 @@ do
         add(
             f(
                 '<Text id="engineDecksRowHead_%s" raycastTarget="false" text="DECK" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="14 -%d" width="692" height="16" fontSize="12" fontStyle="Bold" color="%s"'
+                    .. ' offsetXY="14 -%d" width="692" height="%d" fontSize="12" fontStyle="Bold" color="%s"'
                     .. ' alignment="MiddleLeft" />',
                 cap,
                 D.ROW_HEAD_Y,
+                D.ROW_HEAD_H,
                 C.gold
             )
         )
@@ -1225,14 +1239,15 @@ do
         add(
             f(
                 '<Panel id="engineDecksCustom_%s" active="false" rectAlignment="UpperLeft" offsetXY="14 -%d"'
-                    .. ' width="692" height="30" color="#00000000">',
+                    .. ' width="692" height="%d" color="#00000000">',
                 cap,
-                D.CUSTOM_Y
+                D.CUSTOM_Y,
+                D.CUSTOM_H
             )
         )
         add(f(
             '<InputField id="engineDecksUrl_%s" onValueChanged="onDecksUrl_%s" rectAlignment="UpperLeft"'
-                .. ' offsetXY="0 0" width="560" height="30" fontSize="13" characterLimit="400"'
+                .. ' offsetXY="0 0" width="560" height="28" fontSize="13" characterLimit="400"'
                 -- (S355: a capital first letter; TTS cuts an italic lower-case p at the left edge, trims spaces)
                 .. ' placeholder="Paste the deck builder JSON URL, then LOAD"'
                 .. ' colors="#1B1517|#241D20|#241D20|#1B1517"'
@@ -1244,7 +1259,7 @@ do
         add(
             f(
                 '<Button id="engineDecksLoadUrl_%s" onClick="onDecksLoadUrl_%s" text="LOAD" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="570 0" width="122" height="30" fontSize="14" fontStyle="Bold" textColor="#1A1410"'
+                    .. ' offsetXY="570 0" width="122" height="28" fontSize="14" fontStyle="Bold" textColor="#1A1410"'
                     .. ' colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
                 cap,
                 cap,
@@ -1256,9 +1271,10 @@ do
         add(
             f(
                 '<Text id="engineDecksCount_%s" raycastTarget="false" text="" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="14 -%d" width="692" height="22" fontSize="13" color="%s" alignment="MiddleLeft" />',
+                    .. ' offsetXY="14 -%d" width="692" height="%d" fontSize="13" color="%s" alignment="MiddleLeft" />',
                 cap,
                 D.COUNT_Y,
+                D.COUNT_H,
                 C.muted
             )
         )
@@ -1585,7 +1601,7 @@ do
         end
         local hid = "engineDecksHidden_" .. cap
         D._paint(hid, "offsetXY", string.format("%d -%d", sz.x, D.WALL_Y))
-        D._paint(hid, "width", tostring(D.COLS * sz.w + (D.COLS - 1) * D.CARD_GAP))
+        D._paint(hid, "width", tostring(sz.cols * sz.w + (sz.cols - 1) * D.CARD_GAP))
         D._paint(hid, "height", tostring(sz.rows * sz.h + (sz.rows - 1) * D.CARD_GAP))
         D.paint_wall_slots("engineDecks", cap, entries, D.SLOTS, sz.w, sz.h)
         -- a custom deck's wall: online only its owner sees it; the others see the cover
