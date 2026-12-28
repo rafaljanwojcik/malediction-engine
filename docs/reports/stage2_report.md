@@ -25,7 +25,7 @@ Source Lua modules in `lua/` (**36 files**, 76,698 source lines) are concatenate
 |---|---|---|
 | `lua/cards.lua` | `scripts/gen_card_db.py` | `data/card_database.json`, `data/skill_taxonomy.json` |
 | `lua/card_id_map.lua` | `scripts/build_card_id_map.py` | TTS CardID -> card-name mapping (perceptual hash) |
-| `lua/data/card_spawn_db.lua` | `scripts/gen_card_spawn_db.py` | spawn metadata for the `!give` debug helper |
+| `lua/data/card_spawn_db.lua` | `scripts/gen_card_spawn_db.py` | spawn metadata for the `!give` debug helper (since 2026-12-27 also the Decks screen and its deck builder; ships in release builds) |
 
 `lua/card_id_map_overrides.lua` is the hand-maintained companion to `card_id_map.lua` (13 seeker/legacy tiles the hash matcher could not place safely).
 
@@ -180,7 +180,7 @@ Game setup: seeker selection, deck unpacking, deployment zone selection, camera.
 - `Setup.start_standard()` — initialize standard game setup and show seeker selection
 - `Setup.init_ui()` — build and append seeker selection panel XML
 - `Setup.select_seeker(player_side, key)` — handle seeker selection for red/blue
-- `Setup.confirm_seeker_selection()` — validate, unpack selected deck boxes, show HUD
+- `Setup.confirm_seeker_selection()` — validate, unpack selected deck boxes, show HUD (since 2026-12-27 only on the old path; the engine's Clash flow goes through the Decks screen and `Setup.confirm_decks`)
 - `Setup.unpack_deck_box(guid, color, callback)` — clone and extract deck box contents
 - `Setup.place_models(models, color)` — arrange miniatures in a grid
 - `Setup.show_deck_spawner(color)` — reveal deck spawner for player
@@ -376,7 +376,7 @@ Auto-generated card database (`CARD_DB` table). 184 cards with stats, types, fac
 `CARD_ID_MAP` — generated TTS `CardID` integer to canonical card name (480 lines), plus 13 hand-maintained overrides for seeker and seeker-legacy tiles whose perceptual-hash match exceeded the safe Hamming threshold of 16.
 
 #### CardSpawnDb (`data/card_spawn_db.lua`)
-Generated `CARD_SPAWN_DB` — spawn metadata (card/sheet IDs, face and back URLs, sheet dimensions) for every attachment, channel, swift and unit card. 1,312 lines. Consumed by `DebugSpawn`.
+Generated `CARD_SPAWN_DB` — spawn metadata (card/sheet IDs, face and back URLs, sheet dimensions) for every attachment, channel, swift and unit card. 1,312 lines. Consumed by `DebugSpawn` (and since 2026-12-27 by `DecksUI` / `DeckBuild`, so it is no longer debug-only).
 
 #### DebugSpawn (`debug_spawn.lua`)
 Spawns a physical card into a player's hand zone for any entry in `CARD_SPAWN_DB`, so content-verification sweeps can reach cards a precon hand never draws. Driven from chat via `!give <scope> <name>`.

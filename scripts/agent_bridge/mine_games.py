@@ -2342,6 +2342,10 @@ STOP_EVENTS = ("step_act_stop", "first_act_stop", "check_stop", "rule_override")
 STOP_TEXTS = ("not sent: a plan step",)  # the old PLAN_STEP_REFUSED; the new text says the game steps were sent
 
 
+# (2026-12-26) the length over which Claude Code's Bash tool keeps a command's output in a file (the pilots' CLI)
+REPLY_FILE_CHARS = 30_000
+
+
 def connector_measures(g: Game, rec: dict) -> dict:
     """S302 (M15): per seat-game, what the connector did for the seat: its calls and deciding seconds (the seat's
     summary file; None without it), the plan's re-shows by trigger (check_shown rows), the rule reminders (rule_nudge
@@ -2394,7 +2398,13 @@ def connector_measures(g: Game, rec: dict) -> dict:
     )
     ts = rec.get("two_seat") if isinstance(rec.get("two_seat"), dict) else {}
     timed, per_round = note_uptake(g.trail)
+    # (2026-12-26) the delivery check: the replies this seat's trail recorded (each request's reply as the session
+    # returned it; an owed-reply notice put before it is not counted) longer than REPLY_FILE_CHARS, which Claude Code's
+    # Bash tool shows as a file the pilot must open, and the longest
+    sizes = [len(t["reply"]) for t in g.trail if t.get("reply")]
     return {
+        "replies_over_30000": sum(1 for n in sizes if n > REPLY_FILE_CHARS),
+        "largest_reply": max(sizes) if sizes else None,
         "notes_timed": timed,
         "notes_per_round": per_round,
         "arm": ts.get("arm"),
@@ -2413,7 +2423,53 @@ def connector_measures(g: Game, rec: dict) -> dict:
         "notes_live": (store or {}).get("live"),
         "rule_stop_rows": dict(sorted(stop_rows.items())),
         "rule_stops": sum(stop_rows.values()) + stop_replies,
+        **({"community_chars": cc} if (cc := community_chars(g.trail)) is not None else {}),
+        # Step 12, fix round 3 (R30): the community notes' uptake apart from ours (key absent when none was shown)
+        **(
+            {"community_notes_timed": ct[0], "community_notes_per_round": ct[1]}
+            if (ct := note_uptake(g.trail, community=True))[0] or ct[1]
+            else {}
+        ),
+        # Step 12, fix round 3 (R2): the community content files the seat's `plan` mode read (summary.community_files)
+        **({"community_files": dict(summ["community_files"])} if isinstance(summ.get("community_files"), dict) else {}),
     }
+
+
+# Step 12 (the `plan` community mode): the parts of the community text a seat is shown, by trail row
+COMMUNITY_ROW_PART = {"start": "start", "combos": "combos", "matchups": "matchups"}
+
+
+def community_chars(trail: list) -> dict | None:
+    """Step 12: the characters of community content a seat was shown in one game, by part: the seeded starting plan
+    (`community` start row), the plan's round lines (`plan` round_line rows), the community plays after the sheet and
+    the matchup notes after `threats deck` (`community` combos / matchups rows), the community notes (`notes` timed rows
+    marked `community`); `total` and the `ids` shown (sorted). None when the trail has no such row (every seat outside
+    the mode: its record is as before). The trail-only cond_log rows are not shown text."""
+    out = {"start": 0, "round_lines": 0, "combos": 0, "matchups": 0, "notes": 0}
+    ids: set = set()
+    seen = False
+    for t in trail:
+        a = t.get("args")
+        if not isinstance(a, dict):
+            continue
+        kind, ev = t.get("kind"), a.get("event")
+        part = None
+        if kind == "community" and ev in COMMUNITY_ROW_PART:
+            part = COMMUNITY_ROW_PART[ev]
+        elif kind == "plan" and ev == "round_line":
+            part = "round_lines"
+        elif kind == "notes" and ev == "timed" and a.get("community") is True:
+            part = "notes"
+            ids.add(str(a.get("id")))
+        if part is None:
+            continue
+        seen = True
+        n = a.get("chars")
+        out[part] += int(n) if isinstance(n, int) and not isinstance(n, bool) else 0
+        ids |= {str(x) for x in a.get("ids") or []}
+    if not seen:
+        return None
+    return {**out, "total": sum(out.values()), "ids": sorted(ids)}
 
 
 def _act_text(row: dict) -> str:
@@ -2426,12 +2482,13 @@ def _act_text(row: dict) -> str:
     return " | ".join(steps + said)
 
 
-def note_uptake(trail: list) -> tuple:
+def note_uptake(trail: list, community: bool = False) -> tuple:
     """S318 (fix round 7): ([{id, round, kind, took}], {round: notes shown}). Each timed note shown (a `timed` notes
     row): `took` is whether the seat's next act (the answer to that decision) took what the note's `favours` favours
     (mine_lessons.favours_took: a match found / an avoid not found), None for a note without `favours` or with no act
     after it. Per round: every note line the seat was shown (the plan-time block's notes, `at`, `now_true` and `timed`
-    notes), by the round of its row."""
+    notes), by the round of its row. Step 12, fix round 3 (R30): the community notes (rows marked `community`, the
+    `plan` mode's notes_community.json) are counted apart: left out by default, the only ones with `community`."""
     import mine_lessons as ML  # noqa: PLC0415
 
     out: list = []
@@ -2439,6 +2496,8 @@ def note_uptake(trail: list) -> tuple:
     for i, t in enumerate(trail):
         a = t.get("args")
         if t.get("kind") != "notes" or not isinstance(a, dict):
+            continue
+        if (a.get("community") is True) != community:
             continue
         ev, rnd = a.get("event"), a.get("round")
         if ev == "shown":

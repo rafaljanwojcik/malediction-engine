@@ -17,8 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core as C  # noqa: E402
 
 SEEKERS = sorted(set(C.SEEKER_CARDS.values()))
-# Claude Code keeps a Bash output over 30,000 characters in a file the pilot must open (H1: 155 replies of 30.4-36.1 KB)
-REPLY_CAP = 29_000
+# Claude Code keeps a Bash output over 30,000 characters in a file the pilot must open (H1: 155 replies of 30.4-36.1 KB).
+# S332 fix round (owner ruling: content is never squeezed to fit a size limit): the handbook does not travel through a
+# Bash reply in play. A two-agent game's brief carries it (eval_pairs.brief_text, read from a file), and the connector
+# returns it as an MCP tool reply. Only a pilot who runs `handbook` from the command line meets the 30,000 cap, and
+# then the reply is kept in a file it can read. So the bound is a guard against runaway growth, with real room.
+REPLY_CAP = 40_000
 
 
 class TestH1HandbookReplyFits(unittest.TestCase):

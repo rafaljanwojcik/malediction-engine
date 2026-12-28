@@ -110,6 +110,7 @@ Combos (AP / echo costs in brackets):
 - Expropriate (5, swift) answers an opponent's spell (it cannot answer your own spell): banish a card of that spell's rank from your discard (none: no cancel) to cancel it; you may replay it free, a channel as an extra channel. A reaction-only swift is cancelled but not replayed.
 - Jonru's Mastercraft (3): your chosen ally (a Seeker may be chosen, first or other) and other allies within 3" are defeated (the enemy scores each); a unit from your deck costing up to their total cost deploys free in its place. Hidden: a prompt before a cast is committed never names the card. Preserved Atrocity (6) deploys exhausted (Drained).
 - Whispers from the Epitaph (3): keep one of your top X (X: your discard), or the enemy discards one of X it shows.
+- Deck clock: Feverish Study draws 3 each Refresh, against 2 for most Seekers, so a 30-card Jonru deck comes up short at the R9 Refresh where a 2-a-Refresh opponent lasts to R13 (no other draws counted). A player who alone cannot draw at a Refresh loses, whatever the mastery: Jonru is the side that must score (40 and ahead) before then, and an opponent can win by staying out of reach.
 
 ## liena
 
@@ -284,7 +285,7 @@ AP skills (each is an action; compare with `odds`):
 - Wild Strike (1 AP; Bloodfrenzy Berserker, Cabra Mauler): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
 
 Combos (AP / echo costs in brackets):
-- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt.
+- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack). A hit becomes a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt. A graze (a critical graze too) only becomes a hit: 7 + 2 = 9, no Devastate (critical hits only), no push.
 - Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.
 - Thunderous Devastation, Unstoppable Rush and Adrenaline Rush are channels: one per activation.
 - Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: "While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).

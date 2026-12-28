@@ -4189,9 +4189,15 @@ describe("agent bridge: the seat's view", function()
                 .. AB.code(c1)
                 .. "'s claim only"
             local want2 = AB.code(c2) .. "'s claim unopposed"
-            assert.are.same({ want1, want2 }, dn)
+            -- S341 (step 12 R6): the claimer, still to act, can shift (2 AP, no free hit) out of the engagement and
+            -- stay in claim range: the engagement holds only if it does not
+            local esc = "; held only if " .. AB.code(c1) .. " does not shift out (2 AP, no free hit)"
+            assert.are.same({ want1 .. esc, want2 }, dn)
             -- one claimer: the denier stops the whole claim, said the old way
-            assert.are.same({ AB.code(m) .. " (engaged with " .. AB.code(c1) .. " now)" }, AB.husk_deny(hid, { c1 }))
+            assert.are.same(
+                { AB.code(m) .. " (engaged with " .. AB.code(c1) .. " now" .. esc .. ")" },
+                AB.husk_deny(hid, { c1 })
+            )
             -- nobody denies the second alone: no line at all (never "unopposed" under a deny heading)
             assert.are.same({}, AB.husk_deny(hid, { c2 }))
         end)

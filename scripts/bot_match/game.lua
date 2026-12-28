@@ -67,6 +67,12 @@ Game.MODULES = {
     "terrain",
     "placement",
     "data.card_spawn_db",
+    -- S353 fix round (U32): the deck lists and the deck builder, for the ONE deck rule (DeckBuild.check, which
+    -- Game.check_deck_list uses). The Decks screen itself (decks_ui, analyser_ui) is NOT loaded, on purpose: the
+    -- harness seeds each seat's deck directly (seed_seat; a list through Game.set_seat_decks) and never runs
+    -- the unpack the screen chooses for, so Setup keeps its old path headless (decks_screen_wanted needs DecksUI).
+    "data.deck_lists",
+    "deck_build",
     "debug_spawn",
     "debug_overlay",
     "hud_compat",
@@ -275,6 +281,20 @@ end
 Game.BASE_PER_SCALE = 0.4925
 ---Model nickname <-> card name mismatches in the shipped boxes.
 Game.MODEL_ALIASES = { ["Disciple of Anush-Vah"] = "Anush-Vah Disciple" }
+---S322 (review: list units with no box model played on the world's 0.75" fallback base): the standee
+---Transform.scaleX of the unit cards of the community deck lists (scripts/agent_bridge/community_decks.json) that no
+---seeker box ships, from the mod's "Miniature Pool" bag and the reinforcement packs (the same mesh as the boxes'
+---standees; Mods/Workshop/3408533548.json, measured 2026-12-27).
+Game.EXTRA_BASE_SCALES = {
+    ["Athan, Prime Decimator"] = 1.8,
+    ["Behemoth Khuyakine"] = 2.4,
+    ["Irynia and Aratan"] = 1.8,
+    ["Liastrum Accumulator"] = 1.2,
+    ["Masarin Deathsinger"] = 1.2,
+    ["Mashr"] = 1.2,
+    ["Siro, Hand of Law"] = 1.8,
+    ["Thaumite Mercenary"] = 1.2,
+}
 
 local function base_scale_index()
     if Game._scales then
@@ -285,6 +305,9 @@ local function base_scale_index()
         for name, sc in pairs(box.base_scales or {}) do
             idx[name] = math.max(idx[name] or 0, sc)
         end
+    end
+    for name, sc in pairs(Game.EXTRA_BASE_SCALES) do
+        idx[name] = idx[name] or sc
     end
     Game._scales = idx
     return idx
@@ -309,10 +332,15 @@ end
 ---model the box ships (a summon such as Kar-Mamok). Measured against the
 ---shipped Models bags (Mods/Workshop/3408533548.json, 2026-11-15): these
 ---per-name counts equal the bags' for all ten boxes.
+---S302: with a community deck list (`list`, Game.check_deck_list's shape) the list's unit copies and the Seeker,
+---plus one of each model the box ships that is no unit card of its own box deck (a summon such as Kar-Mamok); a box
+---unit the list does not hold has no model in the tray.
 ---@param key string a SEEKER_LIST key
+---@param list table|nil a deck list { name, cards = { [card] = copies } }; nil: the box deck
 ---@return string[] names, sorted (the tray order is then the seed's alone)
-function Game.models_of(key)
-    local d = Game.resolve_deck(key)
+function Game.models_of(key, list)
+    local box_deck = Game.resolve_deck(key)
+    local d = list and Game.custom_deck(key, list) or box_deck
     local box = Game.DECKS[key]
     local count = {}
     local function add(card_name)
@@ -328,8 +356,14 @@ function Game.models_of(key)
     if d.seeker then
         add(d.seeker)
     end
+    local box_units = {}
+    if list then
+        for _, name in ipairs(box_deck.deck) do
+            box_units[Game.MODEL_ALIASES[name] or name] = true
+        end
+    end
     for model in pairs(box.base_scales or {}) do
-        if not count[model] then
+        if not count[model] and not box_units[model] then
             count[model] = 1
         end
     end
@@ -347,9 +381,136 @@ function Game.models_of(key)
     return out
 end
 
----Seed one seat as unpack_deck_box + _record_asset_card leave it.
-local function seed_seat(pk, key)
-    local d = Game.resolve_deck(key)
+-- ---------------------------------------------------------------------------------------------------------------
+-- S302 (community content step 3): a seat may play a deck list given as card names and counts (a community list,
+-- scripts/agent_bridge/community_decks.json) instead of its Seeker's box deck; the Seeker and the Legacy stay the
+-- box's. A list is { name = <its name>, cards = { [card name] = copies } }; sideboards are not loaded. Deck building
+-- (docs/reference/game_rules.md 2.6 and 18): 30-50 cards, units / spells / items only (no relic, Seeker, Legacy or
+-- terrain), copies by rank (basic 3, elite 2, unique 1). The faction rule is not checked: the card data records one
+-- faction per card and none of a Seeker's second sigil.
+-- ---------------------------------------------------------------------------------------------------------------
+-- (the rule itself is DeckBuild.check, lua/deck_build.lua: one copy of it for the mod and the harness)
+-- the lists the next game seeds ({ player1 = list|nil, player2 = list|nil }; Game.set_seat_decks); nil: box decks
+Game.SEAT_DECKS = nil
+-- the seats whose list the opponent's view must not take for the box's (Game.hide_custom_lists)
+Game._custom_seats = {}
+
+local function sorted_keys(t)
+    local out = {}
+    for k in pairs(t) do
+        out[#out + 1] = k
+    end
+    table.sort(out, function(a, b)
+        return tostring(a) < tostring(b)
+    end)
+    return out
+end
+
+---Is `list` a legal deck list by the card data (CARD_DB, generated from data/card_database.json)? Every problem is
+---named, joined by "; ".
+---@param list table|nil { name, cards = { [card] = copies } }
+---@return boolean ok
+---@return string|nil why
+function Game.check_deck_list(list)
+    if type(list) ~= "table" or type(list.cards) ~= "table" then
+        return false, "a deck list needs its cards: { name, cards = { [card name] = copies } }"
+    end
+    return DeckBuild.check(list.cards)
+end
+
+---A seat's deck from a deck list, in Game.resolve_deck's shape: the list's cards (copies expanded, by name: the
+---seed alone then decides the shuffle), the box's own Seeker and Legacy.
+---@param key string a SEEKER_LIST key
+---@param list table a checked deck list
+---@return table { deck = {names}, seeker = name, legacy = name, unmapped = {}, list = name }
+function Game.custom_deck(key, list)
+    local box = Game.resolve_deck(key)
+    local out = { deck = {}, seeker = box.seeker, legacy = box.legacy, unmapped = {}, list = list.name }
+    for _, name in ipairs(sorted_keys(list.cards)) do
+        for _ = 1, list.cards[name] do
+            out.deck[#out.deck + 1] = name
+        end
+    end
+    return out
+end
+
+---Store the lists the next game seeds (the play console's door: the two-seat host calls it before the game's first
+---request, scripts/agent_bridge/two_seats.py). Each list is checked first; nothing is stored when one fails, or
+---when a game has already been seeded in this process.
+---@param decks table { player1 = list|nil, player2 = list|nil }
+---@return table { ok = true, seats = { [pk] = { name, cards } } } or { error = text }
+function Game.set_seat_decks(decks)
+    if Game._decks_seeded then
+        return { error = "a game is already seeded in this process: deck lists are set before its first request" }
+    end
+    if type(decks) ~= "table" then
+        return { error = "deck lists: { player1 = list, player2 = list }" }
+    end
+    local out = {}
+    for _, pk in ipairs({ "player1", "player2" }) do
+        local l = decks[pk]
+        if l ~= nil then
+            local ok, why = Game.check_deck_list(l)
+            if not ok then
+                return { error = "deck list for " .. pk .. " (" .. tostring(l.name) .. "): " .. tostring(why) }
+            end
+            local n = 0
+            for _, k in pairs(l.cards) do
+                n = n + k
+            end
+            out[pk] = { name = l.name, cards = n }
+        end
+    end
+    Game.SEAT_DECKS = { player1 = decks.player1, player2 = decks.player2 }
+    return { ok = true, seats = out }
+end
+
+---Game.set_seat_decks from a JSON file ({ "player1": list|null, "player2": list|null }); the reply as one JSON line.
+---@param path string
+---@return string
+function Game.set_seat_decks_file(path)
+    local f = io.open(path, "r")
+    if not f then
+        return Game.json({ error = "no deck file" })
+    end
+    local text = f:read("a")
+    f:close()
+    local ok, t = pcall(Game.Intent.json_decode, text)
+    if not ok or type(t) ~= "table" then
+        return Game.json({ error = "the deck file is not JSON: " .. tostring(t) })
+    end
+    return Game.json(Game.set_seat_decks(t))
+end
+
+---Ruling 24 (delegated; scripts/cache/bridge_games/RULINGS_LOG.md): a standard Seeker deck's printed list is
+---public, a custom deck's never. The play console's AB.standard_deck (scripts/agent_bridge/bridge.lua) finds a seat's
+---list by its Seeker card alone, so a seat on a community list would be reported as playing its box list: for the
+---seats in `custom` it answers "hidden" instead; every other seat as before. Installed once (a later call only
+---changes the seats); nothing is installed while no seat plays a list.
+---@param custom table { [pk] = true }
+function Game.hide_custom_lists(custom)
+    Game._custom_seats = custom or {}
+    local ab = rawget(_G, "AB")
+    if type(ab) ~= "table" or type(ab.standard_deck) ~= "function" or ab.standard_deck == Game._std_wrap then
+        return
+    end
+    if next(Game._custom_seats) == nil then
+        return
+    end
+    local base = ab.standard_deck
+    Game._std_wrap = function(pk, ...)
+        if Game._custom_seats[pk] then
+            return nil, "the enemy plays a custom deck list (not its Seeker's box deck): its list is hidden"
+        end
+        return base(pk, ...)
+    end
+    ab.standard_deck = Game._std_wrap
+end
+
+---Seed one seat as unpack_deck_box + _record_asset_card leave it (S302: with `list`, its cards instead of the box
+---deck's).
+local function seed_seat(pk, key, list)
+    local d = list and Game.custom_deck(key, list) or Game.resolve_deck(key)
     local p = State.players[pk]
     p.deck = d.deck
     p.seeker_card = d.seeker
@@ -368,6 +529,7 @@ local function seed_seat(pk, key)
     end
     return d
 end
+Game.seed_seat = seed_seat
 
 local function summary_of_decision(d)
     if not d then
@@ -1749,6 +1911,31 @@ function Game.play_one(o)
         level = punisher_seats.player2 and "normal" or (p2.level or "normal"),
         policy = punisher_seats.player2 and "punisher" or nil,
     }
+    -- S302: the seats' deck lists (o.decks, else the lists Game.set_seat_decks stored), each checked before anything
+    -- of the game happens; a seat without one plays its box deck and its result carries no deck_list key
+    local decks = o.decks
+    if decks == nil then
+        decks = Game.SEAT_DECKS
+    end
+    decks = type(decks) == "table" and decks or {}
+    local custom = {}
+    for pk, r in pairs({ player1 = res.p1, player2 = res.p2 }) do
+        local l = decks[pk]
+        if l ~= nil then
+            local ok, why = Game.check_deck_list(l)
+            if not ok then
+                res.outcome = "error"
+                res.reason = "deck list for " .. pk .. " (" .. tostring(l and l.name) .. "): " .. tostring(why)
+                return res
+            end
+            local n = 0
+            for _, k in pairs(l.cards) do
+                n = n + k
+            end
+            r.deck_list = { name = l.name, cards = n }
+            custom[pk] = true
+        end
+    end
     local with_terrain = o.terrain ~= false
     res.terrain_on = with_terrain
     local t0 = os.clock()
@@ -1940,14 +2127,17 @@ function Game.play_one(o)
         Endgame.init_relic_deck(relic_names)
         res.relics = #State.relic_deck + #State.relic_display
 
-        seed_seat("player1", p1.seeker)
-        seed_seat("player2", p2.seeker)
+        seed_seat("player1", p1.seeker, decks.player1)
+        seed_seat("player2", p2.seeker, decks.player2)
+        Game._decks_seeded = true
+        -- S302: the opponent's view never takes a seat's community list for its box list (ruling 24)
+        Game.hide_custom_lists(custom)
         -- S103 (H1): each box's standee models in its seat's tray, as
         -- Setup.unpack_deck_box -> place_models leaves them live.
         res.models = {}
         if world.place_models then
             for pk, key in pairs({ player1 = p1.seeker, player2 = p2.seeker }) do
-                res.models[pk] = world.place_models(pk, Game.models_of(key))
+                res.models[pk] = world.place_models(pk, Game.models_of(key, decks[pk]))
             end
         end
         -- The terrain bags, as unpack_deck_box's terrain branch hands them on.
@@ -2573,8 +2763,17 @@ function Game.main(argv)
             p2 = parse_seat(a.p2 or "auric:normal"),
         })
     end
+    -- S302: decks=FILE (JSON { "player1": {name, cards}|null, "player2": ... }): those seats play the deck lists in
+    -- every job (checked by play_one before each game starts)
+    local seat_decks = nil
+    if a.decks and a.decks ~= "" then
+        Game.load_engine() -- (the JSON reader is the intent seat's; after the dice generator above, as play_one's)
+        local f = assert(io.open(a.decks, "r"))
+        seat_decks = Game.Intent.json_decode(f:read("a"))
+        f:close()
+    end
     for _, j in ipairs(jobs) do
-        local opts = { seed = j.seed, p1 = j.p1, p2 = j.p2 }
+        local opts = { seed = j.seed, p1 = j.p1, p2 = j.p2, decks = seat_decks }
         for k, v in pairs(base) do
             opts[k] = v
         end

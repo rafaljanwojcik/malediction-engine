@@ -80,10 +80,10 @@ State.units[unit_id] = {
 **When**: Game start. One seeker per player, selected during the seeker selection phase.
 
 ### Trigger
-Player selects a seeker during `Setup.confirm_seeker_selection()` (`setup.lua:675`). Deck box is unpacked, and the seeker card is placed face-up.
+Player selects a seeker on the seeker panel, then a deck on the Decks screen (2026-12-27); the Decks confirm (`Setup.confirm_decks`; on the old path `Setup.confirm_seeker_selection()`) unpacks the deck box, and the seeker card is placed face-up.
 
 ### Validation
-1. **Selection**: Player must select one seeker (or skip to use deck importer)
+1. **Selection**: Player must select one seeker (a custom deck is imported on the Decks screen; its Seeker replaces the one picked)
 2. **Uniqueness**: Both players may select the same seeker (each gets their own copy)
 
 ### Physical Actions

@@ -561,13 +561,23 @@ describe("S275 A: the husk a carrier's defeat leaves", function()
         assert.truthy(x.text:find("and the husk it leaves: " .. AV.code("e") .. " can claim it", 1, true), x.text)
     end)
 
-    it("A2 planned. a planned point's exposure says nothing of the husk (its standing line does)", function()
+    -- S341 (step 12 R8, g007p1: the stop at a charge's landing said "worth taking", the husk it would leave there
+    -- named only after the charge): a planned point's exposure names the husk it would leave there too.
+    -- Step 12 fix round (REVIEW12 L3, its cost): at a planned point the clause is pending until a reply shows it
+    -- (AV.exposure_husk: a raised exposure stop); the bare reading leaves it out
+    it("A2 planned. a planned point's exposure names the husk it would leave there", function()
         card_unit("m", "player1", { 0, 1, 0 }, MASHR, 3, RELIC)
         card_unit("e", "player2", { 1.6, 1, 0 }, RAIDER)
         local AV = view("player1")
         local px = AV.exposure("m", 0.3, 0)
         assert.is_true((px and px.now and px.now.pkill or 0) >= AV.EXPOSURE_STOP_KILL, "PRECONDITION: a kill there")
-        assert.is_nil(px.text:find("husk", 1, true), px.text)
+        assert.is_nil(px.text:find("husk it leaves", 1, true), px.text)
+        assert.is_table(px._husk_lazy)
+        AV.exposure_husk(px)
+        assert.is_nil(px._husk_lazy)
+        assert.truthy(px.text:find("and the husk it leaves: " .. AV.code("e") .. " can claim it", 1, true), px.text)
+        assert.truthy(px.cost:find("and the husk it leaves: ", 1, true), px.cost)
+        assert.are.same({ 0, 1, 0 }, State.units.m.position, "put back")
         assert.truthy(
             AV.exposure("m").text:find("husk it leaves", 1, true),
             "PRECONDITION: where it stands, it is said"

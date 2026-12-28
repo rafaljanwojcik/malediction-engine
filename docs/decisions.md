@@ -2108,7 +2108,9 @@ The loading overlay at the opening menu (owner, 2026-12-07):
   Measured on the release save: table visible to engine menu 6.5 s before, about 2 s after.
 - With the engine off the overlay still shows for that first 1.4 s (no script can hide it sooner).
 
-**The DECK IMPORTER button opens the official mod's New Importer tiles.** Owner, 2026-12-07: "it should work the
+**The DECK IMPORTER button opens the official mod's New Importer tiles.** (Since 2026-12-27 the engine's Clash flow
+no longer shows the button: a custom deck is imported on the Decks screen, see below. It stays on the old path.)
+Owner, 2026-12-07: "it should work the
 same as in official mod". The official deck builder moved to malediction.gg/play-network/decks; its Export Deck
 window copies a full "JSON URL" and its cards carry word card types, which is what the New Importer tiles read. The
 old tiles (bare hash, op-api.carde.io) are still summoned by `showDeckSpawner` and still import a code from the old
@@ -2448,7 +2450,7 @@ voice narration.
 
 Seeker menu as a portrait picker, 2026-12-10 (owner's design). The seeker menu is a wide panel with one row of
 large portraits (84 px tiles) per seat, Red above Blue: the twelve Seekers in menu order, then a custom-deck tile
-for the Deck Importer (key `none`). A click picks that Seeker for the seat and frames the tile in the seat's colour.
+for the Deck Importer (key `none`; the tile was removed on 2026-12-27, the Decks screen's Custom replaces it). A click picks that Seeker for the seat and frames the tile in the seat's colour.
 Each seat has a name line (badge and name in the faction colour) that shows its pick. The portrait under the
 pointer pops out at 150 px over its tile with a name plate under it (`Setup.hover_seeker`, from `onMouseEnter` /
 `onMouseExit`; one hidden pop-out panel per seat, moved over the tile). The owner chose this from three mockups
@@ -2509,7 +2511,8 @@ Player feedback before the release, 2026-12-11.
   uses only the highest modifier (game_rules.md, Replacing / Stacking Abilities). Only the winning instance queues
   a heal now (`_regeneration_winner` in `lua/effects/templates.lua`): the highest level; on a tie the unit's own,
   then the bearer first by id. Two Penitents in range heal once. Spec s71 S22r1 to S22r5.
-- **A bot seat keeps the custom-deck tile.** The auto-pick replaced a bot's "none" with a random seeker; it now
+- **A bot seat keeps the custom-deck tile** (superseded 2026-12-27: the tile is gone, and a bot half has no Custom).
+  The auto-pick replaced a bot's "none" with a random seeker; it now
   picks only for a bot seat with nothing picked. Checked live to the Deck Importer step (both seats on the custom
   tile, Blue a Normal bot); a full bot game on an imported deck was not played.
 - **Not changed: a claim by an engaged unit.** The report: a unit on a husk in contact with an enemy that is not
@@ -2812,3 +2815,48 @@ finishes; "Does that mean I can then place it at the bottom of the deck afterwar
   (`Spells._rewrite_destiny_after_look`, `Spells._hunters_sense_after_look`, `Spells._choice_of_brutality_after_look`
   in `lua/effects/spells.lua`; Whispers from the Epitaph's look in `lua/effects/jonru_spells.lua`).
 - `lua/effects/legacies.lua` (`Legacies._look_drawn_by_arks_vision`), `spec/s286_warding_insight_after_arks_vision_spec.lua`.
+
+## The Decks screen, the Start button and the Deck Analyser (2026-12-27)
+
+The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_build.lua`, `lua/analyser_ui.lua`,
+`Setup.open_decks` / `Setup.confirm_decks` in `lua/setup.lua`; specs s350 to s354; driver in
+`docs/dev/driving_the_game.md` Step 0.
+
+- **The flow, in every game mode** (play a friend hot seat or online, Easy, Normal, Hard): pick Seekers, then the
+  DECKS screen, then a loading bar on the same menu card, then one big START THE GAME button. Lessons and the
+  tutorial skip the Decks screen (`Setup.decks_screen_wanted`).
+- **Loaded behind the bar, revealed by Start.** The board, the HUD's values and the pile labels are loaded while the
+  bar shows; Start reveals them (`Setup.reveal_board`). The small `setup_ready` prompt on the HUD is not painted in
+  this flow; the decision stays, and the big button answers it. Online either player may press Start: a colour
+  that is neither seat's (a spectator) is refused. No bot or agent reveals the board for a human: the decision
+  belongs to Red unless only Red is a bot seat (`State.setup_ready_owner`).
+- **Layout: a half per side.** Each half: the Seeker's portrait and name; three round icons with a small label under
+  each (Official / Malediction Stats / Custom); a wall of card pictures with a count on each (the pointer on a card
+  enlarges it; a coloured bottom edge by card type); a READY button. A player clicks only in their own half (hot
+  seat: anyone). A greyed icon means there is no list for that Seeker.
+- **Against Hard** the opponent's half shows three STYLE icons instead: Official (the box deck, plays from the
+  board), Strategist (experimental: plan, lookups and notes, box deck), Malediction Stats powered (their deck and
+  their strategy). The style goes to the connector in a new mod-to-connector message sent at READY (not in
+  `/hello`, which leaves at pairing, before the Seekers are picked); an older connector ignores it.
+- **Against Easy / Normal** the bot's half shows its deck, and the human may pick Official or Malediction Stats for
+  the bot too (no Custom).
+- **Custom** is a deck imported from a deck-builder link inside the half. The mod's own DECK IMPORTER button and the
+  custom-deck tile on the Seeker panel are removed from the engine flow (an old driver's `none` seat still takes
+  the old path). If the imported deck's Seeker differs from the one picked, the half switches to the deck's Seeker
+  (this is also how a Seeker with no box tile, such as Kar-Mamok, is played); picking Official or Malediction Stats
+  afterwards brings the picked Seeker back. A custom deck's wall is visible only to its owner online; box and
+  community lists are public.
+- **The Deck Analyser**: a main menu card, then the connector pairing, then the analyser screen in three columns:
+  your deck (icons, wall, enlarge) | analysis | counter deck (icons, wall). For now the analysis column is a mockup
+  (placeholder content, buttons that do nothing); the screen, the flow and the shared parts are real. No preview
+  label: no Workshop upload happens before the analyser is fully built.
+- **Technical choices (deliberate):** the deck lists reach Lua through a generated file (`scripts/gen_deck_lists.py`
+  writes `lua/data/deck_lists.lua`: box lists from `data/card_effect_tags.json` `decks`, community lists with their
+  source credit from `scripts/agent_bridge/community_decks.json`). `lua/data/card_spawn_db.lua` is no longer a
+  debug module: it holds the card faces and ships in every build. A non-box deck is built by unpacking the Seeker's
+  box as before, then replacing the box's 30-card deck by ONE deck made with `spawnObjectData` from the spawn DB
+  (each card with its own GUID), then topping up the models; no network for community lists. A custom deck is
+  fetched in engine code (`WebRequest`) and built the same way. `State.players[pk].deck_source` records `kind`
+  (official / community / custom), `name` and `seeker`; it is saved and reset for a new game. The card wall is made
+  of pre-declared slots repainted by `setAttribute`, never `setXml` or a custom-asset write at run time; the
+  enlarged card has a panel per viewer colour, so one player's pointer is not shown to the other.

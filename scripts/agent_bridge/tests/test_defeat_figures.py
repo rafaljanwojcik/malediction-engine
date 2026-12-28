@@ -54,6 +54,15 @@ def unit(v: dict, uid: str) -> dict:
     return next(u for u in v["units"] if u["id"] == uid)
 
 
+def no_raisers(v: dict) -> dict:
+    """S342 (step 12 A13): an enemy with Dual Spell or Empower Spell makes a carrier / the Seeker read at any health
+    (Core._spell_raiser); the tests of "nobody at risk asks nothing" take those skills off the enemy's rows."""
+    for u in v["units"]:
+        if u.get("mine") is False and u.get("skills"):
+            u["skills"] = ", ".join(s for s in str(u["skills"]).split(", ") if s not in ("Dual Spell", "Empower Spell"))
+    return v
+
+
 def menu(i: int, uid: str, rnd: int) -> dict:
     return {
         "status": "decision",
@@ -111,6 +120,7 @@ class TestNoRollTail(Env):
 
     def test_nothing_at_risk_is_byte_identical_and_asks_nothing(self):
         v, deck = case("b4p_s18_R5_M1")
+        no_raisers(v)
         unit(v, "M1")["hp"] = 6  # above half health (10)
         c = core_for(v, deck)
         with mock.patch.object(Core, "_no_roll_tails", lambda self, v: {}):
@@ -399,6 +409,8 @@ class TestForcedTail(Env):
     def test_an_enemy_unit_trait_is_left_alone(self):
         # review C5: a trait the "only denier" pattern matches, on an enemy row: no tail, and no `deck enemy` for it
         v, deck = case("b4p_s5_R4_M3")
+        no_raisers(v)
+        v["opp"]["mastery"] = 20  # S342 (step 12 A4): at 33, M4's defeat (+8) alone ends the game: read at any health
         for u in v["units"]:
             if u.get("mine"):
                 u["traits"] = [t for t in u.get("traits") or [] if not C.ONLY_DENIER.match(str(t))]
@@ -422,6 +434,8 @@ class TestForcedTail(Env):
         # review finding 5: with nobody at half health or less, the "only denier" trait alone reads `deck enemy` (once);
         # without that trait, nothing is asked and the lines are byte-identical
         v, deck = case("b4p_s5_R4_M3")
+        no_raisers(v)
+        v["opp"]["mastery"] = 20  # S342 (step 12 A4): at 33, M4's defeat (+8) alone ends the game: read at any health
         for u in v["units"]:
             if u.get("mine") and u.get("max_hp"):
                 u["hp"] = u["max_hp"]

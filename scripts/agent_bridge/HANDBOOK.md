@@ -71,7 +71,7 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   "move toward husk_2", "attack E1", "end"]`. Units by id, cards and skills by name, options by label
   (`"I go first"`, `"done staging"`, `"decline"`). A bare option number answers only the menu you were shown
   (an unseen menu stops the plan and is shown; at an amount prompt it is the amount).
-  `runefold <card>` casts any card the runefold pick offers.
+  `runefold <card>` casts any card the runefold pick offers; its target is the next step (`"targets E6"`).
 - Moves: Every move costs 1 AP whatever its length (`max N` caps it). `"move X,Z"`;
   `"move toward <unit | husk_N | X,Z> [max N]"` makes ONE move to the legal point nearest it along a real route
   (`move toward ... all` spends every move left; the reply gives the route and which of your units to move first);
@@ -127,14 +127,17 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
 - Standing orders (`orders`) answer reactions without waking you; the first `orders` reply (a bare `orders` too)
   gives every form and the GUARD. Quiet-making (bar the GUARD): `decline soul_tethering always` (or everkeep_reliquary,
   spell_immunity, calderas_fist). No orders: every choice wakes you but the quiet points, and a Lobotomy-only
-  window at an activation start that cannot matter (the enemy can attack nothing and has no Protection, Overwatch,
-  Spell Immunity, Relentless or Rend; on your own unit's, no enemy it can attack has one, Counterattack, Riposte,
-  Persist or Distract); any `swift lobotomy ...` order replaces that default.
+  window at an activation start that cannot matter (no attack, key or spell skill, or no-roll damage on your Seeker
+  or carrier for it to stop; on your own unit's, no Protection holder nearby an enemy it or your damage spell can
+  hit: its first decline lists them); any `swift lobotomy ...` order replaces that default. A Relentless Surge
+  prompt is declined for you when its 3" move opens no attack, no claim, no escape from a 10% EXPOSURE and no
+  Quicken for Consume Carcass (said once a game); `legacy relentless_surge always` or `never` replaces that.
 - Every line is an engine check, as a fact; nothing forecasts. Helpers compute, you decide: `threats [unit]` (odds
   of ONE attack), `odds <attacker> <target> [with <skill>]`, `combos [unit]`, `husks`, `deck` (yours, sorted),
   `deck enemy` (copies still to come, discard and banish piles), `kill-plan <enemy | all>` (MCP `kill_plan`: your
-  attackers in order, cumulative kill chance; not counted: heals, absorbs, Overwatch, free hits, enemy swifts;
-  "ONLY AFTER step k": that step's unit must move first). `odds` and `kill-plan` show Protection absorbers and
+  attackers in order, cumulative kill chance with each step's unit standing; not counted: heals, absorbs,
+  Overwatch, enemy swifts; a step whose free hits can defeat its unit first says that chance and the kill if it
+  falls; "ONLY AFTER step k": that step's unit must move first). `odds` and `kill-plan` show Protection absorbers and
   Tempest Scepter's line.
 - Your Seeker's sheet is shown once at your first decision; `combos sheet` shows it again.
 - Unit lines: rank tags, traits, `pow h7/g3/c10` (POW on a hit / graze / natural-20 crit, before modifiers and
@@ -160,9 +163,9 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   unless its card prints one ("within 6 inches", "nearby").
 - A unit that defeats itself with a spell (Gift of Flesh, Corpse Explosion on itself) ends its activation at once:
   no swift or Quicken window follows. Single Minded: no charge, no shift, never both a move and an attack in one
-  activation (FAQ); Speak no Evil does not stop its extra attack (an attack action, not an ability). Dreadheart's
-  Presence: that activation the enemy makes no attack of any kind (no retaliation, Divine Retribution, Cleave
-  or granted attack).
+  activation (FAQ); Speak no Evil stops spells and abilities that cost AP (Teleport), not Single Minded's free attack.
+  Dreadheart's Presence: that activation the enemy makes no attack of any kind (no retaliation, Divine Retribution,
+  Cleave or granted attack).
 - Persist: on a lethal hit, exhaust the unit to survive at 1 hp. Only a refreshed unit can, and it spends its
   activation this round. It is asked first: decline it and Price of Devotion can be offered next. No Persist against a
   defeat without damage (Corpse Explosion's own ally, Gift of Flesh, Pact of Demise) or damage as it activates.
@@ -187,9 +190,9 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   (`CLAIM RANGE:`), an `end` of that unit stops (`end!`); a plain `end` also stops when an earlier step
   made a new action legal.
 - Everkeep Reliquary's trade prompt can open in the middle of an attack:
-  "attack declared; it resolves after this answer".
-- Runefold Acquisition's discard cast is never Dual Spell's second cast, and no second channel follows a Runefold
-  channel (July 2026 FAQ, RUNEFOLD GAUNTLET).
+  "attack declared; it resolves after this answer" (`orders decline everkeep_reliquary always`).
+- Dual Spell needs both channels from hand: a Runefold Acquisition cast is neither, and no second channel follows
+  a Runefold channel (July 2026 FAQ, RUNEFOLD GAUNTLET).
 - Frenzied: "must be activated before allies you own without Frenzied. During its activation, if this unit is not
   engaged, it must charge an enemy if able." The engine refuses `end` and every action while a charge is possible;
   channels may come first (FAQ FRENZIED: "can I play Channels before charging? A: Yes"; "a free action from an
@@ -215,6 +218,10 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
 ## Sight
 - Units, yours too, block paths and line of sight (not line of effect): a unit behind them
   has no path until they move, nor a shot (`CLOSED IN` names such units).
+- Obscuring terrain (Deathshroud Mire): "Only units on this terrain can trace line of sight through it." A shot or a
+  charge needs line of sight, so from outside a Mire neither crosses it: a unit inside or behind one is usually out
+  of both (FAQ: a charge onto it only with line of sight). Line of effect still passes; the relic Veilpiercer ignores
+  it for ranged attacks.
 
 ## Skills that change the target choice (`rules <skill>` has the text)
 - Protection N: N times per activation (anyone's) the unit may absorb one damage instance dealt to a nearby ally,

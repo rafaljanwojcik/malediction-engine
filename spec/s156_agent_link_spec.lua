@@ -862,7 +862,10 @@ describe("S156 S -- the thinking line and the stuck popup", function()
             reply(last("/poll"), 200, { kind = "answer", id = b.id, gen = b.gen, code = "1" })
             assert.are.equal(d, State.pending_decision)
             reply(bye, 200, { ok = true })
-            assert.are.equal("off", AgentLink.state)
+            -- (owner, 2026-12-28: one pairing per session) the game's link is gone, the token is kept
+            assert.are.equal("paired", AgentLink.state)
+            assert.is_nil(AgentLink.game_id)
+            assert.is_false(AgentLink.hello_done)
             assert.are.equal(0, #open("/poll"))
             _G.onAgentStuckSwitch(nil)
             assert.are.equal(1, #all("/bye"), "a second press sends nothing")
@@ -1324,13 +1327,27 @@ describe("S156 F -- the fix round", function()
         assert.are.equal("false", attrs["engineAgentPanel.active"])
     end)
 
-    it("FM4. after the end's /bye the link is off and Hard pairs a second game", function()
+    it("FM4. after the end's /bye the game's link is gone and Hard starts a second game on the kept token", function()
         pair_from_menu()
+        local g1 = AgentLink.game_id
         State.game_result = { winner = "player1", reason = "mastery" }
         AgentLink.pump()
         reply(last("/bye"), 200, { ok = true })
         State.game_result = nil
-        assert.are.equal("off", AgentLink.state)
+        -- (owner, 2026-12-28: one pairing per session) no game, no hello, the token kept
+        assert.are.equal("paired", AgentLink.state)
+        assert.is_nil(AgentLink.game_id)
+        assert.is_false(AgentLink.hello_done)
+        local pairs_before = #all("/pair")
+        _G.setupVsAgent({ color = "Red" })
+        assert.are.equal(pairs_before, #all("/pair"), "no code asked for")
+        local h = last("/hello")
+        assert.is_table(h)
+        assert.are_not.equal(g1, h.body.game_id)
+    end)
+
+    it("FM4c. a link that is still in a game is never reused: the menu's Hard pairs afresh", function()
+        pair_from_menu()
         _G.setupVsAgent({ color = "Red" })
         assert.are.equal("unpaired", AgentLink.state)
         assert.are.equal("true", attrs["engineAgentPanel.active"])
@@ -1338,6 +1355,24 @@ describe("S156 F -- the fix round", function()
         _G.onAgentPair(nil)
         assert.is_table(last("/pair"))
     end)
+
+    it(
+        "FM4d. reuse_start refuses a paired link that still names a game, even with no hello done or in flight",
+        function()
+            pair_from_menu()
+            local g1 = AgentLink.game_id
+            assert.is_string(g1)
+            -- only the game-id term holds the gate shut: paired, no hello done, none in flight
+            AgentLink.hello_done = false
+            AgentLink.hello_busy = false
+            assert.is_true(AgentLink.paired())
+            local hellos = #all("/hello")
+            assert.is_false(AgentLink.reuse_start("Red"))
+            assert.are.equal(hellos, #all("/hello"), "no hello sent on the old game's link")
+            assert.are.equal(g1, AgentLink.game_id)
+            assert.is_falsy(AgentLink._reused)
+        end
+    )
 
     it("FM4b. a /bye a dead bridge never answers is given up: the link is off", function()
         pair_from_menu()
@@ -1553,7 +1588,9 @@ describe("S156 F -- the fix round", function()
         assert.are.equal("switched", bye.body.reason)
         assert.are.equal(0, #all("/poll"), "no poll for a switched seat")
         reply(bye, 200, { ok = true })
-        assert.are.equal("off", AgentLink.state)
+        -- (owner, 2026-12-28) the game's link is gone; the token is kept for the next agent game
+        assert.are.equal("paired", AgentLink.state)
+        assert.is_nil(AgentLink.game_id)
     end)
 
     it("FS4. after a switch the agent's option provider is gone, and a dead bridge's /bye is given up", function()

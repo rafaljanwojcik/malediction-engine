@@ -1098,6 +1098,10 @@ local function _create_on_defeat_handler(effect, def)
             end
             table.sort(targets)
             local heal_amount = def.value or effect.level
+            -- S358 (step 13 M45): the heal names its cause, as the other skill heals do (Regeneration's
+            -- `{ source = "skill", skill_name }`), and its dying bearer, so the game log and the agent view do not
+            -- read it as an unexplained (or the enemy's) heal. Empower Healing reads no source; nothing else changes.
+            local heal_ctx = { source = "skill", skill_name = effect.skill_name, source_unit_id = data.unit_id }
             if type(data.continuations) == "table" then
                 -- S71 (register D-22, section 14.4): Martyr's Blessing QUEUES
                 -- on an async defeat so it can be ordered against Death Throes
@@ -1123,7 +1127,7 @@ local function _create_on_defeat_handler(effect, def)
                         end
                         healed = true
                         for _, tid in ipairs(targets) do
-                            Combat.recover_health(tid, heal_amount)
+                            Combat.recover_health(tid, heal_amount, heal_ctx)
                         end
                         done()
                     end
@@ -1148,7 +1152,7 @@ local function _create_on_defeat_handler(effect, def)
             else
                 -- Sync fallback: 2-arg process_defeat / a direct fire.
                 for _, tid in ipairs(targets) do
-                    Combat.recover_health(tid, heal_amount)
+                    Combat.recover_health(tid, heal_amount, heal_ctx)
                 end
             end
         elseif def.effect == "opponent_discard" then

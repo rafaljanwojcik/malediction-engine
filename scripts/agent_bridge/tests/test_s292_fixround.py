@@ -330,11 +330,12 @@ class TestTextFacts(unittest.TestCase):
 
     def test_sizes(self):
         for p in DECKS_MD.split("\n## ")[1:]:
-            self.assertLessEqual(len("## " + p), 3500, p.split("\n", 1)[0])
+            # S344 (the owner: the text goes in whole, the cap is raised): 3,500 -> 4,000 for Jonru's deck clock line
+            self.assertLessEqual(len("## " + p), 4000, p.split("\n", 1)[0])
         for key in sorted(set(C.SEEKER_CARDS.values())):
             for on in (False, True):
                 n = len(C.handbook_text(key, strategy=False, plan=on, lessons=on, live=False))
-                self.assertLess(n, 29_000, key)
+                self.assertLess(n, 40_000, key)  # test_s292_handbook.REPLY_CAP
 
 
 if __name__ == "__main__":

@@ -104,7 +104,10 @@ class TestX1QuietGuard(unittest.TestCase):
         )  # S292 (H1): the syntax blocks moved out of HANDBOOK.md are shown at their prompts / the orders reply
         self.assertNotIn("No orders: every choice wakes you.\n", hb)
         self.assertIn("every choice wakes you but the quiet points above", hb)
-        self.assertIn("a `QUIET POINT` line, once an activation for those units", hb)
+        # S332 fix round (HELP-ORDERS-STALE-QUIET): the seat is asked again when a unit at stake loses health
+        self.assertIn(
+            "a `QUIET POINT` line, and again in that activation when one of those units loses more health", hb
+        )
         self.assertIn("are answered for you,\n  and quiet points", hb)
         self.assertIn("except quiet points with nothing at stake", Orders().set("clear"))
 

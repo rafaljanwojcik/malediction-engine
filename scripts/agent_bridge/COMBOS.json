@@ -496,7 +496,7 @@
     "name": "A shield for Polinore",
     "how": "A Protection unit within 1 inch of her (e.g. [Spellbound Bahig'udjin], Protection 2) absorbs two damage instances per activation for her, up to its health.",
     "needs": "Nearby when the damage lands.",
-    "fails": "A Knockback push before the damage can break it."
+    "fails": "A Knockback push before the damage can break it. A Relentless attacker's damage cannot be absorbed (e.g. [Anga Ravager]), nor that of a unit an attachment gives Relentless (e.g. [Anga-Kith Fangs])."
    }
   ],
   "watch": [
@@ -533,7 +533,8 @@
     "game_rules.md 15 'Nearby: Within 1\" and in LoE'"
    ],
    "plays.3.fails": [
-    "faq_december2026.md KNOCKBACK 'pushed out of range of another unit with Protection? A: Yes.'"
+    "faq_december2026.md KNOCKBACK 'pushed out of range of another unit with Protection? A: Yes.'",
+    "data/skill_taxonomy.json Relentless 'Damage dealt by this unit cannot be prevented, absorbed, or reduced.'; data/card_database.json Anga Ravager and Anga-Kith Fangs: Relentless 1"
    ],
    "watch.1": [
     "data/card_database.json Neutralizing Ward 'As a channel is played, cancel it before resolving its effects'; faq_december2026.md NEUTRALIZING WARD 'after my opponent has declared the target ...? A: No.'; whyplan/A_plan_text.md game 049 ('Neutralizing Ward cancelled Dilemma')"

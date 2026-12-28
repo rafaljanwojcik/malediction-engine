@@ -213,6 +213,10 @@ describe("S311 H11: the deny check tries a shift to within 1 inch of the husk", 
         AV.attack_plan = function()
             return nil
         end
+        -- (S331: the deny check's own charge / move-and-engage search too: no attack at all here)
+        AV.engage_plan = function()
+            return nil
+        end
         assert.is_true(Engagement.is_engaged_with("e7", "m6"), "PRECONDITION: E7 engaged with M6")
         return AV
     end
@@ -260,6 +264,10 @@ describe("S311 H1: a denier of one claim only, beside an unopposed claim, is no 
             if a == "m" and t == "e" and p and p[3] < 8 then
                 return { via = "move", kind = "melee", n = 1, x = 2.55, z = 0 }
             end
+            return nil
+        end
+        -- (S331: the deny check's own charge / move-and-engage search: M1's attack above is its only one here)
+        AV.engage_plan = function()
             return nil
         end
         return AV

@@ -127,7 +127,7 @@ class TestHandbook(EnvCase):
             hb = C.handbook_text(k, strategy=False, live=False)
             self.assertIn(POWER, hb, k)
             self.assertEqual(hb, C.handbook_text(k, strategy=False, live=False, tuned=True), k)
-            self.assertLess(len(hb), 29_000)
+            self.assertLess(len(hb), 40_000)  # test_s292_handbook.REPLY_CAP
             self.assertIn(POWER, C._deck_guide(k))
             self.assertNotIn(POWER, C._deck_guide(k, tuned=False))
         # a Seeker the tuned file does not hold: its DECKS.md section, as released

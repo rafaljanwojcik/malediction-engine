@@ -627,6 +627,40 @@ class Session:
         # (2026-12-23) the plan whose completion the table was told of (once per plan); 2026-12-24: per stage, "setup"
         # and "game", the PlanBook each was told for (a new game's book may tell both again)
         self._plan_told: dict = {}
+        # S3: the opponent style of the mod's last /setup ({"name", "switches"}; apply_style), kept for a new Core of a
+        # re-pairing; None: none came (the process flags)
+        self.style: dict | None = None
+
+    def style_switches(self) -> dict | None:
+        """S3: the current game's style switches (core.resolve_style's), or None (the process flags)."""
+        return dict(self.style["switches"]) if self.style else None
+
+    def apply_style(self, name: str, switches: dict) -> bool:
+        """S3: the mod's /setup (HttpAdapter.on_setup, on the link's thread): the style is kept for the session and set
+        on the Core (Core.set_style). Returns whether the game plan runs (the mod's planning step)."""
+        c = self.core
+        gid = getattr(getattr(c, "adapter", None), "game_id", None) if c is not None else None
+        # (U7) the game the style was sent for: a hello of another game forgets it (forget_style)
+        self.style = {"name": str(name), "switches": dict(switches), "game_id": gid}
+        if c is not None and hasattr(c, "set_style"):
+            c.set_style(switches)
+            return getattr(c, "plan", None) is not None
+        return bool(switches.get("plan")) and _game_plan_module() is not None
+
+    def forget_style(self, game_id) -> bool | None:
+        """S3 (U7; HttpAdapter.on_new_game, on the link's thread): a hello of a game this link does not resume. A
+        style sent for that same game id (the TTS game re-paired on a new adapter) is kept; any other is dropped, and
+        the Core plays the process flags again (Core.set_style(None)), so a game whose /setup never arrives never
+        plays the previous game's style. Returns whether the game plan runs now (None: nothing changed)."""
+        st = self.style
+        if st is None or (st.get("game_id") is not None and st.get("game_id") == game_id):
+            return None
+        self.style = None
+        c = self.core
+        if c is not None and hasattr(c, "set_style"):
+            c.set_style(None)
+            return getattr(c, "plan", None) is not None
+        return None
 
     def _trail(self, kind: str, args, reply: str) -> None:
         """Every agent-facing request and reply, as sent and as shown, in <game folder>/agent_trail.jsonl (a
@@ -726,6 +760,12 @@ class Session:
         ad.start()
         self.core = Core(ad)
         carry_numbering(old_core, self.core)
+        if self.style is not None:
+            # S3: a re-pairing (the same game after a reload, or the agent's new start_mod_game) keeps the game's style:
+            # the mod sends its /setup once, at the Decks screen's Ready
+            self.core.set_style(self.style["switches"])
+        ad.on_setup = self.apply_style
+        ad.on_new_game = self.forget_style
         # (2026-12-23) the game plan's switch, told to the mod in every hello: on, a game opens with the planning step
         ad.plan_on = getattr(self.core, "plan", None) is not None
         if self.markers is not None:

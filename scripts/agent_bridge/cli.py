@@ -59,7 +59,9 @@ from session import (  # noqa: E402
     two_seat_sessions,
 )
 from two_seats import (  # noqa: E402
+    COMMUNITY_MODES,
     SEAT_CHOICES,
+    SEAT_COMMUNITY_MODES,
     apply_seat_switches,
     record_notes_store,
     seat_switches,
@@ -112,6 +114,8 @@ FUNCTIONS = {
 SWITCHED = {"plan": "AGENT_BRIDGE_GAME_PLAN", "lessons": "AGENT_BRIDGE_LESSONS"}
 # a two-agent host's per-seat switches (two_seats.seat_switches): the key each switched function reads
 SEAT_SWITCH_KEY = {"plan": "game_plan", "lessons": "lessons"}
+# S3 (U15): the key each switched function reads in a game style's switches (core.resolve_style)
+STYLE_SWITCH_KEY = {"plan": "plan", "lessons": "lessons"}
 # S322: the lookups' commands, refused for a seat whose per-seat lookups switch is off (`serve --two-seats
 # --lookups-seat`); not in SWITCHED: with no per-seat switch they stay open for every seat, as before
 LOOKUP_FNS = ("threats", "combos")
@@ -141,21 +145,25 @@ def token_seat(auth: str, tokens: dict) -> tuple[bool, str | None]:
     return hit, seat
 
 
-def switched_on(fn: str, seat: str | None, switches: dict | None) -> bool:
+def switched_on(fn: str, seat: str | None, switches: dict | None, style: dict | None = None) -> bool:
     """Whether a switched function (SWITCHED) is on for this request: the seat's own switch when the host has
-    per-seat switches (`serve --two-seats --game-plan-seat / --lessons-seat`), else the host's variable."""
+    per-seat switches (`serve --two-seats --game-plan-seat / --lessons-seat`), else (S3, U15) the single-seat host's
+    game style (the mod's /setup: Session.style_switches), else the host's variable."""
     if switches is not None and seat in switches:
         return bool(switches[seat].get(SEAT_SWITCH_KEY[fn]))
+    if style is not None:
+        return bool(style.get(STYLE_SWITCH_KEY[fn]))
     return os.environ.get(SWITCHED[fn]) == "1"
 
 
 def check_request(
-    headers, body_bytes: bytes, tokens, switches: dict | None = None
+    headers, body_bytes: bytes, tokens, switches: dict | None = None, style: dict | None = None
 ) -> tuple[int, str, dict | None, str | None]:
     """(status, error, body, seat) for one request: 200, the parsed body and the token's seat when it may run.
     `tokens` is one token (the single-seat host) or {seat: token} (a two-agent host); `switches` the two-agent host's
-    per-seat switches (None: the host-wide ones). A function switched off for the seat is refused as unknown, the same
-    reply as a host without the switch."""
+    per-seat switches (None: the host-wide ones); `style` (S3, U15) the single-seat host's game style switches
+    (core.resolve_style's, from the mod's /setup; None: none came). A function switched off for the seat is refused
+    as unknown, the same reply as a host without the switch."""
     if isinstance(tokens, str):
         tokens = {None: tokens}
     ok, seat = token_seat(headers.get("Authorization") or "", tokens)
@@ -175,10 +183,13 @@ def check_request(
     if not isinstance(body, dict):
         return 400, "the body must be a JSON object", None, None
     fn, args = body.get("fn"), body.get("args") or {}
-    if fn not in FUNCTIONS or (fn in SWITCHED and not switched_on(fn, seat, switches)):
+    if fn not in FUNCTIONS or (fn in SWITCHED and not switched_on(fn, seat, switches, style)):
         return 400, f"unknown function {str(fn)[:40]!r}", None, None
     if fn in LOOKUP_FNS and switches is not None and seat in switches and switches[seat].get("lookups", True) is False:
         # S322: a seat without the lookups (a two-agent host's --lookups-seat names the other seat or none)
+        return 400, f"the lookup {fn!r} is off for this seat in this game", None, None
+    if fn in LOOKUP_FNS and (switches is None or seat not in switches) and style is not None and not style.get("sheet"):
+        # S3 (U15): the game's style takes the lookups away (mstats, as the csd arm's --lookups-seat none)
         return 400, f"the lookup {fn!r} is off for this seat in this game", None, None
     if not isinstance(args, dict):
         return 400, "args must be an object", None, None
@@ -287,6 +298,10 @@ def serve(args) -> int:
         # the tuned deck guides OFF for this host (core.tuned_guides_on; on by default since 2026-12-26): every seat
         # without its own --guide-seat switch reads the released DECKS.md
         os.environ["AGENT_BRIDGE_TUNED_GUIDES"] = "0"
+    if getattr(args, "community", None):
+        # the community mode ON for this host (core.community_mode; off by default): every seat without its own
+        # --community-seat switch reads the community advice
+        os.environ["AGENT_BRIDGE_COMMUNITY"] = str(args.community)
     two = args.two_seats or args.me == "both"
     try:
         # a two-agent host's per-seat switches (docs/dev/agent_game_plan.md, "Per-seat switches"); None: host-wide
@@ -298,6 +313,15 @@ def serve(args) -> int:
             getattr(args, "lessons_seat", None),
             getattr(args, "lookups_seat", None),
             guide_seat=getattr(args, "guide_seat", None),
+            community_seat=getattr(args, "community_seat", None),
+            community_mode=getattr(args, "community_mode", None),
+            # S302: the seat that plays a community deck list (two_seats.seat_switches checks it here, before any game)
+            deck_seat=getattr(args, "deck_seat", None),
+            deck_list=getattr(args, "deck_list", None),
+            seekers={
+                "player1": getattr(args, "p1_seeker", None) or getattr(args, "my_seeker", None),
+                "player2": getattr(args, "p2_seeker", None) or getattr(args, "bot_seeker", None),
+            },
         )
     except ValueError as e:
         raise SystemExit(str(e)) from None
@@ -339,6 +363,21 @@ def serve(args) -> int:
         print(
             f"notes store: {notes_store['path']}, sha256 {notes_store['sha256']}, {notes_store['live']} live play "
             f"notes of {notes_store['notes']}",
+            flush=True,
+        )
+    plan_seats = sorted(s for s, sw in (switches or {}).items() if (sw or {}).get("community") == "plan")
+    if plan_seats:
+        # Step 12, fix round 3 (R2, R20, and the notes group's refused-store check): a seat in the `plan` community
+        # mode whose content is not all here, or whose community notes store is refused, stops the host here, before
+        # any game (never silently a seat without its treatment); the files' hashes are printed
+        import core  # noqa: PLC0415
+
+        problem = core.community_problem()
+        if problem:
+            raise SystemExit(f"serve: the plan community mode ({', '.join(plan_seats)}) cannot run: {problem}")
+        print(
+            "community content: "
+            + ", ".join(f"{n} {str(s)[:16]}" for n, s in core.community_files_sha(fresh=True).items()),
             flush=True,
         )
     if two:
@@ -408,7 +447,9 @@ def serve(args) -> int:
             if n > MAX_BODY:
                 self.reply(413, "body too large")
                 return
-            code, err, body, seat = check_request(self.headers, self.rfile.read(n), tokens, switches)
+            # S3 (U15): the single-seat host follows the game's style (the mod's /setup) before the process flags
+            style = None if two else sessions[None].style_switches()
+            code, err, body, seat = check_request(self.headers, self.rfile.read(n), tokens, switches, style)
             if code != 200:
                 self.reply(code, "refused: " + err)
                 return
@@ -617,6 +658,19 @@ def main(argv=None) -> int:
     # (2026-12-26) the tuned deck guides' off switch: every Seeker reads its released DECKS.md section (the same as
     # AGENT_BRIDGE_TUNED_GUIDES=0; on by default). Not in the help text.
     s.add_argument("--released-guides", action="store_true", help=argparse.SUPPRESS)
+    # the community advice (docs/dev/agent_game_plan.md, "The community advice"; the same as AGENT_BRIDGE_COMMUNITY;
+    # off by default): general (HANDBOOK_COMMUNITY.md's block and swaps) or seeker (also DECKS_COMMUNITY.md's section
+    # of the Seeker). Per seat in a two-agent game: --community-seat (p1, p2, both or none; the others off) with
+    # --community-mode (default general; Step 12: also plan, the community content inside the seat's plan, lookups and
+    # notes, a seat's own only). Not in the help text.
+    s.add_argument("--community", default=None, choices=COMMUNITY_MODES, help=argparse.SUPPRESS)
+    s.add_argument("--community-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    s.add_argument("--community-mode", default=None, choices=SEAT_COMMUNITY_MODES, help=argparse.SUPPRESS)
+    # S302 (community content step 3): the seat that plays a community deck list (scripts/agent_bridge/
+    # community_decks.json) instead of its Seeker's box deck (p1, p2, both or none), and the list (NAME for every such
+    # seat, or p1=NAME,p2=NAME; default each Seeker's first). Not in the help text.
+    s.add_argument("--deck-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
+    s.add_argument("--deck-list", default=None, help=argparse.SUPPRESS)
     # S292 (H12: `orders --help` printed only the usage line): each helper's --help says what it takes
     o = sub.add_parser(
         "orders",

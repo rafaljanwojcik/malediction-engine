@@ -843,6 +843,126 @@ def profile_text(deck: dict | None, view: dict | None) -> str:
     return "\n".join(lines)
 
 
+# ----------------------------------------------------------- Step 12 (the `plan` community mode): matchup trailer
+MATCHUP_HEAD = "COMMUNITY MATCHUP NOTES (from community guides; suggestions, not orders):"
+SWARM_COPIES = 10  # `swarm`: at least this many unit copies costing SWARM_COST echo or less in the starting list
+SWARM_COST = 3
+RANGED_COPIES = 6  # `ranged_units`: at least this many unit copies with RNG RANGED_RNG or more
+RANGED_RNG = 6
+
+
+def starting_list(deck: dict | None) -> dict | None:
+    """The enemy's printed starting list {card: copies} from the game side's `deck enemy` answer (each row's `n`, never
+    `left`); None when it gives no public list (an imported deck) or cannot be read."""
+    if not isinstance(deck, dict) or not deck.get("standard") or not isinstance(deck.get("cards"), list):
+        return None
+    out: dict = {}
+    for c in deck["cards"]:
+        if isinstance(c, dict) and c.get("card"):
+            try:
+                n = int(c.get("n") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                out[str(c["card"])] = out.get(str(c["card"]), 0) + n
+    return out
+
+
+def deck_tags(cards: dict | None, extra=()) -> set:
+    """The effect tags of a starting list ({card: copies}; `extra`: its Seeker and Legacy names, read for text tags
+    only): mine_lessons' EFFECT_TAGS and COMMUNITY_EFFECT_TAGS from the printed text; `push_pull` (this module's
+    `forced` class: push, pull, place, swap, take over); `swarm` (SWARM_COPIES unit copies costing SWARM_COST or less);
+    `ranged_units` (RANGED_COPIES unit copies with RNG RANGED_RNG or more). Empty with no list or no card data."""
+    import mine_lessons as ML  # noqa: PLC0415 (late: the mining module is needed only here)
+
+    if not isinstance(cards, dict) or not data_ok():
+        return set()
+    db = _db()
+    names = [n for n, c in cards.items() if c] + [str(x) for x in extra or () if x]
+    out = set(ML.deck_effect_tags(names, db, _SKILLS or {}))
+    out |= set(ML.deck_effect_tags(names, db, _SKILLS or {}, getattr(ML, "COMMUNITY_EFFECT_TAGS", {})))
+    if any("forced" in card_classes(n) for n in names):
+        out.add("push_pull")
+    swarm = ranged = 0
+    for n, c in cards.items():
+        u = db.get(n) or {}
+        if u.get("card_type") != "unit" or not isinstance(c, int):
+            continue
+        cost = u.get("echo_cost")
+        if isinstance(cost, int) and cost <= SWARM_COST:
+            swarm += c
+        if ((u.get("stats") or {}).get("range") or 0) >= RANGED_RNG:
+            ranged += c
+    if swarm >= SWARM_COPIES:
+        out.add("swarm")
+    if ranged >= RANGED_COPIES:
+        out.add("ranged_units")
+    return out
+
+
+def matchup_trailer(
+    own_key: str | None,
+    enemy_key: str | None,
+    enemy_list: dict | None,
+    matchups: list | None,
+    own_list: dict | None = None,
+    enemy_extra=(),
+    own_extra=(),
+) -> tuple[str | None, list]:
+    """(the community matchup notes for this game, their ids): MATCHUPS_COMMUNITY.json as loaded (`matchups`). An
+    entry shows when its `own` / `enemy` is the Seeker's key or "any" and, for each of `own_effects` / `enemy_effects`
+    it lists, the deck holds one of them (deck_tags of the starting list; a list not known holds none). File order; a
+    text already shown once is not shown again. No cap: every entry whole. (None, []) when nothing shows."""
+    if not isinstance(matchups, list):
+        return None, []
+    ee = deck_tags(enemy_list, enemy_extra) if enemy_list is not None else set()
+    oe = deck_tags(own_list, own_extra) if own_list is not None else set()
+    lines, ids, texts = [], [], set()
+    for m in matchups:
+        if not isinstance(m, dict) or m.get("own") not in ("any", own_key) or m.get("enemy") not in ("any", enemy_key):
+            continue
+        if m.get("own_effects") and not set(m["own_effects"]) & oe:
+            continue
+        if m.get("enemy_effects") and not set(m["enemy_effects"]) & ee:
+            continue
+        if m.get("text") in texts:
+            continue
+        texts.add(m.get("text"))
+        lines.append("- " + str(m.get("text")))
+        ids.append(m.get("id"))
+    if not lines:
+        return None, []
+    return "\n".join([MATCHUP_HEAD] + lines), ids
+
+
+def profile_with_matchups(
+    deck: dict | None,
+    view: dict | None,
+    matchups: list | None,
+    own_key: str | None,
+    enemy_key: str | None,
+    own_list: dict | None = None,
+    own_extra=(),
+    enemy_extra=(),
+) -> tuple[str, list]:
+    """`threats deck` in the `plan` community mode: profile_text, then the matchup trailer (matchup_trailer, the enemy
+    list from `deck`'s printed copies). With no matchups (`None`), or when the profile cannot be read: (profile_text,
+    []) byte for byte."""
+    base = profile_text(deck, view)
+    if matchups is None or not base.startswith(PROFILE_HEAD):
+        return base, []
+    trailer, ids = matchup_trailer(
+        own_key,
+        enemy_key,
+        starting_list(deck),
+        matchups,
+        own_list=own_list,
+        enemy_extra=enemy_extra,
+        own_extra=own_extra,
+    )
+    return (base + "\n" + trailer, ids) if trailer else (base, [])
+
+
 # ---------------------------------------------------------------------------------------------- one unit, this round
 def _num(v) -> str:
     if isinstance(v, float) and v.is_integer():
@@ -1079,7 +1199,22 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
     if re.search(r"\bback to the attacker\b", text):
         return {"now": None, "why": "only if this unit attacks"}
     if re.search(r"\bengaged with one of those allies\b", text):
-        return {"now": None, "why": "when its spell heals a unit engaged with this one"}
+        # S350 (step 13 M1, C1: Somber Surrender + Essence Burst on an engaged unit was never counted): Essence Burst
+        # ("Whenever one or more allies you own recover health from a spell you play, deal damage equal to that
+        # spell's cost to one enemy engaged with one of those allies") reaches this unit through a WOUNDED unit of
+        # theirs engaged with it (a unit at full health recovers nothing); none such: not now
+        eng = {str(x) for x in row.get("engaged_with") or []}
+        hurt = [
+            str(u.get("id"))
+            for u in _enemy_rows(view)
+            if str(u.get("id")) in eng
+            and isinstance(u.get("hp"), int | float)
+            and isinstance(u.get("max_hp"), int | float)
+            and u["hp"] < u["max_hp"]
+        ]
+        if not hurt:
+            return {"now": False, "why": "no wounded unit of theirs is engaged with it (its heal must heal one)"}
+        return {"now": True, "why": f"a healing spell of theirs on {', '.join(hurt)} (wounded, engaged with it)"}
     m = _POSITION.search(text)
     if m:
         return {"now": None, "why": f"if: {m.group(0)}" + (f"; {unsure}" if unsure else "")}
@@ -1094,7 +1229,7 @@ def amp_now(sr: dict) -> int:
     return max([a.get("bonus") or 0 for a in sr["amp"] if a["kind"] == "table" and not a.get("exhausted")] + [0])
 
 
-def bound(s: dict, sr: dict, deck: dict | None):
+def bound(s: dict, sr: dict, deck: dict | None, view: dict | None = None):
     """(at most, the rule) for a varying amount, from its printed words and public facts; None when no bound is known.
     X damage paid in echo: the enemy's echo (+2 at 6 or more, Liastrum Decimation's words); the cost of a card from its
     deck: the dearest card on its known list; that spell's cost: its dearest healing spell."""
@@ -1103,17 +1238,47 @@ def bound(s: dict, sr: dict, deck: dict | None):
     if re.search(r"\bDeal X damage\b", text) and echo is not None:
         m = re.search(r"If X is (\d+) or greater, deal X\+(\d+)", text)
         e = int(echo)
-        return (e + int(m.group(2)) if m and e >= int(m.group(1)) else e), "X is the echo it pays"
+
+        def dealt(x: int) -> int:
+            return x + int(m.group(2)) if m and x >= int(m.group(1)) else x
+
+        rule = "X is the echo it pays"
+        # S350 (step 13 M1 / A15, 004 p1: X = 7 cost 11 beside Disruptor 4): the seat's Disruptor raises the price of
+        # a cast in its bearer's activation or an enemy's within 3" of it; the most stays the echo (a caster farther
+        # off pays none), the figure under it is said
+        dis = [
+            (lv, str(u.get("id")))
+            for u in (view or {}).get("units") or []
+            if isinstance(u, dict) and u.get("mine") and (lv := _skill_level(u, "Disruptor"))
+        ]
+        if dis:
+            lv, uid = max(dis)
+            rule += (
+                f'; a caster within 3" of {uid} pays Disruptor {lv} more: X up to {max(0, e - lv)} there '
+                f"({dealt(max(0, e - lv))} damage)"
+            )
+        return dealt(e), rule
     if re.search(r"equal to the cost of the banished card", text) and sr.get("known"):
         costs = [_cost(c["card"]) for c in (deck or {}).get("cards") or [] if isinstance(c, dict)]
         costs = [c for c in costs if isinstance(c, int)]
         if costs:
             return max(costs), "the cost of a card from its deck"
     if re.search(r"equal to that spell's cost", text):
-        heals = [x.get("cost") for x in sr["classes"]["heal"] if x["kind"] == "deck" and x.get("spell")]
-        heals = [c for c in heals if isinstance(c, int)]
+        # S350 (step 13 M1): only a healing spell it can play from a pile you see (its discard or yours, through a
+        # reuse effect, within its echo): a copy merely on its list gives no figure (owner question P1, open)
+        echo = sr.get("echo")
+        heals = [
+            (x.get("printed"), x["card"])
+            for x in sr["classes"]["heal"]
+            if x["kind"] == "deck"
+            and x.get("spell")
+            and (x.get("discard") or x.get("yours"))
+            and isinstance(x.get("printed"), int)
+            and (echo is None or not isinstance(x.get("reuse_cost"), int) or x["reuse_cost"] <= echo)
+        ]
         if heals:
-            return max(heals), "the cost of its healing spell"
+            c, card = max(heals)
+            return c, f"the cost of {card}, a healing spell it can play from a discard"
     return None
 
 
@@ -1166,7 +1331,7 @@ def unit_facts(uid: str, deck: dict | None, view: dict | None) -> dict | None:
                 res = hard_reduction(s, d)
                 sh = reduction(s, d) - res
                 if amt is None:
-                    b = bound(s, sr, deck)
+                    b = bound(s, sr, deck, view)
                     s["bound"] = b
                     if b and isinstance(hp, int | float) and b[0] + (amp if s.get("spell") else 0) - res >= hp:
                         f["lethal"].append(s)

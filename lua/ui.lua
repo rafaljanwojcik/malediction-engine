@@ -1136,8 +1136,8 @@ local ENGINE_XML = [[
 
 <!-- 2026-12-11 (owner): the landing menu. It covers the mod's mainMenu and
      takes the place of the engine's vs-bot panel: only what the engine runs
-     is offered (Learn to play, Play vs Friend, Play vs Bot; then Easy, Normal
-     and Hard). Shown and hidden with the mod menu (UI_Engine.set_vs_bot_menu).
+     is offered (Learn to play, Play vs Friend, Play vs Bot, Deck Analyser;
+     then Easy, Normal and Hard). Shown and hidden with the mod menu (UI_Engine.set_vs_bot_menu).
      Every card reads without its picture: the words sit on a dark strip.
      Declared before the agent pairing panel, which draws over it.
      ASCII only, and no double hyphen in this comment. -->
@@ -1158,41 +1158,64 @@ local ENGINE_XML = [[
     <Text id="engineLandingSub" text="Rules Engine (fanmade): choose how to play" color="#A09890" fontSize="18"
         rectAlignment="UpperCenter" offsetXY="0 -80" height="26" alignment="MiddleCenter" />
     <Panel id="engineLandingHome" active="true">
-        <Panel id="engineLandingLearn" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="-360 -20">
+        <Panel id="engineLandingLearn" width="262" height="360" rectAlignment="MiddleCenter" offsetXY="-420 -20">
             <Image image="engineMenu_learn" raycastTarget="false" />
-            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+            <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
                 raycastTarget="false">
-                <Text text="LEARN TO PLAY" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                <Text text="LEARN TO PLAY" color="#F0C85A" fontStyle="Bold" fontSize="24"
                     rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
-                <Text text="Step-by-step lessons, or a guided first game" color="#E8E0D0" fontSize="15"
-                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+                <Text text="Step-by-step lessons, or a guided first game" color="#E8E0D0" fontSize="14"
+                    rectAlignment="LowerCenter" offsetXY="0 10" width="240" height="44" alignment="MiddleCenter"
+                    horizontalOverflow="Wrap" />
             </Panel>
             <Button id="engineLandingLearnBtn" onClick="onLandingLearn"
                 tooltip="Lessons that show you each step, or a guided game against the Easy bot"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
-        <Panel id="engineLandingFriend" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="0 -20">
+        <Panel id="engineLandingFriend" width="262" height="360" rectAlignment="MiddleCenter" offsetXY="-140 -20">
             <Image image="engineMenu_friend" raycastTarget="false" />
-            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+            <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
                 raycastTarget="false">
-                <Text text="PLAY VS FRIEND" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                <Text text="PLAY VS FRIEND" color="#F0C85A" fontStyle="Bold" fontSize="24"
                     rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
-                <Text text="1v1 Clash: on one screen or online" color="#E8E0D0" fontSize="15"
-                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+                <Text text="1v1 Clash: on one screen or online" color="#E8E0D0" fontSize="14"
+                    rectAlignment="LowerCenter" offsetXY="0 10" width="240" height="44" alignment="MiddleCenter"
+                    horizontalOverflow="Wrap" />
             </Panel>
             <Button id="engineLandingFriendBtn" onClick="onLandingFriend" tooltip="A 1v1 Clash game for two players"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
-        <Panel id="engineLandingBot" width="320" height="440" rectAlignment="MiddleCenter" offsetXY="360 -20">
+        <Panel id="engineLandingBot" width="262" height="360" rectAlignment="MiddleCenter" offsetXY="140 -20">
             <Image image="engineMenu_bot" raycastTarget="false" />
-            <Panel rectAlignment="LowerCenter" width="312" height="112" offsetXY="0 4" color="#141012E6"
+            <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
                 raycastTarget="false">
-                <Text text="PLAY VS BOT" color="#F0C85A" fontStyle="Bold" fontSize="27"
+                <Text text="PLAY VS BOT" color="#F0C85A" fontStyle="Bold" fontSize="24"
                     rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
-                <Text text="Easy, Normal, or Hard (Claude)" color="#E8E0D0" fontSize="15"
-                    rectAlignment="LowerCenter" offsetXY="0 12" height="44" alignment="MiddleCenter" />
+                <Text text="Easy, Normal, or Hard (Claude)" color="#E8E0D0" fontSize="14"
+                    rectAlignment="LowerCenter" offsetXY="0 10" width="240" height="44" alignment="MiddleCenter"
+                    horizontalOverflow="Wrap" />
             </Panel>
             <Button id="engineLandingBotBtn" onClick="onLandingBots" tooltip="Choose an opponent: Easy, Normal or Hard"
+                colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
+        </Panel>
+        <!-- S353: the Deck Analyser card. Its picture is the one place to drop the real art in: the image
+             attribute of engineLandingAnalyserArt (a registered asset; for now the Hard level card's). -->
+        <Panel id="engineLandingAnalyser" width="262" height="360" rectAlignment="MiddleCenter" offsetXY="420 -20">
+            <Panel id="engineLandingAnalyserBg" color="#141012F2" outline="#F0C85A00" outlineSize="2 2"
+                raycastTarget="false" />
+            <Image id="engineLandingAnalyserArt" image="engineMenu_workshop" width="210" height="210"
+                rectAlignment="UpperCenter" offsetXY="0 -22" preserveAspect="true" raycastTarget="false" />
+            <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
+                raycastTarget="false">
+                <Text text="DECK WORKSHOP" color="#F0C85A" fontStyle="Bold" fontSize="24"
+                    rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
+                <Text text="Build, Analyse, Battle-test Decks vs AI" color="#E8E0D0" fontSize="13"
+                    rectAlignment="LowerCenter" offsetXY="0 10" width="240" height="44" alignment="MiddleCenter"
+                    horizontalOverflow="Wrap" />
+            </Panel>
+            <Button id="engineLandingAnalyserBtn" onClick="onLandingAnalyser"
+                onMouseEnter="onLandingAnalyserEnter" onMouseExit="onLandingAnalyserExit"
+                tooltip="Build a deck, see it beside a counter deck, and test it (pairs the Claude desktop app first)"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
     </Panel>
@@ -2198,6 +2221,12 @@ function UI_Engine.set_vs_bot_menu(active)
     UI.setAttribute("engineVsBotMenu", "active", "false")
     UI.setAttribute("engineLanding", "active", active and "true" or "false")
     UI_Engine.landing_open = active and true or false
+    -- S353: the Deck Analyser is a screen of the open menu: any menu change (a game starts, the menu comes back)
+    -- takes it down, without touching the landing menu set here
+    local analyser = rawget(_G, "AnalyserUI")
+    if analyser and analyser.close and analyser.is_open then
+        pcall(analyser.close, true)
+    end
     if active then
         UI_Engine.landing_page("home")
     end
@@ -2291,6 +2320,31 @@ end
 
 _G.onLandingGuided = function(player)
     landing_start("setupTutorial", player)
+end
+
+---S353, the Deck Analyser card: the connector pairing first (AgentLink purpose "analysis"), then the analyser
+---(lua/analyser_ui.lua); already paired this session, the analyser at once. No colour gate, as every menu card.
+-- The Deck Workshop card has no full-card picture, so it is dark like the menu and glows (gold frame, warm
+-- ground) only under the pointer.
+_G.onLandingAnalyserEnter = function()
+    UI.setAttribute("engineLandingAnalyserBg", "color", "#2A2416F2")
+    UI.setAttribute("engineLandingAnalyserBg", "outline", "#F0C85A")
+end
+
+_G.onLandingAnalyserExit = function()
+    UI.setAttribute("engineLandingAnalyserBg", "color", "#141012F2")
+    UI.setAttribute("engineLandingAnalyserBg", "outline", "#F0C85A00")
+end
+
+_G.onLandingAnalyser = function(player)
+    local analyser = rawget(_G, "AnalyserUI")
+    if analyser and analyser.start then
+        local color = nil
+        pcall(function()
+            color = player and player.color
+        end)
+        analyser.start(color)
+    end
 end
 
 ---Play vs Friend: the mod's own "Clash (Standard Duel)" start, which the engine runs.
@@ -3272,6 +3326,15 @@ function onSwiftPromptsToggle(player)
     )
 end
 
+---S351 fix round (U4): the roster changed (a seat is a bot now, or a human again) while the Decks screen may be
+---up: its halves read their roles again (DecksUI.repaint; with no human half left the decks are confirmed).
+function UI_Engine.decks_follow_roster()
+    local decks = rawget(_G, "DecksUI")
+    if type(decks) == "table" and decks.repaint then
+        pcall(decks.repaint)
+    end
+end
+
 ---S81 (BOT-f): engineBotToggleBtn -- flip the Blue seat between Human and Bot.
 ---
 ---The roster (`State.bot_players`) is a session property and is not saved; the
@@ -3337,6 +3400,7 @@ function onBotSeatToggle(player)
             pcall(UI_Decision.show, dr)
         end
         printToAll("[Bot] Blue is now played by the bot for the rest of the game.", { r = 0.6, g = 0.85, b = 1 })
+        UI_Engine.decks_follow_roster()
         return
     end
     local now = not (State.is_bot and State.is_bot("player2"))
@@ -3373,6 +3437,7 @@ function onBotSeatToggle(player)
     if d and d.player_key == "player2" and UI_Decision and UI_Decision.show then
         pcall(UI_Decision.show, d)
     end
+    UI_Engine.decks_follow_roster()
     if for_absent_blue and now then
         printToAll(
             "[Bot] "
@@ -4428,6 +4493,21 @@ local function _repaint_prompt_visibility()
     -- Review R-S4: a hot-seat manual-play confirm still open becomes a vote.
     if is_online and not was_online then
         UI_Engine.manual_went_online()
+    end
+    -- S351: the Decks screen's private parts (a custom wall, its link row) follow the seat map too, and (fix round,
+    -- U4) a half whose role changed with the seat map is read again.
+    local decks = rawget(_G, "DecksUI")
+    if
+        type(decks) == "table"
+        and decks.repaint
+        and (is_online ~= was_online or (decks.roles_changed and decks.roles_changed()))
+    then
+        pcall(decks.repaint)
+    end
+    -- S353 fix round: the Deck Analyser's private custom deck follows the seat map the same way.
+    local analyser = rawget(_G, "AnalyserUI")
+    if is_online ~= was_online and type(analyser) == "table" and analyser.repaint then
+        pcall(analyser.repaint)
     end
     -- Review R-S1: the owner's seat emptied (or was taken again) under the
     -- prompt on screen -- re-show it, so it reads "Waiting for ..." with no
@@ -6741,6 +6821,26 @@ end
 ---surface removes it. The label itself stays "Start the Game" because
 ---phases.lua's and setup.lua's retry messages both quote that exact string.
 function UI_Decision._show_setup_ready(_d)
+    -- S351: in the Decks screen's flow (lua/decks_ui.lua) the big START THE GAME button on the Decks panel answers
+    -- this decision; the HUD is not shown yet, and its small prompt is not painted.
+    -- S351 fix round (U26): when the panel cannot show Start (the loading failsafe took it down before the decks
+    -- landed), the HUD's own prompt below answers the decision instead, so a late completion still starts the game.
+    local decks = rawget(_G, "DecksUI")
+    if State.decks_stage == "loading" and type(decks) == "table" and decks.show_start and decks.show_start() then
+        UI.setAttribute("enginePrompt", "active", "false")
+        return
+    end
+    -- N3: the HUD's Start (the failsafe's way on) waits for the connector to take the Hard style as the panel's does
+    -- (DecksUI.style_holds_start, at most DecksUI.STYLE_WAIT_S): no button meanwhile; the wait paints this again
+    if type(decks) == "table" and decks.style_holds_start and decks.style_holds_start() then
+        if decks._wait_style then
+            pcall(decks._wait_style)
+        end
+        if decks.style_holds_start() then
+            _show_hud_prompt("SETUP READY — Decks loaded. Waiting for the connector to take the style...", nil, nil)
+            return
+        end
+    end
     -- 2026-12-23: in an agent game whose connector has the game plan on, Start opens the agent's planning step
     -- first (AgentLink.planning_wanted); every other game reads as before
     local link = rawget(_G, "AgentLink")
@@ -10542,6 +10642,19 @@ function onDecisionBtn1(player)
     -- _prompt_owner_ok).
     local clicking_color = player and player.color or nil
     if not _prompt_owner_ok(clicking_color) then
+        return
+    end
+    -- N3: the HUD's Start the Game is held while the connector has not taken the Hard style (no button is painted
+    -- then; a stale click or a scripted one waits too). The driver's State.resolve_decision is not held.
+    local pd = State.pending_decision
+    local decks = rawget(_G, "DecksUI")
+    if
+        pd
+        and pd.type == "setup_ready"
+        and type(decks) == "table"
+        and decks.style_holds_start
+        and decks.style_holds_start()
+    then
         return
     end
     -- Bid / deploy / place / placement confirmation overrides the decision-type mapping while active.

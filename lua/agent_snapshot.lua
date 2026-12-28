@@ -1250,6 +1250,8 @@ do
         AgentView = {
             J = "redacted",
             _dsrc = "public",
+            -- a re-entry guard held only inside one AB.forced_exposure call (never set between ticks)
+            _forced_busy = "public",
             -- S267: the grant sources the engine announced (on_free_action_granted) and the damage dealt this round
             _free_src = "public",
             _hits = "public",
@@ -1262,6 +1264,9 @@ do
             -- S270 (item 11): the trigger of the seat's last reaction prompt the view built (AB.note_reaction): the
             -- mirror builds the options, so the record is the mirror's own
             _react_tc = "mirror",
+            -- S361 (step 13 M34): the seat's last Runefold pick prompt the view built (AB.options), for the Catalyst
+            -- prompt that follows it: the mirror builds both, so the record is the mirror's own
+            _runefold_seen = "mirror",
             -- S270 second fix round: each target's pending damage (source, dealer, attack result: public, the roll is
             -- announced) and the module's hook flag
             _pending_dmg = "public",
@@ -1301,6 +1306,9 @@ do
             -- S275: AB.husk_left's undo record, set only inside one read and cleared by its restore (or by
             -- AB.probe_recover after an abort): holds live unit tables, never shipped
             _husk_probe = "never",
+            -- S341 (step 12 R22): where a walk started, set only inside one check_move `from` read and put back after
+            -- it (holds a live position table): never shipped
+            _walk_from = "never",
             -- (round 5) set by the mirror's load only (TTS reads its deck): never shipped
             _looked_still = "never",
             -- (round 6, J-B) the same: the mirror's load sets it from ~peek_top

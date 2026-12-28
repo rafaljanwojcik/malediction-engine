@@ -476,7 +476,7 @@ class TestEfficiency(unittest.TestCase):
         c.act(["decline"])
         o3 = c.act(["decline"])
         self.assertIn("you have declined 3 Mirroring windows by hand this game", o3)
-        self.assertIn("'swift mirroring if lethal | carrier | seeker'", o3)
+        self.assertIn("'orders swift mirroring if lethal | carrier | seeker'", o3)  # S344 (review12 P10)
 
     def test_steps_line_once(self):
         ad = Fake([menu(1), menu(2), menu(3)])

@@ -44,7 +44,13 @@ manual drop step lets the user choose terrain/positioning.
 `scripts/gen_card_spawn_db.py` walks `Mods/Workshop/3408533548.json`
 once and emits `lua/data/card_spawn_db.lua` — a name-keyed table of
 `{card_id, sheet_id, sheet_key, face_url, back_url, num_width,
-num_height}` for the in-scope cards. Regenerate after any mod update:
+num_height}` for the in-scope cards. Regenerate after any mod update.
+
+The `!give` command (`lua/debug_spawn.lua`) is a debug module, stripped from release builds; the spawn DB is
+not: since 2026-12-27 the Decks screen paints its card walls from it and `lua/deck_build.lua` builds the
+Malediction Stats and custom decks from it, so `lua/data/card_spawn_db.lua` ships in every build.
+
+Regenerate:
 
 ```
 python scripts/gen_card_spawn_db.py

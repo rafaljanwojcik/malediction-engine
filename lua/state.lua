@@ -37,6 +37,11 @@ function State.init()
     end
     State.current_phase = "setup"
     State.setup_started = false
+    -- S351: the Decks screen's flow (lua/decks_ui.lua). nil: not in it (the old flow, or not confirmed yet);
+    -- "loading": the decks are confirmed (Setup.confirm_decks) and Start has not been pressed, so a reload brings
+    -- the Decks panel back at its Start state instead of the HUD; "done": Start was pressed
+    -- (Setup.reveal_board). Saved. Each seat's `deck_source` (below, inside State.players) says what it plays.
+    State.decks_stage = nil
     State.round = 1
     State.active_player = "player1"
     State.initiative = "player1"
@@ -64,6 +69,11 @@ function State.init()
             banish = {},
             seeker_zone = {},
             legacy_card = nil,
+            -- S351: what the seat plays, written by Setup.confirm_decks (the Decks screen): { kind = "official" |
+            -- "community" | "custom", name, seeker, cards = { [name] = copies } } (cards nil for a custom deck: a
+            -- private list, and State.players ships to the agent's mirror). nil in the old flow. Saved with the
+            -- seat; a new game drops it with the whole table (State.init).
+            deck_source = nil,
             -- S32: this seat wants to be asked about reactive swifts. Read
             -- through State.swift_prompts_on, never directly -- the convention
             -- is `~= false`, so a save written before this field existed reads
@@ -80,6 +90,7 @@ function State.init()
             banish = {},
             seeker_zone = {},
             legacy_card = nil,
+            deck_source = nil,
             swift_prompts = true,
         },
     }
@@ -535,6 +546,19 @@ function State.is_remote(player_key)
     -- S152 fix round (A): only a bot seat can be remote. A flag left behind by
     -- a seat handed back to a human reads false, never the contradictory cell.
     return State.remote_players[player_key] == true and State.is_bot(player_key)
+end
+
+---Owner's rule (2026-12-27): a bot or the agent never reveals the board for a human. The seat that owns the
+---setup_ready decision (Start the Game): Red, unless Red is a bot seat (the agent's included) and Blue is not, when
+---it is Blue. So in a game with a human seat the decision is a human's and the bot loop (Bot.owns reads
+---`player_key`) leaves it alone; only a game with no human seat (bot against bot, the soak) has a bot press Start.
+---Every setup_ready raise (setup.lua, main.lua's reload) asks this. A driver's State.resolve_decision still answers.
+---@return string player_key "player1" | "player2"
+function State.setup_ready_owner()
+    if State.is_bot("player1") and not State.is_bot("player2") then
+        return "player2"
+    end
+    return "player1"
 end
 
 ---S160 (round 13, delegated ruling 26): does `player_key` OWN `unit` -- the
@@ -2316,6 +2340,7 @@ function State.serialize()
     return {
         current_phase = State.current_phase,
         setup_started = State.setup_started,
+        decks_stage = State.decks_stage,
         round = State.round,
         active_player = State.active_player,
         initiative = State.initiative,
@@ -2368,6 +2393,8 @@ function State.deserialize(data)
     end
     State.current_phase = data.current_phase or State.current_phase
     State.setup_started = data.setup_started or false
+    -- S351: an old save has no key: not in the Decks flow
+    State.decks_stage = (data.decks_stage == "loading" or data.decks_stage == "done") and data.decks_stage or nil
     State.round = data.round or State.round
     State.active_player = data.active_player or State.active_player
     State.initiative = data.initiative or State.initiative
@@ -2722,6 +2749,7 @@ do
     local UNDO_ROOTS = {
         { "current_phase", 1 },
         { "setup_started", 1 },
+        { "decks_stage", 1 },
         { "round", 1 },
         { "active_player", 1 },
         { "initiative", 1 },

@@ -57,9 +57,11 @@ Combos (AP / echo costs in brackets):
 - Expropriate (5, swift) answers an opponent's spell (it cannot answer your own spell): banish a card of that spell's rank from your discard (none: no cancel) to cancel it; you may replay it free, a channel as an extra channel. A reaction-only swift is cancelled but not replayed.
 - Jonru's Mastercraft (3): your chosen ally (a Seeker may be chosen, first or other) and other allies within 3" are defeated (the enemy scores each); a unit from your deck costing up to their total cost deploys free in its place. Hidden: a prompt before a cast is committed never names the card. Preserved Atrocity (6) deploys exhausted (Drained).
 - Whispers from the Epitaph (3): keep one of your top X (X: your discard), or the enemy discards one of X it shows.
+- Deck clock: Feverish Study draws 3 each Refresh, against 2 for most Seekers, so a 30-card Jonru deck comes up short at the R9 Refresh where a 2-a-Refresh opponent lasts to R13 (no other draws counted). A player who alone cannot draw at a Refresh loses, whatever the mastery: Jonru is the side that must score (40 and ahead) before then, and an opponent can win by staying out of reach.
 
 Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
 - Liastrum Mindcage (2) on Experiment 2 (8, RNG 10) gives three ranged attacks an activation, no move (Single Minded): 15 on three hits, 21 with Berserk (Chimer Improvement), ACC growing with the spells in your discard; a kill draws a card. How: equip the Mindcage on Experiment 2 once it is deployed (10 echo for both); on a Hybrid or a Corpseleech it buys far less, so use it there only when Experiment 2 is not coming. Preserved Atrocity (POW 6/3) is the fallback bearer when Experiment 2 is gone or cannot reach a target.
+- Under the Mindcage, Experiment 2 shoots only where it already has line of effect to a target (Single Minded: never a move and an attack in one activation). How: equip it where it sees a target; a move granted in another unit's activation repositions it. On Jonru it turns off his AP skills.
 
 ## liena
 
@@ -147,8 +149,9 @@ Combos (AP / echo costs in brackets):
 - For Hate's Sake (3): an ally attacks; after an opponent's channel this activation it is Quicken and may attack or charge the active enemy. Hunter's Scenthound (Spotter): allies charge and shoot through units at enemies within 6" of it; the Scenthound needs line of effect to that enemy, and husks and walls still block.
 
 Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
-- Rushdown chains fights: Nimble covers a charge's move, so in a later activation Nar'Tak can Rushdown a second enemy within 16" (20" after Ritual of the Bloodfruit) while still engaged with the first, taking no free hit; a hit unlocks the follow-up attack. Warana counts only when cast before the charge. How: end her charge where a second enemy stays within 16", so her next activation is again two strong hits (about 16 damage); when no such spot is safe, a single charge is still her best attack.
-- Not possible: charging the enemy she is engaged with; a move and then a charge in one activation (no card in her deck gives extra AP or a free move).
+- Rushdown chains fights: Nimble covers a charge's move, so in a later activation Nar'Tak can Rushdown a second enemy within 16" (20" after Ritual of the Bloodfruit) while still engaged with the first, taking no free hit; a hit unlocks the follow-up attack. Warana counts only when cast before the charge. How: end her charge where a second enemy stays within 16" and in sight, so her next activation is again two strong hits (about 16 damage); where a spell Seeker's units can hit her, a hit also lifts its Liastrum Discharge to 4; when no such spot is safe, a single charge is still her best attack.
+- Not possible: charging the enemy she is engaged with; a move and then a charge in one activation (no card in her deck gives extra AP or a free move). The exception is the relic Boots of Celerity (Dash 1: "During this unit's activation, it may perform a free move."): carrying it, she can make that free move and still charge with her 2 AP.
+- Line of sight: a charge needs line of sight to its target, and a Deathshroud Mire is Obscuring ("Only units on this terrain can trace line of sight through it."), so from outside one an enemy behind or inside it is usually out of her charge.
 
 ## sigrith
 
@@ -200,7 +203,7 @@ AP skills (each is an action; compare with `odds`):
 - Wild Strike (1 AP; Bloodfrenzy Berserker, Cabra Mauler): This unit performs a melee attack with -2 ACC. On a hit, this attack deals 2 extra damage.
 
 Combos (AP / echo costs in brackets):
-- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack): a graze becomes a hit, a hit a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt.
+- Charge with Thundersteps: cast Thunderous Devastation (4) before the charge (no channel between its move and attack). A hit becomes a critical hit: POW 7 + 3, +2 Brutal Charge, +3 Devastate = 15 by rules 6.3 (the engine adds Devastate to the converted crit), and a push up to the damage dealt. A graze (a critical graze too) only becomes a hit: 7 + 2 = 9, no Devastate (critical hits only), no push.
 - Unstoppable Rush (4): an ally takes ONE action of up to 2 AP, often a charge (also a move, a shift, an attack or a skill of up to 2 AP; a charge or a shift costs the whole 2 AP and the grant ends after the action); Adrenaline Rush (3) a 1 AP one: a second hit for Muq'Tovor's Rend 5 or a Cabra Mauler Wild Strike.
 - Thunderous Devastation, Unstoppable Rush and Adrenaline Rush are channels: one per activation.
 - Storm's Eye (legacy) has two skills. Relentless Surge: when you activate a unit, discard a card to move it up to 3" (into a charge line; it still takes Hazardous damage for starting there, FAQ p34). Brutal Charge: "While performing a charge, allies you own get +2 POW and gain Knockback Level 5 skill" (every charge).
@@ -208,6 +211,7 @@ Combos (AP / echo costs in brackets):
 - Primal Totem: Rally: calls reinforcements while engaged. It has no SPD: it never moves, so a way it closes stays closed.
 
 Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
+- Thunderous Devastation (4) before a Thundersteps charge: its two outcomes (15 and a push, or 9) are in the Combos line above. How: count on the 9 against a DEF that makes a hit unlikely; the 15 and the push come only from a natural hit.
 - Thundersteps' Cleave gives a free melee attack after every melee kill of an enemy within 1", and a kill with that free attack earns another, so two cheap enemies standing together can mean two or three attacks for 2 AP. How: end your move or charge within 1" of two enemies, then attack first the one a single hit kills, so Cleave carries you into the bigger one. When no second enemy will be in reach, hitting the most valuable target first is the better play.
 
 ## vorendal

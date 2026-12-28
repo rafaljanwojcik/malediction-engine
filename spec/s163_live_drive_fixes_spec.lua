@@ -315,7 +315,9 @@ describe("S163 L1 -- the thinking line", function()
         -- the /decision still in flight is answered, then the /bye goes and is answered: the link is disarmed
         reply(last("/decision"), 200, { ok = true })
         reply(last("/bye"), 200, { ok = true })
-        assert.are.equal("off", AgentLink.state)
+        -- (owner, 2026-12-28: one pairing per session) the game's link is gone, the token kept
+        assert.are.equal("paired", AgentLink.state)
+        assert.is_nil(AgentLink.game_id)
         assert.is_nil(attrs["enginePromptText.text"]:find("(Agent)", 1, true))
     end)
 

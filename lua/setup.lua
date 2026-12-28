@@ -144,6 +144,62 @@ local PORTRAIT_ART = {
     griza = "16070546523732854551/D9FFF1CDFEF0A80617419AEA8E9F8DCD42BCFFA1/",
     liena = "14806027519959458076/0C11E3C909A6579B4FA007990ED72E71E1701EA8/",
 }
+-- S387 (owner, 2026-12-28): the Decks loading card's matchup pictures, one pre-blurred wide picture per Seeker per
+-- side (key -> { red = address, blue = address }, after STEAM_UGC), registered as engineSeekerVs_<key>_red / _blue.
+-- Each is 900 x 830: full height of the loading card, opaque on its outer side and fading to fully transparent at
+-- its inner edge, which lies 150 px past the card's middle (lua/decks_ui.lua D.VS_ART_W). Empty until they are
+-- made; a Seeker without one keeps its portrait on that card.
+local VS_ART = {
+    sigrith = {
+        red = "11350741401611032495/0A0BDC5CBA1AC00657B1E5BD70897764728BE1E5/",
+        blue = "10066925424402628741/3D0488FEF8CEA8A79C1E9D0D78B6509558ADD0B5/",
+    },
+    auric = {
+        red = "12935428829537783748/59525D517804A60BACFDD7CD115C5109AFAEFE8B/",
+        blue = "14363691990183863455/E618F2619C0CDF6114A165AFFFC70FEE08D77FC6/",
+    },
+    thundersteps = {
+        red = "15084564423665275636/FB7C99507DD612B66ED9E3E3EBC66419E3EC7286/",
+        blue = "11745373804619017666/36EC00F715180875599028151927445BD72211B7/",
+    },
+    ingor = {
+        red = "15662198281995400085/9710C88C8DE50182316EADF067CDFA21096EC091/",
+        blue = "17970977731904204473/C12FB63F2260736719D6BAD297F287A716CB3107/",
+    },
+    nartak = {
+        red = "11482443138524715696/D1F9CDDA9BF2BBBEF629992BB2F919703B69741D/",
+        blue = "11155764633795920393/59205E6D2F0D3FD54B9246848619DF26212956F2/",
+    },
+    vorendal = {
+        red = "14103969706341765360/01BF8253869BEBB0B77A6D6A38747FC63B60198E/",
+        blue = "10783239727525168008/D25A65F519EDCF7BC68091114A03A8D6716A4EBD/",
+    },
+    morrida = {
+        red = "9869788957398168995/5DB85B2B9E81CAFF339FE8A00060D33E6B9F1703/",
+        blue = "18165556259617624038/0565281E66EFCEC9B86F76DA57DFD1A9DF51C2FF/",
+    },
+    polinore = {
+        red = "16962539566465738926/52E265B000F8FEFED9A117E658E7E95B5C8217E5/",
+        blue = "18250080974683893208/2F91973F77820EAB49AD95DA7069EC73E629AE5F/",
+    },
+    londriel = {
+        red = "13090049534483792946/14A5393B557046E54392522FE72D947C210794ED/",
+        blue = "11010876623464042384/D2FBDE24D1B4555910E9AA24FBC2C7E731E143C5/",
+    },
+    jonru = {
+        red = "11231789485340196782/E4C888412AA9BA964242348C2E9CF9A71DE47B1A/",
+        blue = "17932395721961955718/65955B79335A4A5EDA4A2D8CCEBCEF1D67B7633C/",
+    },
+    griza = {
+        red = "14533465528165379442/573C5720261B3E3913FEA9206FAB48F599084951/",
+        blue = "11932675118092495227/DF4155C126977E2AAC6717EEF720C9AB5F7AEEA9/",
+    },
+    liena = {
+        red = "11056840451561596380/A3E395B17E92E759A119420BD6FD8F97843304B3/",
+        blue = "9342669538402617142/14949C3B41BE7B0AB76837F8ABEDED7BE37668B9/",
+    },
+}
+Setup.VS_ART = VS_ART
 local BADGE_ART = {
     sigrith = "13664591703012575574/89D47877A873B97B818B38D1B75F4B190E6BF7F5/",
     auric = "17539752375840981421/E32000E0692BB22F06BF0E0E2C0ABD703A68FAC5/",
@@ -171,13 +227,18 @@ local MENU_ART = {
     hard = "11334418619528447870/600B55CAAFF26FC01EE8B534E1BA484E881794AC/",
     learn = "10324448137450370698/FAA026CDF818B41EDA0EF1039E20CCF67133E8D1/",
     normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
+    -- the Deck Workshop card: a card in a flask, drawn for the engine (2026-12-28)
+    workshop = "10174508317127926980/4C2ABAE4987951342F66CD8FAD80B0E5BDC25D7A/",
+    -- the Malediction Stats logo (used with their permission) and the card magnifier of the deck screens
+    mstats = "9602339457764116068/4B92ADA6F9C059B30E32357209BF1D6E58E273BD/",
+    zoom = "14359529208525420735/6D42366F3BE63ACB3E28494C8A694BF9C6B22204/",
 }
 -- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
 -- at each side, red on the left and blue on the right; past each vortex its arms die out into one even colour
 -- that shades from red to blue across the middle (lines across the middle were tried and refused).
 -- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
 local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
-local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal" }
+local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "mstats", "normal", "workshop", "zoom" }
 local TILE_SIZE = 76
 local TILE_GAP = 6
 local TILE_FRAME = 3
@@ -1063,6 +1124,10 @@ function Setup.reset_logical_state()
     if Loading and Loading.cancel then
         Loading.cancel()
     end
+    -- S351: the Decks screen (open, loading or at Start) belongs to the game being discarded.
+    if DecksUI and DecksUI.reset then
+        DecksUI.reset()
+    end
 
     -- 2. The bus. Everything registered after onLoad's capture goes.
     if Setup._pristine_events and Events and Events.restore then
@@ -1826,6 +1891,7 @@ function Setup.start_standard()
     Setup.show_seeker_card("red", nil)
     Setup.show_seeker_card("blue", nil)
     UI.setAttribute("seekerPanel", "active", "true")
+    Setup.paint_seeker_confirm()
     Setup.schedule_seeker_art_retries()
 
     printToAll("Select your seekers!", { r = 0.2, g = 1, b = 0.2 })
@@ -2113,6 +2179,15 @@ function Setup.faction_assets()
         out[#out + 1] = { name = "engineMenu_" .. key, url = STEAM_UGC .. MENU_ART[key] }
     end
     out[#out + 1] = { name = "engineSeekerPanelArt", url = STEAM_UGC .. PANEL_ART }
+    -- (S387) the matchup pictures that exist, in the portraits' order
+    for _, key in ipairs(ART_KEYS) do
+        local vs = VS_ART[key]
+        for _, side in ipairs({ "red", "blue" }) do
+            if type(vs) == "table" and type(vs[side]) == "string" and vs[side] ~= "" then
+                out[#out + 1] = { name = "engineSeekerVs_" .. key .. "_" .. side, url = STEAM_UGC .. vs[side] }
+            end
+        end
+    end
     return out
 end
 
@@ -2223,7 +2298,7 @@ local function show_name(side, key)
 end
 
 ---One seat's part of the panel: its name line, then its row of portrait tiles (the twelve Seekers in menu
----order, then the custom-deck tile).
+---order; S351: no custom-deck tile).
 ---@param xml string[]
 ---@param side string "red" or "blue"
 local function seat_rows(xml, side)
@@ -2316,7 +2391,8 @@ local function seat_rows(xml, side)
     for _, seeker in ipairs(SEEKER_LIST) do
         tile(seeker.key, "engineSeekerPortrait_" .. seeker.key, "engineSeekerBadge_" .. seeker.key)
     end
-    tile("none", "engineSeekerTile_custom", nil)
+    -- S351 (the Decks screen): no custom-deck tile any more. A custom deck is imported in the seat's half of the
+    -- Decks screen (lua/decks_ui.lua); the onSeekerRed_none / onSeekerBlue_none globals stay for old drivers.
     table.insert(xml, "    </HorizontalLayout>")
 end
 
@@ -2389,7 +2465,7 @@ end
 ---@param index number the tile's place in its row, from 0
 ---@return string offsetXY from the panel's upper left corner
 local function pop_offset(side, index)
-    local tiles = #SEEKER_LIST + 1
+    local tiles = #SEEKER_LIST
     local rows_w = tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
     local w = POP_ART + 2 * POP_FRAME
     -- CARD_WING: the rows start after the left card wing
@@ -2428,7 +2504,7 @@ local PLATE = "#1C171980"
 ---The width of the two portrait rows with their padding (the panel without its wings).
 ---@return number
 local function rows_width()
-    local tiles = #SEEKER_LIST + 1
+    local tiles = #SEEKER_LIST
     return tiles * TILE_SIZE + (tiles - 1) * TILE_GAP + 2 * PANEL_PAD
 end
 
@@ -2731,7 +2807,10 @@ function Setup.init_ui()
         xml,
         '    <Button id="seekerConfirm"'
             .. ' onClick="onConfirmSeekers"'
-            .. ' text="START GAME" textColor="#FFFFFF"'
+            -- (S382: "NEXT: DECKS" when confirming opens the Decks screen; Setup.paint_seeker_confirm keeps it so)
+            .. ' text="'
+            .. Setup.seeker_confirm_label()
+            .. '" textColor="#FFFFFF"'
             .. ' fontSize="18" fontStyle="Bold"'
             .. ' colors="#2d5a27|#3d7a37|#1d4a17|#2d5a2788"'
             .. ' preferredHeight="40" />'
@@ -2799,6 +2878,7 @@ function Setup.select_seeker(player_side, key)
     UI.setAttribute("seeker" .. cap .. "_" .. key, "colors", TINT_PICKED)
     show_name(player_side, key)
     Setup.show_seeker_card(player_side, key)
+    Setup.paint_seeker_confirm()
 end
 
 ---The pointer entered or left a portrait: the seat's pop-out shows that portrait, larger, over its tile, with
@@ -2807,7 +2887,8 @@ end
 ---@param entered boolean
 function Setup.hover_seeker(id, entered)
     local cap, key = tostring(id):match("^seeker(%a+)_(%w+)$")
-    if not key or (cap ~= "Red" and cap ~= "Blue") or not (key == "none" or SEEKER_BY_KEY[key]) then
+    -- (the old custom-deck tile, "none", is no longer on the panel: S351 moved Custom into the Decks screen)
+    if not key or (cap ~= "Red" and cap ~= "Blue") or not SEEKER_BY_KEY[key] then
         return
     end
     local side = (cap == "Red") and "red" or "blue"
@@ -2821,18 +2902,12 @@ function Setup.hover_seeker(id, entered)
         end
         local text, color, badge = name_line(key)
         seeker_hover[side] = key
-        UI.setAttribute(
-            pop .. "Art",
-            "image",
-            (key == "none") and "engineSeekerTile_custom" or "engineSeekerPortrait_" .. key
-        )
+        UI.setAttribute(pop .. "Art", "image", "engineSeekerPortrait_" .. key)
         UI.setAttribute(pop .. "Badge", "image", badge)
-        UI.setAttribute(pop .. "Badge", "color", (key == "none") and "#FFFFFF00" or "#FFFFFFFF")
+        UI.setAttribute(pop .. "Badge", "color", "#FFFFFFFF")
         -- "Londriel, Spellwarden": the name, then the epithet smaller on a second line
         local first, epithet = text:match("^(.-), (.+)$")
-        if key == "none" then
-            text = "Custom deck"
-        elseif first then
+        if first then
             text = first .. "\n<size=11>" .. epithet .. "</size>"
         end
         UI.setAttribute(pop .. "Name", "text", text)
@@ -2858,6 +2933,7 @@ function Setup.clear_seeker(player_side)
     seeker_selection[player_side] = nil
     show_name(player_side, nil)
     Setup.show_seeker_card(player_side, nil)
+    Setup.paint_seeker_confirm()
 end
 
 ---S81 (BOT-c): give every BOT seat with nothing picked a random seeker other
@@ -2896,6 +2972,25 @@ end
 ---@return table { red = key|nil, blue = key|nil }
 function Setup.get_seeker_selection()
     return { red = seeker_selection.red, blue = seeker_selection.blue }
+end
+
+---S351: a Seeker's menu name by key ("liena" -> "Liena, Who Dreams"), nil for an unknown key.
+---@param key string|nil
+---@return string|nil
+function Setup.seeker_name(key)
+    local s = key and SEEKER_BY_KEY[key]
+    return s and s.name or nil
+end
+
+---R-UI-3: the Seeker keys in the seeker menu's order (SEEKER_LIST), a fresh array each call (the Deck Analyser's
+---Seeker row reads it: lua/analyser_ui.lua A.SEEKERS).
+---@return string[]
+function Setup.seeker_keys()
+    local out = {}
+    for i, s in ipairs(SEEKER_LIST) do
+        out[i] = s.key
+    end
+    return out
 end
 
 ---Resolve a card name from its CardID via CARD_ID_MAP, falling back to the
@@ -3102,6 +3197,11 @@ function Setup.commit_start_game()
     -- card, empty-deck loss firing two draws early; see the doc block on
     -- _warn_deck_contained_asset_card). Phases.start_game's own empty-deck
     -- guard does not catch it, because a partial deck is not empty.
+    --
+    -- S351: the Decks screen's Start. First, so whichever answer started the game (the big button, the HUD
+    -- button, the bot, State.resolve_decision) takes the Decks panel down and shows the HUD; a no-op outside
+    -- that flow.
+    pcall(Setup.reveal_board)
     local ok, err = pcall(Setup.populate_decks_from_table)
     if not ok then
         printToAll(
@@ -3121,7 +3221,7 @@ function Setup.commit_start_game()
         -- there is no recursion.
         State.set_pending_decision({
             type = "setup_ready",
-            player_key = "player1",
+            player_key = Setup.ready_owner(),
             context = {},
             callback = function()
                 Setup.commit_start_game()
@@ -3139,7 +3239,23 @@ function Setup.commit_start_game()
     -- block Phases.start_game below.
     local selection = Setup.get_seeker_selection()
     for _, seat in ipairs({ { "red", "player1" }, { "blue", "player2" } }) do
-        if selection[seat[1]] == "none" then
+        -- S351: a Decks-screen seat playing a community or custom list was laid out at its unpack; this run adds
+        -- nothing then (idempotent) and covers a reload that cut the top-up short. A custom list is private: the
+        -- public list below treats it as an imported deck.
+        local src = State.players[seat[2]] and State.players[seat[2]].deck_source
+        -- (a seat a reload caught mid-build, Setup.check_decks_after_reload: `in_place == false`, laid out from the
+        -- deck the scan just read whatever its source says, the box's included)
+        if src and (src.kind ~= "official" or src.in_place == false) then
+            pcall(Setup.lay_out_imported_standees, seat[2])
+            if src.kind == "custom" then
+                selection[seat[1]] = "none"
+            end
+        end
+        if src and src.kind ~= "custom" and selection[seat[1]] == nil then
+            -- after a reload the selection (a file local) is gone; the saved source names the Seeker
+            selection[seat[1]] = src.seeker
+        end
+        if not (src and src.kind ~= "official") and selection[seat[1]] == "none" then
             pcall(Setup.lay_out_imported_standees, seat[2])
         end
     end
@@ -3490,6 +3606,76 @@ function Setup.populate_decks_from_table()
     end
 end
 
+---S351: replace a seat's unpacked box deck by the list `opts.cards` (a community or custom deck), then call
+---`finalize` once. False (nothing done) when no list was asked for. The new deck is tracked for the PLAY AGAIN
+---teardown. A list that cannot be built leaves the box deck, says so, and records the seat as playing the box deck.
+---@param deck_obj table the box Deck, its Seeker and Legacy already taken out
+---@param player_color string
+---@param opts table|nil { cards = { [name] = copies }, faces = { [name] = url } }
+---@param finalize function
+---@return boolean asked
+function Setup._replace_deck_if_asked(deck_obj, player_color, opts, finalize)
+    if type(opts) ~= "table" or type(opts.cards) ~= "table" or not (DeckBuild and DeckBuild.replace_box_deck) then
+        return false
+    end
+    local pk = player_color == "Red" and "player1" or "player2"
+    local done = false
+    local function on_done(obj, why)
+        if done then
+            return
+        end
+        done = true
+        if obj then
+            table.insert(cloned_objects, obj)
+        else
+            -- (a build that faulted after taking the box deck away leaves a destroyed handle: never shuffled, and
+            -- the chat does not claim the box deck is played)
+            local gone = false
+            pcall(function()
+                gone = deck_obj.isDestroyed ~= nil and deck_obj.isDestroyed() == true
+            end)
+            printToAll(
+                "[Setup] "
+                    .. player_color
+                    .. ": the chosen deck could not be built ("
+                    .. tostring(why)
+                    .. (gone and "); the box deck is gone too: start a new game." or "); the box deck is played."),
+                { 1, 0.5, 0.3 }
+            )
+            local src = State.players[pk] and State.players[pk].deck_source
+            if src then
+                src.kind, src.name = "official", "Official"
+                local lists = DeckBuild.lists_for and DeckBuild.lists_for(src.seeker)
+                src.cards = lists and lists.official and lists.official.cards or nil
+            end
+            if not gone then
+                pcall(function()
+                    if not (rawget(_G, "Lesson") and Lesson.on) then
+                        deck_obj.shuffle()
+                    end
+                end)
+            end
+            -- U21: the Hard connector was told this seat's deck at Ready (DecksUI.confirm); it now plays the box
+            -- deck, so it is told again, with the same style
+            local style = Setup._decks_style and Setup._decks_style[pk]
+            local link = rawget(_G, "AgentLink")
+            if style and src and type(link) == "table" and link.on_hard_style_ready then
+                pcall(link.on_hard_style_ready, style, src.seeker, { kind = "official", name = "Official" })
+            end
+        end
+        finalize()
+    end
+    local ok, err = pcall(DeckBuild.replace_box_deck, pk, opts.cards, on_done, {
+        deck = deck_obj,
+        faces = opts.faces,
+        shuffle = not (rawget(_G, "Lesson") and Lesson.on),
+    })
+    if not ok then
+        on_done(nil, err)
+    end
+    return true
+end
+
 ---Classify a card in a seeker deck for routing during unpack.
 ---Only explicit card_type == "seeker"/"legacy" from CARD_DB (via CARD_ID_MAP)
 ---is routed; unmapped CardIDs stay in the deck. CARD_ID_MAP gaps are a
@@ -3546,7 +3732,7 @@ end
 ---@param on_progress function|nil Called with the share done (0..1) as items
 ---  and standees land; for the loading overlay's bar only. pcall'd, so it can
 ---  never break the unpack.
-function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
+function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress, opts)
     local source = getObjectFromGUID(guid)
     if not source then
         printToAll("[Setup] Deck box not found: " .. guid, { 1, 0.3, 0.3 })
@@ -3797,6 +3983,9 @@ function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
                             end
                         end
                         if #to_extract == 0 then
+                            if Setup._replace_deck_if_asked(deck_obj, player_color, opts, finalize_item) then
+                                return
+                            end
                             -- S244: a lesson keeps the deck in its printed order (deterministic).
                             if not (rawget(_G, "Lesson") and Lesson.on) then
                                 deck_obj.shuffle()
@@ -3810,6 +3999,11 @@ function Setup.unpack_deck_box(guid, player_color, on_complete, on_progress)
                         local seeker_stack = 0
                         local function extract_next()
                             if idx > #to_extract then
+                                -- S351: a community or custom list replaces the box's deck here, after its
+                                -- Seeker and Legacy are out (DeckBuild.replace_box_deck shuffles the new one)
+                                if Setup._replace_deck_if_asked(deck_obj, player_color, opts, finalize_item) then
+                                    return
+                                end
                                 if not (rawget(_G, "Lesson") and Lesson.on) then
                                     deck_obj.shuffle() -- S244: not in a lesson
                                 end
@@ -4231,7 +4425,7 @@ function Setup.confirm_seeker_selection()
         end
         State.set_pending_decision({
             type = "setup_ready",
-            player_key = "player1",
+            player_key = Setup.ready_owner(),
             context = {},
             callback = function()
                 Setup.commit_start_game()
@@ -4293,6 +4487,368 @@ function Setup.confirm_seeker_selection()
 end
 
 -- ============================================================
+-- S351: the Decks screen's start flow (lua/decks_ui.lua)
+-- ============================================================
+--
+-- Confirm Seekers -> the Decks screen (Setup.open_decks) -> every human half Ready -> Setup.confirm_decks: the
+-- unpack of today, per seat, with a community or custom list replacing the box's deck (DeckBuild.replace_box_deck)
+-- and its models topped up (Setup.lay_out_imported_standees); the bar runs inside the Decks panel; the setup_ready
+-- decision is raised as before and the panel shows START THE GAME for it. Its answer (the big button, onDecisionBtn1,
+-- the bot, State.resolve_decision) runs Setup.commit_start_game, whose first step Setup.reveal_board takes the panel
+-- down and shows the HUD and PLAY AGAIN. The lessons, the tutorial, the engine switched off and a seat left on the old
+-- "none" pick (old drivers) keep the old path, Setup.confirm_seeker_selection, unchanged.
+
+---The seat that owns every setup_ready raise here (State.setup_ready_owner: a human's whenever there is one, so the
+---bot or the agent never reveals the board for a human; owner, 2026-12-27). Red when State has no such helper.
+---@return string player_key
+function Setup.ready_owner()
+    if State and State.setup_ready_owner then
+        return State.setup_ready_owner()
+    end
+    return "player1"
+end
+
+---The Hard opponent's style per seat at the last Decks confirm ({ [pk] = "official" | "strategist" | "mstats" }),
+---only for an agent half (DecksUI.choice_of gives no style for any other). Read by the box-deck fallback
+---(Setup._replace_deck_if_asked) to tell the connector the deck it really plays. A session field, not saved.
+Setup._decks_style = {}
+
+---Does Confirm Seekers open the Decks screen (true) or run the old unpack at once (false)?
+---@return boolean
+function Setup.decks_screen_wanted()
+    if not rawget(_G, "DecksUI") then
+        return false
+    end
+    local mode = rawget(_G, "EngineMode")
+    if type(mode) == "table" and mode.enabled == false then
+        return false
+    end
+    if rawget(_G, "Lesson") and Lesson.on then
+        return false
+    end
+    if rawget(_G, "Tutorial") and Tutorial.on then
+        return false
+    end
+    if seeker_selection.red == "none" or seeker_selection.blue == "none" then
+        return false
+    end
+    return true
+end
+
+---S382 (owner, 2026-12-28): the SELECT YOUR SEEKERS panel's confirm button names what comes next: "NEXT: DECKS"
+---when confirming opens the Decks screen (Setup.decks_screen_wanted), else "START GAME" (the engine switched off, a
+---lesson, the tutorial, a seat on the Deck Importer).
+Setup.SEEKER_CONFIRM_DECKS = "NEXT: DECKS"
+Setup.SEEKER_CONFIRM_START = "START GAME"
+
+---@return string
+function Setup.seeker_confirm_label()
+    local ok, wanted = pcall(Setup.decks_screen_wanted)
+    return (ok and wanted) and Setup.SEEKER_CONFIRM_DECKS or Setup.SEEKER_CONFIRM_START
+end
+
+---Write the confirm button's label (the panel's opening, every pick and take-back). Never throws.
+function Setup.paint_seeker_confirm()
+    if UI and UI.setAttribute then
+        pcall(UI.setAttribute, "seekerConfirm", "text", Setup.seeker_confirm_label())
+    end
+end
+
+---Confirm Seekers in the new flow: bot seats get their Seeker as before, then the Decks screen opens.
+---@return boolean opened
+function Setup.open_decks()
+    Setup._auto_pick_bot_seekers()
+    local red_key, blue_key = seeker_selection.red, seeker_selection.blue
+    if not (red_key and SEEKER_BY_KEY[red_key] and blue_key and SEEKER_BY_KEY[blue_key]) then
+        printToAll("Pick a Seeker for both seats.", { 1, 0.7, 0.2 })
+        return false
+    end
+    UI.setAttribute("seekerPanel", "active", "false")
+    Setup.stop_seeker_art_retries()
+    return DecksUI.open({ red = red_key, blue = blue_key })
+end
+
+---Lay out a non-box deck's models: the box's models are already in the tray; the units of `cards` the tray lacks
+---are taken from the Miniature Pool (Setup.lay_out_imported_standees, which reads the seat's logical deck: given it
+---for the synchronous scan, then put back). `on_done` fires once every take has answered.
+---@param player_key string
+---@param cards table { [name] = copies }
+---@param on_done function|nil
+function Setup._lay_out_source_models(player_key, cards, on_done)
+    local p = State.players and State.players[player_key]
+    if not p then
+        if on_done then
+            on_done()
+        end
+        return
+    end
+    -- (p.deck is put back below; while the setup scan has not run it is the empty table State.init made)
+    local names = {}
+    for name in pairs(cards or {}) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local list = {}
+    for _, name in ipairs(names) do
+        for _ = 1, cards[name] do
+            list[#list + 1] = name
+        end
+    end
+    local called = false
+    local function once()
+        if called then
+            return
+        end
+        called = true
+        if on_done then
+            on_done()
+        end
+    end
+    local was = p.deck
+    p.deck = list
+    local ok = pcall(Setup.lay_out_imported_standees, player_key, once)
+    p.deck = was
+    if not ok then
+        once()
+    end
+end
+
+---The Decks screen's confirm: record each seat's deck source, unpack both boxes as Confirm Seekers did, build the
+---chosen list in place of a box's deck, lay out the models, then raise setup_ready. The HUD, PLAY AGAIN and the
+---Deck Importer stay down (Setup.reveal_board shows the first two at Start).
+---@param choices table { red = { seeker, kind, name, cards, faces }, blue = { ... } } (DecksUI.choice_of)
+---@return boolean ok
+---@return string|nil why
+function Setup.confirm_decks(choices)
+    choices = type(choices) == "table" and choices or {}
+    local seats = {
+        { side = "red", color = "Red", pk = "player1" },
+        { side = "blue", color = "Blue", pk = "player2" },
+    }
+    for _, seat in ipairs(seats) do
+        local c = choices[seat.side]
+        if type(c) ~= "table" or not SEEKER_BY_KEY[c.seeker] then
+            return false, "no Seeker for " .. seat.color
+        end
+    end
+    -- a custom deck may have switched the seat's Seeker
+    Setup._decks_style = {}
+    for _, seat in ipairs(seats) do
+        local c = choices[seat.side]
+        if seeker_selection[seat.side] ~= c.seeker then
+            Setup.select_seeker(seat.side, c.seeker)
+        end
+        local kind = (c.kind == "community" or c.kind == "custom") and c.kind or "official"
+        local cards = (DeckBuild and DeckBuild.copy_cards) and DeckBuild.copy_cards(c.cards) or c.cards
+        seat.cards = cards
+        if type(c.style) == "string" then
+            Setup._decks_style[seat.pk] = c.style
+        end
+        -- (`in_place` is set once the seat's unpack, build and models are done: _seat_done below. A save taken
+        -- before that says so after the reload, Setup.check_decks_after_reload.)
+        -- A custom list is private: State.players ships to the agent's mirror (lua/agent_snapshot.lua redacts only
+        -- hand, deck and bid_card), so its cards are not recorded here; the unpack gets them from `seat.cards`.
+        State.players[seat.pk].deck_source = {
+            kind = kind,
+            name = tostring(c.name or (kind == "official" and "Official" or kind)),
+            seeker = c.seeker,
+            cards = (kind ~= "custom") and cards or nil,
+        }
+    end
+
+    State.setup_started = true
+    State.decks_stage = "loading"
+    -- loaded now, shown by Start: the HUD's values (the panel stays hidden) and the pile labels (world objects the
+    -- Decks panel covers)
+    if UI_Engine and UI_Engine.update then
+        pcall(UI_Engine.update)
+    end
+    if Bridge and Bridge.spawn_pile_labels then
+        Bridge.spawn_pile_labels()
+    end
+
+    local same_game = State.epoch_gate()
+    local loading_id = nil
+    if Loading and Loading.begin then
+        loading_id = Loading.begin("decks", { "Red", "Blue" }, "decks")
+    end
+    local function _progress(color)
+        return function(fraction)
+            if Loading and Loading.set_part then
+                -- the models' top-up is the last tenth of a seat's bar
+                Loading.set_part(loading_id, color, 0.9 * fraction)
+            end
+        end
+    end
+    local pending = #seats
+    -- One setup_ready per confirm: the loading's end raises it, or (when a seat never answered) the failsafe below
+    -- does; whichever comes second raises nothing, so a late unpack never re-raises Start in a started game.
+    local raised = false
+    local function _raise_setup_ready()
+        raised = true
+        State.set_pending_decision({
+            type = "setup_ready",
+            -- a human's whenever there is one: no bot or agent reveals the board for a human (owner, 2026-12-27)
+            player_key = Setup.ready_owner(),
+            context = {},
+            callback = function()
+                Setup.commit_start_game()
+            end,
+        })
+    end
+    local function _raise()
+        if Loading and Loading.finish then
+            Loading.finish(loading_id)
+        end
+        if not same_game() or raised then
+            return
+        end
+        _raise_setup_ready()
+        if DecksUI and DecksUI.show_start then
+            DecksUI.show_start()
+        end
+    end
+    local function _seat_done(color)
+        if not same_game() then
+            return
+        end
+        if Loading and Loading.set_part then
+            Loading.set_part(loading_id, color, 1)
+        end
+        local src = State.players[(color == "Red") and "player1" or "player2"].deck_source
+        if src then
+            src.in_place = true
+        end
+        pending = pending - 1
+        if pending == 0 then
+            _raise()
+        end
+    end
+
+    for _, seat in ipairs(seats) do
+        local c = choices[seat.side]
+        local src = State.players[seat.pk].deck_source
+        local name = SEEKER_BY_KEY[c.seeker].name
+        printToAll(seat.color .. ": unpacking " .. name .. "...", { 0.85, 0.85, 0.85 })
+        local opts = nil
+        if src.kind ~= "official" then
+            opts = { cards = seat.cards, faces = c.faces }
+        end
+        local ok, err = pcall(Setup.unpack_deck_box, SEEKER_BY_KEY[c.seeker].guid, seat.color, function()
+            if not same_game() then
+                return
+            end
+            printToAll(seat.color .. ": " .. name .. " ready!", { 0.2, 1, 0.2 })
+            -- (a list that could not be built fell back to the box: Setup._replace_deck_if_asked)
+            local now = State.players[seat.pk].deck_source
+            if now and now.kind ~= "official" then
+                Setup._lay_out_source_models(seat.pk, seat.cards, function()
+                    _seat_done(seat.color)
+                end)
+            else
+                _seat_done(seat.color)
+            end
+        end, _progress(seat.color), opts)
+        if not ok then
+            if Loading and Loading.finish then
+                Loading.finish(loading_id)
+            end
+            error(err, 0)
+        end
+    end
+
+    if Loading and Loading.arm_failsafe then
+        Loading.arm_failsafe(loading_id, nil, function()
+            Setup._decks_load_timed_out(same_game, _raise_setup_ready)
+        end)
+    end
+    return true, nil
+end
+
+---The Decks loading ran out of time (Loading's failsafe; a seat's unpack or deck build never called back): the
+---Decks panel goes and the board shows (DecksUI.on_load_timeout), and setup_ready is raised for the HUD's Start the
+---Game so the game has a way on (it used to have nothing to answer). The chat says what to check first. Skipped for
+---a new game since the confirm. (It never meets a raised setup_ready: the loading's end finishes the Loading
+---session before it raises, and a finished session's failsafe does not fire.)
+---@param same_game function State.epoch_gate()'s check
+---@param raise function raises this confirm's setup_ready
+function Setup._decks_load_timed_out(same_game, raise)
+    -- N2: the Decks screen's failsafe line (DecksUI.TIMEOUT_WAY_ON) is the one chat line; this one only without it
+    local decks_said = false
+    if DecksUI and DecksUI.on_load_timeout then
+        decks_said = pcall(DecksUI.on_load_timeout)
+    end
+    if not same_game() then
+        return
+    end
+    if not decks_said then
+        printToAll(
+            "[Setup] A deck took too long to set up. Check that each player's deck and models are on the table, "
+                .. "then press Start the Game.",
+            { 1, 0.7, 0.3 }
+        )
+    end
+    raise()
+end
+
+---A reload between the Decks confirm and Start (main.lua's restore): the seats whose unpack, deck build and models
+---had not all finished when the save was taken (their deck_source has no `in_place`). Nothing re-runs a cut build
+---(the table holds whatever it reached); each such seat is marked `in_place = false`, so Setup.commit_start_game
+---lays its models out from the deck its scan reads, and the chat names the seat and says to check its deck and
+---models before Start.
+---@return string[] colours "Red" / "Blue" of the unfinished seats
+function Setup.check_decks_after_reload()
+    local out = {}
+    if State.decks_stage ~= "loading" then
+        return out
+    end
+    for _, seat in ipairs({ { "player1", "Red" }, { "player2", "Blue" } }) do
+        local p = State.players and State.players[seat[1]]
+        local src = p and p.deck_source
+        if type(src) == "table" and src.in_place ~= true then
+            src.in_place = false
+            out[#out + 1] = seat[2]
+        end
+    end
+    for _, color in ipairs(out) do
+        local line = "[Setup] "
+            .. color
+            .. "'s deck was still being set up when the game was saved: check "
+            .. color
+            .. "'s deck and models on the table before Start (the deck on the table is the one played)."
+        printToAll(line, { 1, 0.7, 0.3 })
+        if broadcastToAll then
+            broadcastToAll(color .. "'s deck was not finished when the game was saved: check it before Start.", {
+                1,
+                0.7,
+                0.3,
+            })
+        end
+    end
+    return out
+end
+
+---Start of the Decks flow's game (the setup_ready answer, through Setup.commit_start_game): the Decks panel goes,
+---the HUD and PLAY AGAIN show. Only while the Decks flow is between its confirm and Start (State.decks_stage ==
+---"loading"); a no-op (false) otherwise, so the old flow and a retried start are untouched.
+---@return boolean revealed
+function Setup.reveal_board()
+    if State.decks_stage ~= "loading" then
+        return false
+    end
+    State.decks_stage = "done"
+    if DecksUI and DecksUI.close then
+        DecksUI.close()
+    end
+    if UI_Engine then
+        UI_Engine.show()
+        UI_Engine.update()
+    end
+    UI.setAttribute("playAgainPanel", "active", "true")
+    return true
+end
+
+-- ============================================================
 -- Seeker selection callbacks (generated from SEEKER_LIST)
 -- ============================================================
 
@@ -4330,7 +4886,11 @@ function onSeekerHoverEnd(_, _, id)
 end
 
 function onConfirmSeekers()
-    Setup.confirm_seeker_selection()
+    if Setup.decks_screen_wanted() then
+        Setup.open_decks()
+    else
+        Setup.confirm_seeker_selection()
+    end
 end
 
 -- ============================================================

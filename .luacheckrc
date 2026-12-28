@@ -82,6 +82,9 @@ globals = {
     "DebugOverlay",
     "DebugSpawn",
     "CARD_SPAWN_DB",
+    -- Decks screen (S350): lua/data/deck_lists.lua (generated) and lua/deck_build.lua.
+    "DECK_LISTS",
+    "DeckBuild",
     "Legacies",
     "APSkills",
     "ActiveRelics",
@@ -131,6 +134,14 @@ globals = {
     "onChooseDeploymentZone_3",
     "onChooseDeploymentZone_4",
     "onConfirmSeekers",
+    -- S351: lua/decks_ui.lua, the Decks screen, and its explicit handlers (the per-side ones are made through _G).
+    "DecksUI",
+    "onDecksReadyRed",
+    "onDecksReadyBlue",
+    "onDecksStart",
+    "onConfirmDecks",
+    -- S353: lua/analyser_ui.lua, the Deck Analyser (its handlers are made through _G).
+    "AnalyserUI",
     "onSeekerHover",
     "onSeekerCardHover",
     "onSeekerCardHoverEnd",
@@ -343,6 +354,11 @@ files["lua/agent_view.lua"] = {
 
 -- Auto-generated spawn DB: contains long sprite-sheet URLs (FaceURL/BackURL)
 files["lua/data/card_spawn_db.lua"] = {
+    max_line_length = false,
+}
+
+-- Generated deck lists (scripts/gen_deck_lists.py): a community list's source credit is one long string
+files["lua/data/deck_lists.lua"] = {
     max_line_length = false,
 }
 

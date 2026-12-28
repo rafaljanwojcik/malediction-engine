@@ -1,0 +1,243 @@
+{
+ "_about": "Community deck lists for the test games (docs/dev/community_content_test_plan.md, step 3): per Seeker key, its lists by name, the first the one played by default (the most recent or most successful). Card names are the engine's (data/card_database.json); main decks only, sideboards are not loaded. Lists from Malediction Stats (maledictionstats.app: articles and meta reports), community content used with thanks; the advice for them is in DECKS_COMMUNITY.md, section 'list advice'.",
+ "thundersteps": {
+  "veloma-oct-2026": {
+   "source": "Malediction Stats meta report Oct-Nov 2026 (Veloma, 4-1); the same main deck as the Malediction Stats Thundersteps guide's unlimited list",
+   "cards": {
+    "Paxos Gorehorn": 3,
+    "Behemoth Khuyakine": 2,
+    "Tarok Beast": 3,
+    "Spirit Shaman": 3,
+    "Cabra Mauler": 3,
+    "Boneclaw Raider": 2,
+    "Endless Rage": 1,
+    "Trial of Stone": 2,
+    "Choice of Brutality": 1,
+    "Raptor's Lift": 2,
+    "Ymirian Rage": 1,
+    "Adrenaline Rush": 3,
+    "Cataclysmic Blast": 1,
+    "Unstoppable Rush": 1,
+    "Scout's Boots": 2
+   }
+  },
+  "victusdrake-sept-2026": {
+   "source": "Malediction Stats meta report Sept 2026 (VictusDrake, 3-0)",
+   "cards": {
+    "Paxos Gorehorn": 3,
+    "Behemoth Khuyakine": 2,
+    "Irynia and Aratan": 1,
+    "Tarok Beast": 3,
+    "Spirit Shaman": 2,
+    "Primal Totem": 2,
+    "Boneclaw Raider": 2,
+    "Endless Rage": 1,
+    "Trial of Stone": 2,
+    "Choice of Brutality": 1,
+    "Ymirian Rage": 1,
+    "Hunter's Sense": 3,
+    "Adrenaline Rush": 3,
+    "Unstoppable Rush": 1,
+    "Thunderous Devastation": 1,
+    "Scout's Boots": 2
+   }
+  },
+  "guide-budget": {
+   "source": "Malediction Stats Thundersteps guide, budget list",
+   "cards": {
+    "Tarok Beast": 3,
+    "Primal Totem": 3,
+    "Cabra Mauler": 3,
+    "Boneclaw Raider": 2,
+    "Behemoth Khuyakine": 2,
+    "Bloodfrenzy Berserker": 2,
+    "Muq'Tovor, Bodybreaker": 1,
+    "Retribution": 2,
+    "Adrenaline Rush": 3,
+    "Raptor's Lift": 3,
+    "Unstoppable Rush": 1,
+    "Thunderous Devastation": 1,
+    "Ymirian Rage": 1,
+    "Scout's Boots": 3
+   }
+  }
+ },
+ "polinore": {
+  "player4-oct-2026": {
+   "source": "Malediction Stats meta report Oct-Nov 2026 (Player4, 3-1)",
+   "cards": {
+    "Nariev, Master of the Grotesque": 1,
+    "Liastrum Accumulator": 3,
+    "Athan, Prime Decimator": 1,
+    "Spellbound Bahig'udjin": 2,
+    "Spellbound Gargoyle": 3,
+    "Conclave Artillerist": 1,
+    "Momentum Weaver": 1,
+    "Spellbound Devourer": 1,
+    "Brewing Fate": 2,
+    "Liastrum Stride": 3,
+    "Liastrum Discharge": 2,
+    "Telekinesis": 2,
+    "Amblis Transposition": 1,
+    "Demanifest": 1,
+    "Mind Harvest": 1,
+    "Crackling Trap": 1,
+    "Liastrum Decimation": 1,
+    "Twin Flames": 3
+   }
+  },
+  "guide-unlimited": {
+   "source": "Malediction Stats Polinore upgrades article, unlimited list",
+   "cards": {
+    "Gateway Guardian": 1,
+    "Spellbound Bahig'udjin": 3,
+    "Athan, Prime Decimator": 1,
+    "Spellbound Gargoyle": 2,
+    "Momentum Weaver": 2,
+    "Conclave Scholar": 3,
+    "Liastrum Accumulator": 3,
+    "Liastrum Discharge": 3,
+    "Liastrum Stride": 3,
+    "Twin Flames": 3,
+    "Demanifest": 1,
+    "Rippling Potential": 1,
+    "Telekinesis": 2,
+    "Crackling Trap": 1,
+    "Liastrum Decimation": 1
+   }
+  },
+  "guide-budget": {
+   "source": "Malediction Stats Polinore upgrades article, budget list",
+   "cards": {
+    "Spellbound Bahig'udjin": 2,
+    "Spellbound Gargoyle": 3,
+    "Conclave Scholar": 3,
+    "Momentum Weaver": 2,
+    "Athan, Prime Decimator": 1,
+    "Liastrum Accumulator": 3,
+    "Runefold Ward": 1,
+    "Twin Flames": 3,
+    "Liastrum Stride": 3,
+    "Liastrum Discharge": 3,
+    "Amblis Transposition": 1,
+    "Demanifest": 1,
+    "Telekinesis": 2,
+    "Crackling Trap": 1,
+    "Liastrum Decimation": 1
+   }
+  }
+ },
+ "jonru": {
+  "guide": {
+   "source": "Malediction Stats Mad Jonru guide",
+   "cards": {
+    "Thaumite Mercenary": 2,
+    "Athan, Prime Decimator": 1,
+    "Spellbound Devourer": 1,
+    "Barrow Defiler": 1,
+    "Masarin Deathsinger": 2,
+    "Jonru's Collector": 3,
+    "Stitched Corpse": 2,
+    "Deadeye Archer": 3,
+    "Umberland Shade": 3,
+    "Liastrum Stride": 3,
+    "Telekinesis": 2,
+    "Demanifest": 1,
+    "Rippling Potential": 1,
+    "Salvage": 2,
+    "Writhing Pain": 2,
+    "Unmake": 1
+   }
+  }
+ },
+ "griza": {
+  "pat-sept-2026": {
+   "source": "Malediction Stats meta report Sept 2026 (Pat, 3-0); a later Malediction Stats post shows the same main deck",
+   "cards": {
+    "Tragedy of Greed": 3,
+    "Mashr": 3,
+    "Masarin Deathsinger": 2,
+    "Stitched Corpse": 2,
+    "Dead-at-Arms": 3,
+    "Thrice Murdered": 1,
+    "Brighthold Custodian": 3,
+    "Siro, Hand of Law": 1,
+    "Valcarist Priest": 3,
+    "Herald of Salvation": 1,
+    "Drown in Oblivion": 2,
+    "Rush of Salvation": 2,
+    "Pact of Demise": 1,
+    "Unmake": 1,
+    "Triumvirate Liturgy": 1,
+    "Rites of Healing": 1
+   }
+  },
+  "convoke-article": {
+   "source": "Malediction Stats Convoke article",
+   "cards": {
+    "Tragedy of Greed": 3,
+    "Mashr": 3,
+    "Masarin Deathsinger": 2,
+    "Stitched Corpse": 2,
+    "Dead-at-Arms": 3,
+    "Thrice Murdered": 1,
+    "Brighthold Custodian": 3,
+    "Siro, Hand of Law": 1,
+    "Valcarist Priest": 3,
+    "Price of Devotion": 1,
+    "Rush of Salvation": 2,
+    "Pact of Demise": 1,
+    "Unmake": 1,
+    "Triumvirate Liturgy": 1,
+    "Convoke": 2,
+    "Rites of Healing": 1
+   }
+  }
+ },
+ "nartak": {
+  "guide-built": {
+   "source": "Built for these test games from the card choices named in the Malediction Stats Nar'Tak guide (the guide prints no full list): the 5-damage core, three Priests and two Shamans, the fast units it sends first, its three Uniques, every aggressive spell and two Wards",
+   "cards": {
+    "Citadel Crossbowman": 3,
+    "Knight of the Takras": 3,
+    "Behemoth Khuyakine": 2,
+    "Valcarist Priest": 3,
+    "Spirit Shaman": 2,
+    "Hunter's Scenthound": 2,
+    "Tarok Beast": 1,
+    "Rogarth, the Breaker": 1,
+    "Helena, Bane of the Striga": 1,
+    "Herald of Salvation": 1,
+    "Trial of Stone": 2,
+    "Adrenaline Rush": 3,
+    "Valorous Command": 3,
+    "For Hate's Sake": 1,
+    "Ward of Valcaris": 2
+   }
+  }
+ },
+ "morrida": {
+  "price-of-devotion-article": {
+   "source": "Malediction Stats article on Price of Devotion (the Countess Morrida Umberland list reviewed there)",
+   "cards": {
+    "Dead-at-Arms": 3,
+    "Deadeye Archer": 3,
+    "Disgraced Kinship": 2,
+    "Fleshripper": 1,
+    "Gateway Guardian": 1,
+    "Stitched Corpse": 3,
+    "Thrice Murdered": 1,
+    "Umberland Shade": 3,
+    "Disembody": 2,
+    "Neutralizing Ward": 2,
+    "Runefold Ward": 1,
+    "Demanifest": 1,
+    "Pact of Demise": 1,
+    "Rippling Potential": 1,
+    "Telekinesis": 2,
+    "Unmake": 1,
+    "Writhing Pain": 2
+   }
+  }
+ }
+}

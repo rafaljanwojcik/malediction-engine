@@ -78,6 +78,15 @@ SERVER_FILES = (
     "scripts/agent_bridge/DECKS.md",
     # the tuned deck guides (core._deck_section; read by default since 2026-12-26)
     "scripts/agent_bridge/DECKS_TUNED.md",
+    # the community advice (core.community_parts; read only while AGENT_BRIDGE_COMMUNITY is on)
+    "scripts/agent_bridge/HANDBOOK_COMMUNITY.md",
+    # (Step 12) the community content's loaders and setup block (core.community_plan_parts, core.community_data) and
+    # the four files the `plan` community mode reads (a seat's own mode: --community-seat X --community-mode plan)
+    "scripts/agent_bridge/community_content.py",
+    "scripts/agent_bridge/COMMUNITY_PLAN.json",
+    "scripts/agent_bridge/COMBOS_COMMUNITY.json",
+    "scripts/agent_bridge/MATCHUPS_COMMUNITY.json",
+    "scripts/agent_bridge/notes_community.json",
     "scripts/agent_bridge/STRATEGY.json",  # the strategy layer (core.strategy_of; decks.py writes it)
     "scripts/agent_bridge/README.md",
     # the mirror reads the build order, DEV_MODULES, MIRROR_PROTOCOL and the stamp from it
@@ -101,6 +110,8 @@ SERVER_DIRS = (
     ("scripts/bot_match", "*.lua"),
 )
 SERVER_EXTRA = ("lua/_build_order.txt",)
+# shipped when the repository holds them (core reads each only when present): the community mode's Seeker sections
+OPTIONAL_FILES = ("scripts/agent_bridge/DECKS_COMMUNITY.md",)
 
 # never in a bundle: a path part or a file name matching one of these fails the build
 FORBIDDEN_PARTS = (
@@ -148,6 +159,9 @@ def staged_files(root: Path = ROOT) -> list[tuple[Path, str]]:
         out[dst] = root / src
     for rel in SERVER_FILES + SERVER_EXTRA:
         out[rel] = root / rel
+    for rel in OPTIONAL_FILES:
+        if (root / rel).is_file():
+            out[rel] = root / rel
     for folder, pattern in SERVER_DIRS:
         base = root / folder
         if not base.is_dir():

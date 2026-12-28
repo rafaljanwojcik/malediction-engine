@@ -11,6 +11,12 @@
 --                false, after the same settle EngineMode.on_load waits) and,
 --                for a game in progress, until main.lua's 5-frame restore
 --                block has run.
+--   "decks"   -- S351: the Decks screen's confirm (Setup.confirm_decks) until
+--                setup_ready is raised. Its TARGET is "decks": the bar is the
+--                one inside the Decks panel (lua/decks_ui.lua), not the
+--                full-screen overlay; the session, failsafe and stale-callback
+--                logic are the same. Finishing it fills that bar (the panel
+--                then shows START THE GAME) instead of hiding anything.
 --
 -- Only with the engine on: main.lua passes its `engine_on`, and begin() reads
 -- EngineMode itself, so the official mod (switch off) never shows it.
@@ -38,13 +44,29 @@ do
     Loading.TITLES = {
         seekers = "Preparing the table...",
         engine = "Loading the engine...",
+        decks = "Preparing the table...",
     }
 
     ---The small line under the bar, per kind (owner, 2026-12-07).
     Loading.HINTS = {
         seekers = "Please wait until the table is ready.",
         engine = "Please wait until the engine code loads.",
+        decks = "Unpacking the decks...",
     }
+
+    ---S351: where a session draws. "overlay": the full-screen panel above; "decks": the bar and line inside the
+    ---Decks panel (no panel of its own to show or hide, no title: the Decks panel's title says who plays whom).
+    Loading.TARGETS = {
+        overlay = { panel = Loading.PANEL_ID, title = Loading.TITLE_ID, bar = Loading.BAR_ID, hint = Loading.HINT_ID },
+        decks = { panel = nil, title = nil, bar = "engineDecksLoadBar", hint = "engineDecksLoadHint" },
+    }
+    Loading.target = "overlay"
+
+    ---The element ids of the current session's target.
+    ---@return table { panel, title, bar, hint } (any may be nil)
+    function Loading._ids()
+        return Loading.TARGETS[Loading.target] or Loading.TARGETS.overlay
+    end
 
     ---The "engine" session has nothing to measure while TTS applies the
     ---engine's XmlUI document, so its bar runs on a clock (owner, 2026-12-07):
@@ -143,25 +165,37 @@ do
 
     ---Show the overlay for a new session. Returns the session id, or nil when
     ---the engine is off (nothing is shown; every later call with nil no-ops).
-    ---@param kind string "seekers" | "engine"
+    ---@param kind string "seekers" | "engine" | "decks"
     ---@param keys string[] the parts the bar is made of, each 0..1
+    ---@param target string|nil "overlay" (default) | "decks" (S351: the bar inside the Decks panel)
     ---@return integer|nil
-    function Loading.begin(kind, keys)
+    function Loading.begin(kind, keys, target)
         if not Loading.engine_on() then
             return nil
+        end
+        target = Loading.TARGETS[target] and target or "overlay"
+        -- an overlay session still up gives way to a session drawn elsewhere: its panel goes
+        if Loading.shown and Loading.target == "overlay" and target ~= "overlay" then
+            Loading._set(Loading.PANEL_ID, "active", "false")
         end
         Loading._session = Loading._session + 1
         Loading.shown = true
         Loading.kind = kind
+        Loading.target = target
         Loading.parts = {}
         for _, k in ipairs(keys or {}) do
             Loading.parts[k] = 0
         end
         Loading.percent = 0
-        Loading._set(Loading.TITLE_ID, "text", Loading.TITLES[kind] or Loading.TITLES.engine)
-        Loading._set(Loading.HINT_ID, "text", Loading.HINTS[kind] or Loading.HINTS.engine)
-        Loading._set(Loading.BAR_ID, "percentage", "0")
-        Loading._set(Loading.PANEL_ID, "active", "true")
+        local ids = Loading._ids()
+        if ids.title then
+            Loading._set(ids.title, "text", Loading.TITLES[kind] or Loading.TITLES.engine)
+        end
+        Loading._set(ids.hint, "text", Loading.HINTS[kind] or Loading.HINTS.engine)
+        Loading._set(ids.bar, "percentage", "0")
+        if ids.panel then
+            Loading._set(ids.panel, "active", "true")
+        end
         return Loading._session
     end
 
@@ -207,7 +241,7 @@ do
         local pct = Loading._compute_percent()
         if pct > Loading.percent then
             Loading.percent = pct
-            Loading._set(Loading.BAR_ID, "percentage", tostring(pct))
+            Loading._set(Loading._ids().bar, "percentage", tostring(pct))
         end
     end
 
@@ -237,6 +271,12 @@ do
         Loading.shown = false
         Loading.kind = nil
         Loading.parts = {}
+        if Loading.target == "decks" then
+            -- S351: nothing to hide; the Decks panel's bar is left full (finish) for START THE GAME
+            Loading._set(Loading._ids().bar, "percentage", "100")
+            Loading.target = "overlay"
+            return
+        end
         Loading._set(Loading.PANEL_ID, "active", "false")
         Loading._set(Loading.BAR_ID, "percentage", "0")
     end
@@ -245,6 +285,8 @@ do
     ---game: Setup.reset_for_new_game). Never throws.
     function Loading.cancel()
         Loading._session = Loading._session + 1
+        -- S351: a Decks-panel session is cancelled with its panel (DecksUI.reset); only the overlay is hidden here
+        Loading.target = "overlay"
         Loading._hide()
     end
 

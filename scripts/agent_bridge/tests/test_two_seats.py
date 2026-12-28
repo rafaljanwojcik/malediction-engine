@@ -45,6 +45,9 @@ local s = { round = State.round, active = State.active_player, pending = C.pendi
 for _, pk in ipairs({ "player1", "player2" }) do
     local pl = State.players and State.players[pk] or {}
     s[pk] = { hand = names(pl.hand), deck = names(pl.deck), discard = names(pl.discard), banish = names(pl.banish) }
+    -- the seat's printed standard list (public, ruling 24), as the view reads it
+    local okl, lst = pcall(function() return AgentView.standard_deck(pk) end)
+    s[pk].standard_list = names(okl and type(lst) == "table" and lst or {})
 end
 local board = {}
 for _, u in pairs(State.units or {}) do
@@ -78,6 +81,41 @@ def secrets(game) -> dict:
 
 def named(name: str, text: str) -> bool:
     return re.search(r"(?<![\w'])" + re.escape(name) + r"(?![\w'])", text) is not None
+
+
+# step 12 (R13): EXPOSURE's "not counted: ... its standard list's, not seen played yet: A (kind), B (kind)" names cards
+# of the enemy's printed standard list (public, ruling 24) computed from public facts alone (the list less the copies
+# seen in its discard / banish / on the table, less those seen cast: AB.extra_attack_caveat, AB.copies_left; never its
+# hand or deck: spec/s344_step12_review_view_spec.lua "R13 hidden"). Those names are no leak; the clause is taken out of
+# the text before the name check only when every name in it is on that list (any other name stays and is checked)
+UNSEEN_LIST = re.compile(r"its standard list's, not seen played yet: ((?:[^(),;]+? \([^()]*\)(?:, )?)+)")
+UNSEEN_ITEM = re.compile(r"([^(),;]+?) \([^()]*\)(?:, |$)")
+
+
+def scrub_public_list(text: str, std_list) -> str:
+    """`text` with each unseen-list clause whose every card is on the enemy's printed `std_list` taken out."""
+    listed = set(std_list or ())
+
+    def one(m: re.Match) -> str:
+        cards = [c.strip() for c in UNSEEN_ITEM.findall(m.group(1))]
+        if cards and all(c in listed for c in cards):
+            return "its standard list's, not seen played yet: [public list]"
+        return m.group(0)
+
+    return UNSEEN_LIST.sub(one, text)
+
+
+def step_confirmed(step: dict, x: dict, moved: list) -> bool:
+    """A kill_plan step is one `reach` confirms: its way (now / charge / after a move), or any way once an earlier step
+    moved a unit. (round 8 H3, as test_console.confirmed reads it: a free move and then a charge, Dash's "During this
+    unit's activation, it may perform a free move", is a charge reach names in charge_dash.)"""
+    any_way = bool(x.get("now") or x.get("charge") or x.get("charge_dash") or x.get("after_move"))
+    same = {
+        "now": x.get("now"),
+        "charge": x.get("charge") or x.get("charge_dash"),
+        "move": x.get("after_move"),
+    }[step["via"]]
+    return bool(same or (moved and any_way))
 
 
 def decision_type(text: str) -> str | None:
@@ -224,9 +262,10 @@ class TestHiddenInformation(unittest.TestCase):
             if h and h["kind"] == "bid" and h["card"] not in public:
                 secret.add(h["card"])
                 rec["bid_checks"] += 1
+            scan = scrub_public_list(text, after[opp].get("standard_list"))
             for name in secret:
                 rec["checked_names"] += 1
-                if named(name, text):
+                if named(name, scan):
                     rec["leaks"].append((seat, name, text[:2000]))
             if h and h["kind"] == "mulligan":
                 rec["mulligan_checks"] += 1
@@ -309,12 +348,10 @@ class TestHiddenInformation(unittest.TestCase):
                     if step["unit"] not in reach_of:
                         reach_of[step["unit"]] = ad.query("reach", unit=step["unit"])
                     x = next((r for r in reach_of[step["unit"]].get("reach") or [] if r.get("id") == u["id"]), {})
-                    any_way = bool(x.get("now") or x.get("charge") or x.get("after_move"))
-                    same = {"now": x.get("now"), "charge": x.get("charge"), "move": x.get("after_move")}[step["via"]]
                     if step.get("after"):
                         if not set(step["after"]) <= set(moved):
                             rec["kill_bad"].append((seat, step, u["id"]))
-                    elif not (same or (moved and any_way)):
+                    elif not step_confirmed(step, x, moved):
                         rec["kill_bad"].append((seat, step, u["id"], x))
                     if step["via"] != "now" and step.get("x") is not None:
                         moved.append(step["unit"])
@@ -501,6 +538,56 @@ class TestHiddenCasts(TestHiddenInformation):
     SEEKERS = ("polinore", "ingor")
     SEED = 4
     CASTER = True
+
+
+class TestCheckHelpers(unittest.TestCase):
+    """The two checks' readers on texts and records shaped like the step 12 game's (no game)."""
+
+    EXPOSURE = (
+        "M1: each of this round and next round (their next activations): E1 melee x1 (after a move) = 1 attack, mean "
+        "9.0 dmg on hp 18, together kill 1% (kill %: if every listed enemy spends these attacks on it; not counted: its "
+        "standard list's, not seen played yet: Adrenaline Rush (an extra action, an attack included), Thunderous "
+        "Devastation (an ally's next attack: a graze becomes a hit, a hit a critical hit), Unstoppable Rush (an extra "
+        "action, an attack or a charge included)); its defeat: the enemy +10"
+    )
+    LIST = ["Adrenaline Rush", "Thunderous Devastation", "Unstoppable Rush", "Healing Light"]
+
+    def test_the_public_list_clause_names_no_secret(self):
+        scan = scrub_public_list(self.EXPOSURE, self.LIST)
+        for name in ("Adrenaline Rush", "Unstoppable Rush", "Thunderous Devastation"):
+            self.assertFalse(named(name, scan), scan)
+        self.assertIn("; its defeat: the enemy +10", scan)
+
+    def test_a_name_off_the_list_is_still_checked(self):
+        scan = scrub_public_list(self.EXPOSURE, ["Adrenaline Rush", "Thunderous Devastation"])
+        self.assertTrue(named("Unstoppable Rush", scan), scan)
+        self.assertTrue(named("Adrenaline Rush", scan), scan)
+
+    def test_no_list_scrubs_nothing(self):
+        self.assertEqual(scrub_public_list(self.EXPOSURE, None), self.EXPOSURE)
+
+    def test_the_same_name_elsewhere_is_still_checked(self):
+        text = self.EXPOSURE + "\n[OPP] E2 holds Unstoppable Rush"
+        self.assertTrue(named("Unstoppable Rush", scrub_public_list(text, self.LIST)))
+
+    # the step 12 game's record: M4 on E3, the free move then a charge (reach: charge_dash), the step's charge end
+    STEP = {"unit": "M4", "via": "charge", "kind": "melee", "x": -9.2, "z": -6.1, "kill": 0, "p_kill": 0}
+    REACH = {
+        "id": "E3",
+        "charge_why": "target out of charge range",
+        "charge_dash": {"dash": {"x": -5.2, "z": 4.1}, "x": -9.2, "z": -6.1},
+        "after_move_why": "no move + attack",
+    }
+
+    def test_a_dash_then_charge_step_is_confirmed_by_charge_dash(self):
+        self.assertTrue(step_confirmed(self.STEP, self.REACH, []))
+
+    def test_no_charge_way_at_all_is_not_confirmed(self):
+        x = {k: v for k, v in self.REACH.items() if k != "charge_dash"}
+        self.assertFalse(step_confirmed(self.STEP, x, []))
+        self.assertTrue(step_confirmed(self.STEP, {"charge": True}, []))
+        self.assertFalse(step_confirmed(dict(self.STEP, via="move"), self.REACH, []))
+        self.assertTrue(step_confirmed(dict(self.STEP, via="move"), self.REACH, ["M1"]))
 
 
 class TestSeatTimeout(unittest.TestCase):

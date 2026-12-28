@@ -45,8 +45,9 @@ TOP_LEVEL_RETURN_RE = re.compile(r"^return\b", re.M)
 # specs read that file line by line and four of them (s35_prestage3, s59, s63,
 # s92) do not skip comment lines, so any marker there is read as a module path.
 # mod_integrity.lua stays in: it guards a release against a Workshop update.
+# data/card_spawn_db.lua ships since the Decks screen (S350): lua/deck_build.lua builds a deck and paints the card
+# wall from its card faces.
 DEV_MODULES = (
-    "data/card_spawn_db.lua",  # only DebugSpawn reads CARD_SPAWN_DB
     "debug_spawn.lua",  # the `!give` helper
     "debug_overlay.lua",  # the `!show` / `!hide` / `!give` chat commands, Show Regions
     "test_harness.lua",  # TestRunner: runTests / listTests / Run Tests
@@ -385,6 +386,13 @@ def faction_assets(setup_lua=None):
     if not panel:
         raise RuntimeError(f"no PANEL_ART found in {path}")
     out.append(("engineSeekerPanelArt", base.group(1) + panel.group(1)))
+    # the Decks loading card's matchup pictures: one per Seeker per side (VS_ART), keys sorted like the portraits
+    block = re.search(r"local VS_ART = \{(.*?)\n\}", text, re.S)
+    for key, body in sorted(re.findall(r"(\w+) = \{(.*?)\}", block.group(1), re.S)) if block else []:
+        sides = dict(re.findall(r'(red|blue) = "([^"]+)"', body))
+        out += [
+            (f"engineSeekerVs_{key}_{side}", base.group(1) + sides[side]) for side in ("red", "blue") if side in sides
+        ]
     return out
 
 

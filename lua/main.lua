@@ -367,9 +367,18 @@ function onLoad(saved_data)
         base_xml = named_xml
         UI_Engine._tooltip_row_named = named
     end
+    -- S351 / S353 fix round (U6): the Decks screen and the Deck Analyser are the FIRST engine panels, so every
+    -- other engine panel draws above them -- above all the Hard pairing panel (engineAgentPanel), its stuck popup
+    -- and the manual-confirm popup, which can open while either screen is up (a reload between Ready and Start,
+    -- a connector restart, the Analyser's own pairing). Nothing else of the engine's is shown while they are:
+    -- the HUD stays down until Start, the landing menu steps aside for both, the seeker panel closes first.
     UI.setXml(
         base_xml
             .. ENGINE_XML_START
+            -- S351: the Decks screen (lua/decks_ui.lua), declared hidden
+            .. ((rawget(_G, "DecksUI") and DecksUI.get_xml) and DecksUI.get_xml() or "")
+            -- S353: the Deck Analyser (lua/analyser_ui.lua), declared hidden; a screen of the main menu
+            .. ((rawget(_G, "AnalyserUI") and AnalyserUI.get_xml) and AnalyserUI.get_xml() or "")
             .. UI_Engine.get_xml()
             .. UI_Decision.get_xml()
             .. Setup.init_ui()
@@ -442,12 +451,29 @@ function onLoad(saved_data)
             -- setup_ready raise or Flow.rehydrate_after_load. A skipped Flow
             -- left its record unconsumed, and Flow.capture returns that record
             -- UNCHANGED -- every later autosave re-wrote the stale record.
+            -- S351: a save taken between the Decks screen's confirm and its Start comes back with the Decks
+            -- panel at its Start state (the setup_ready raise below gives its button something to answer);
+            -- the HUD, PLAY AGAIN and the Deck Importer stay down until Start (Setup.reveal_board).
+            local at_decks_start = State.decks_stage == "loading" and State.current_phase == "setup"
             local pre_ok, pre_err = pcall(function()
-                UI_Engine.show()
-                UI_Engine.update()
-                -- v14.2.2: deckNewSpawnerPanel, not the deprecated deckSpawnerPanel
-                -- (which now sits on playAgainPanel's slot and overlaps it).
-                UI.setAttribute("deckNewSpawnerPanel", "active", "true")
+                if at_decks_start and DecksUI and DecksUI.reopen_at_start then
+                    UI.setAttribute("seekerPanel", "active", "false")
+                    -- (U16) a seat whose deck was not finished at the save is named in chat and laid out at Start
+                    if Setup and Setup.check_decks_after_reload then
+                        pcall(Setup.check_decks_after_reload)
+                    end
+                    DecksUI.reopen_at_start()
+                    UI_Engine.update()
+                else
+                    UI_Engine.show()
+                    UI_Engine.update()
+                    -- v14.2.2: deckNewSpawnerPanel, not the deprecated deckSpawnerPanel
+                    -- (which now sits on playAgainPanel's slot and overlaps it).
+                    -- S351: not in the Decks flow (the importer is in the Decks screen's Custom).
+                    if not State.decks_stage then
+                        UI.setAttribute("deckNewSpawnerPanel", "active", "true")
+                    end
+                end
                 UI.setAttribute("mainMenu", "active", "false")
                 if UI_Engine.set_vs_bot_menu then
                     UI_Engine.set_vs_bot_menu(false)
@@ -522,7 +548,8 @@ function onLoad(saved_data)
             if State.current_phase == "setup" and State.setup_started and not State.pending_decision then
                 State.set_pending_decision({
                     type = "setup_ready",
-                    player_key = "player1",
+                    -- (owner, 2026-12-27) a human's whenever there is one: State.setup_ready_owner
+                    player_key = (State.setup_ready_owner and State.setup_ready_owner()) or "player1",
                     context = {},
                     callback = function()
                         if Setup and Setup.commit_start_game then
@@ -734,7 +761,8 @@ function onLoad(saved_data)
 end
 
 ---S95 R-8: true in a release build. `build_lua.py --release` leaves the dev
----modules (test_harness, debug_overlay, debug_spawn, card_spawn_db) out and
+---modules (test_harness, debug_overlay, debug_spawn) out (S350: card_spawn_db
+---ships, the Decks screen builds decks from it) and
 ---sets the global MALEDICTION_RELEASE first thing in the script. A flag, not
 ---"TestRunner is absent": many specs load main.lua without the harness and
 ---still expect a dev build.

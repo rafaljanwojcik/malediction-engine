@@ -679,6 +679,13 @@ function Legacies._register_relentless_surge(player_key)
         if #State.players[player_key].hand == 0 then
             return
         end
+        -- S300 (planeval10 item 10i, g003p2 / g007p2: the discard offered for a Primal Totem): a printed SPD of "-"
+        -- "cannot move" (rules, Null Stats: "SPD '-' -> cannot move"); the 3" move it would pay for is no move at
+        -- all (Phases' granted move caps at the unit's own SPD), so no offer -- as the stationary units are left
+        -- out of the other granted moves (Rush of Salvation's absorber, owner ruling 2026-09-06; Command Beast CB-a).
+        if Combat and Combat.printed_stat_is_null and Combat.printed_stat_is_null(data.unit_id, "spd") then
+            return
+        end
 
         local uid = data.unit_id
 
@@ -7579,7 +7586,39 @@ function Legacies._register_tempest_scepter(player_key)
         return pos[1], pos[3]
     end
 
+    -- S357 (step 13 M28): where the main shot's target stood when the shot was
+    -- scored, per attacker. on_attack_resolved fires AFTER the attack's defeat,
+    -- so a target the main shot killed is no longer in State.units there; the
+    -- line of sight was still traced to it (FAQ p31: the extras trigger "after
+    -- checking if the target is valid"; owner: they happen if the main attack
+    -- happens). on_attack_result fires at every on_attack_resolved emitter
+    -- (actions.lua's four, skills.lua's skill attack), after the roll and
+    -- before the damage, with the target still on the board. Read only when
+    -- the target is gone, so a surviving target's line is unchanged.
+    local shot_end = {}
+    Events.on("on_attack_result", function(payload)
+        if not (payload and payload.attack_type == "ranged" and payload.attacker_id) then
+            return
+        end
+        local tu = payload.target_id and State.units[payload.target_id]
+        if tu and tu.position then
+            local px, pz = xz(tu.position)
+            shot_end[payload.attacker_id] = { target_id = payload.target_id, position = { x = px, y = 0, z = pz } }
+        else
+            shot_end[payload.attacker_id] = nil
+        end
+    end, {
+        -- its own source id: "legacy:tempest_scepter:<seat>" names the one trigger
+        -- (s69 counts it); this is bookkeeping, armed with it by the same
+        -- (seat, relic) de-dupe (EffectRegistry._ensure_relic_legacies).
+        source_id = "legacy:tempest_scepter_shot:" .. player_key,
+        owner = player_key,
+        priority = 3,
+    })
+
     Events.on("on_attack_resolved", function(data)
+        local snap = shot_end[data.attacker_id]
+        shot_end[data.attacker_id] = nil
         dbg("on_attack_resolved attacker=" .. tostring(data.attacker_id) .. " type=" .. tostring(data.attack_type))
         if data.attack_type ~= "ranged" then
             dbg("not a ranged attack — skip")
@@ -7610,6 +7649,11 @@ function Legacies._register_tempest_scepter(player_key)
             return
         end
         local target = State.units[data.target_id]
+        if not target and snap and snap.target_id == data.target_id then
+            -- S357: the main shot defeated its target; trace the line to where it stood.
+            target = { position = snap.position }
+            dbg("target defeated by the shot; line traced to its position at the shot")
+        end
         if not target then
             dbg("target not in State.units")
             return

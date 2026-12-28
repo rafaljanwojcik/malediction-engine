@@ -578,6 +578,12 @@ end
 ---Throes of a unit of its side, its own Recoil, its own Decaying. Anything else (an attack, an enemy's unit or spell,
 ---Noxious Fumes, Dire, a damage of no known source) is the enemy's, as every hp loss was before.
 function AB.enemy_caused(tid, context, amount)
+    local j = AB._judged and AB._judged[tid]
+    if j and not j.read then
+        -- S350 (M44 review round): the judgement of the damage now entering (Combat.apply_damage above), read once
+        j.read = true
+        return false
+    end
     local u = State.units[tid]
     local owner = u and u.owner
     if owner == nil then
@@ -639,6 +645,27 @@ function AB.install_damage_log()
     end
     AB._damage_hooked = true
     AB._dying = {}
+    -- S333 step 11 (F27): the damage that landed on each unit, after every reduction (lua/combat.lua hands it to
+    -- GameLog.damage at the one place damage lands), so the damage line can say a blow dealt more than the health
+    AB._landed = {}
+    -- S350 (step 13 M55, 017 p2 / 018 p2: a unit's "[damage]" line came after its own Last Wail action, which the
+    -- defeat pipeline runs before apply_damage's on_complete): the line of a damage is written where it lands
+    AB._at_landing = {}
+    local real_gd = GameLog and GameLog.damage
+    if type(real_gd) == "function" then
+        AB._landing_hooked = true
+        GameLog.damage = function(tid, amount, ...)
+            if tid ~= nil then
+                AB._landed[tid] = tonumber(amount)
+                local f = AB._at_landing[tid]
+                if f then
+                    AB._at_landing[tid] = nil
+                    pcall(f)
+                end
+            end
+            return real_gd(tid, amount, ...)
+        end
+    end
     -- round 17b: a forced move under way (its Hazardous tick runs inline, the sync forced shape: movement.lua)
     for _, name in ipairs({ "force_push", "force_pull", "teleport_unit", "fire_swap_moves" }) do
         local real = Movement and Movement[name]
@@ -696,7 +723,15 @@ function AB.install_damage_log()
         end
         local inst = { tid = tid, hp0 = tonumber(u.health) or 0 }
         AB._self_open[inst] = true
+        -- S350 (step 13 M44, review round): the judgement made here, before the damage log spends a relic's cost
+        -- (AB.relic_source, Fang of the Damned's 3), is the one the view's hit record reads once as the damage is
+        -- announced (AB.note_hit_source -> AB.enemy_caused): asked again there, the spent cost no longer says "own"
+        AB._judged = AB._judged or {}
+        AB._judged[tid] = inst
         local function settle()
+            if AB._judged[tid] == inst then
+                AB._judged[tid] = nil
+            end
             if AB._self_open[inst] then
                 AB._self_open[inst] = nil
                 local u1 = State.units[tid]
@@ -733,18 +768,22 @@ function AB.install_damage_log()
             AB.relic_source(tid, "cost", nil, true)
         end
         if not src then
+            local said = AB.attack_damage_note(tid, amount, context)
             if type(on_complete) == "function" then
                 return real_ad(tid, amount, context, function(...)
                     forget()
+                    said()
                     return on_complete(...)
                 end, ...)
             end
             local r0 = { real_ad(tid, amount, context, on_complete, ...) }
             forget()
+            said()
             return table.unpack(r0)
         end
         -- the unit by id between \1 marks (AB.seat_line names it by the reading seat's code)
         local hp0, code, card = tonumber(u.health) or 0, "\1" .. tostring(tid) .. "\1", u.card_name
+        AB._landed[tid] = nil
         local noted = false
         local function note()
             if noted then
@@ -763,16 +802,37 @@ function AB.install_damage_log()
                     .. lost
                     .. " health to "
                     .. src
+                -- S333 step 11 (F27, r019: "lost 1 health to a spell" from a spell that dealt 3): the damage dealt
+                -- past the health, on its own line (the line above is read whole to its end by core.py and
+                -- mine_games.py, so it keeps its shape)
+                local dealt = AB._landed[tid]
+                if dealt and dealt > lost then
+                    C.log[#C.log + 1] = "[damage] "
+                        .. code
+                        .. " ("
+                        .. tostring(card)
+                        .. ") was dealt "
+                        .. dealt
+                        .. ", more than the "
+                        .. hp0
+                        .. " health it had"
+                end
             end
+            AB._landed[tid] = nil
+        end
+        local unhook = AB.at_landing(tid, note) -- S350 (M55): said where it lands, before the defeat pipeline runs
+        local function settled()
+            unhook()
+            note()
         end
         if type(on_complete) == "function" then
             return real_ad(tid, amount, context, function(...)
-                note()
+                settled()
                 return on_complete(...)
             end, ...)
         end
         local r = { real_ad(tid, amount, context, on_complete, ...) }
-        note()
+        settled()
         return table.unpack(r)
     end
     -- S270 (item 3): health recovered, one line per heal that raised it (the damage line's shape): who, old -> new,
@@ -814,6 +874,83 @@ function AB.install_damage_log()
                     .. (by and (" from \1" .. c.source_unit_id .. "\1 (" .. tostring(by.card_name) .. ")") or "")
             end
             return table.unpack(r)
+        end
+    end
+end
+
+---S350 (step 13 M35, 002 p1 / 020 p1: "rolled damage 3" under Frailty 2 and no line for the 5 suffered; C23, 021 p2:
+---"rolled damage 1; Resistance 1 applies" with the 0 dealt unsaid): an attack's damage on `tid` gets a line only when
+---what landed (after every reduction and extra: the figure GameLog.damage gets) differs from the damage rolled, written
+---where it lands; nothing landed at all (a reduction to 0) reads "suffered 0". The unit's Frailty / Resistance /
+---Shielded levels are named beside it (what may have changed it; the engine's own figure is the one given). Returns
+---the function the damage's end calls (it writes the line if the landing did not).
+---@return fun()
+function AB.attack_damage_note(tid, amount, context)
+    local u = State.units[tid]
+    local asked = tonumber(amount)
+    local c = type(context) == "table" and context or {}
+    if not (u and asked and asked > 0 and (c.source == "attack" or c.source == "reactive_charge")) then
+        return function() end
+    end
+    local code, card = "\1" .. tostring(tid) .. "\1", u.card_name
+    local done = false
+    AB._landed[tid] = nil
+    local function mods()
+        local out = {}
+        for _, name in ipairs({ "Frailty", "Resistance", "Shielded" }) do
+            local ok, lv = pcall(AB.live_level, tid, name)
+            if ok and tonumber(lv) and lv > 0 then
+                out[#out + 1] = name .. " " .. lv
+            end
+        end
+        return (#out > 0) and ("; it has " .. table.concat(out, ", ")) or ""
+    end
+    local function line(dealt)
+        if done then
+            return
+        end
+        done = true
+        if dealt ~= asked and C and type(C.log) == "table" then
+            C.log[#C.log + 1] = "[damage] "
+                .. code
+                .. " ("
+                .. tostring(card)
+                .. ") suffered "
+                .. dealt
+                .. " from the attack (rolled "
+                .. asked
+                .. mods()
+                .. ")"
+        end
+    end
+    local function landed()
+        local dealt = AB._landed[tid]
+        if dealt ~= nil then
+            line(dealt)
+        end
+    end
+    local unhook = AB.at_landing(tid, landed)
+    return function()
+        unhook()
+        if not done and (AB._landed[tid] ~= nil or AB._landing_hooked) then
+            -- (with the landing hooked, nothing landed means a reduction or Phasing took it all: 0 suffered)
+            line(AB._landed[tid] or 0)
+        end
+    end
+end
+
+---S350 (M55): `f` runs once, where the next damage on `tid` lands (GameLog.damage); a damage on the same unit
+---inside it (its own pipeline) takes the slot for itself and gives it back when it ends. The returned function takes
+---`f` off (the damage ended, landed or not).
+function AB.at_landing(tid, f)
+    AB._at_landing = AB._at_landing or {}
+    local prev = AB._at_landing[tid]
+    AB._at_landing[tid] = f
+    return function()
+        if AB._at_landing[tid] == f then
+            AB._at_landing[tid] = prev
+        elseif AB._at_landing[tid] == nil and prev then
+            AB._at_landing[tid] = prev -- (f ran at its landing: the outer damage waits on)
         end
     end
 end

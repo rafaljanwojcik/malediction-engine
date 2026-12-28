@@ -1,8 +1,9 @@
 -- S95 Stage C (docs/progress/phase_3g.md R-8): the release build.
 --
 -- `python scripts/build_lua.py --release` leaves the developer tooling out of
--- the Global script (build_lua.DEV_MODULES: card_spawn_db, debug_spawn,
--- debug_overlay, test_harness) and sets MALEDICTION_RELEASE first thing. This
+-- the Global script (build_lua.DEV_MODULES: debug_spawn, debug_overlay,
+-- test_harness) and sets MALEDICTION_RELEASE first thing. (S350: card_spawn_db
+-- ships: the Decks screen builds decks from it.) This
 -- spec builds BOTH flavours with the real Python into a temp file and loads the
 -- built text itself, section by section, into a sandbox environment with the
 -- TTS mock -- so what is judged is the build product, not a module list this
@@ -17,7 +18,7 @@
 -- sees 3 battlefield buttons and a consumed `!show` there, so a "none" in the
 -- release cannot be a loader that sees nothing.
 
-local DEV_SECTIONS = { "data/card_spawn_db.lua", "debug_spawn.lua", "debug_overlay.lua", "test_harness.lua" }
+local DEV_SECTIONS = { "debug_spawn.lua", "debug_overlay.lua", "test_harness.lua" }
 local AUTHOR_SECTION = "author Global (mod_extracts/global_script.lua, verbatim)"
 local RELEASE_SECTION = "release build (build_lua.py --release)"
 
@@ -197,8 +198,13 @@ describe("S95 R-8: the release build", function()
         assert.is_nil(env.TestRunner)
         assert.is_nil(env.DebugOverlay)
         assert.is_nil(env.DebugSpawn)
-        assert.is_nil(env.CARD_SPAWN_DB)
         assert.is_table(env.ModIntegrity)
+        -- S350: the card faces and the deck lists ship (the Decks screen builds decks from them)
+        assert.is_table(env.CARD_SPAWN_DB)
+        assert.is_table(env.CARD_SPAWN_DB["Tarok Beast"])
+        assert.is_table(env.DECK_LISTS)
+        assert.is_table(env.DECK_LISTS.thundersteps)
+        assert.is_function(env.DeckBuild.deck_object_data)
         local dev = load_into_sandbox(get("dev").sections)
         assert.is_table(dev.TestRunner, "control: the dev build defines TestRunner")
         assert.is_table(dev.DebugOverlay, "control: the dev build defines DebugOverlay")
@@ -341,8 +347,8 @@ describe("S95 R-8: the release build", function()
         local log = make_release("function onSave() return '' end\n")
         assert.truthy(log:find("RC 0", 1, true), log)
         assert.truthy(
-            -- AMENDED 2026-12-16: 32, was 31 (the seeker panel's background, engineSeekerPanelArt)
-            log:find("MENU_ASSETS 32 engineMenu_bot engineSeekerBadge_morrida engineSeekerTile_custom", 1, true),
+            -- AMENDED 2026-12-28: 59 (+ Workshop icon, 24 loading pictures, Malediction Stats logo, magnifier)
+            log:find("MENU_ASSETS 59 engineMenu_bot engineSeekerBadge_jonru engineSeekerVs_vorendal_red", 1, true),
             log
         )
         assert.truthy(log:find("ASSET_TYPES [0]", 1, true), log)
