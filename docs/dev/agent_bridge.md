@@ -4264,3 +4264,81 @@ plans' fields and checks are in docs/dev/agent_game_plan.md, the rule forms in `
 
 Tests: `scripts/agent_bridge/tests/test_plan_wiring.py` (the hooks on recorded shapes; a real two-seat game),
 `test_planning_step.py`, `test_s292_handbook.py`, `test_game_plan.py`.
+
+## The opponent style (S3, the Decks screen, 2026-12-27)
+
+Against Hard the Decks screen offers three styles for the agent's half. The mod tells the connector which one per
+game; the connector no longer needs a restart with other flags to change how the agent plays.
+
+- **Route.** `POST /setup` `{game_id, style, seeker, deck: {kind, name}}` (`http_adapter.HttpAdapter._r_setup`),
+  token and game id as every authenticated route (401 without the token, 409 for another game). Reply
+  `{ok, style, game_plan}`: the style played and whether the game plan runs (the mod's planning step). An unknown
+  style is answered 400 with `style: "official"` and `error`, and official is played: the game goes on.
+- **Mapping: ONE table**, `core.STYLES` (labels in `core.STYLE_LABELS` and `core.style_label`, the resolution in
+  `core.resolve_style`). Each row is an evaluation arm's treated seat as `eval_pairs.serve_args` gives it (owner,
+  2026-12-28), and `test_style_setup.TestArms` checks the handbook byte for byte against the arm's:
+  - `official`: the released Hard default: no plan, notes or lookups, the host's deck guide, the combo sheet and the
+    `threats` / `combos` commands as released.
+  - `strategist`: the `community_plan` (cpr) arm WITHOUT its community content: game plan, lessons and lookups on,
+    the tuned deck guide (`--game-plan-seat X --lessons-seat X --lookups-seat X --guide-seat both`), community off.
+    The arm also read the frozen notes store (`--notes-file`). **No notes store ships with the connector**
+    (`scripts/build_mcpb.py` bundles only `notes_community.json`, which is community content and not read here), and
+    `mcp_server.py` has no notes option: a player's connector shows notes only when `AGENT_BRIDGE_NOTES_FILE` names a
+    store. So on a player's connector the Strategist plays without notes, and its label says so
+    (`style_label`: "Strategist (game plan and lookups; no notes: nothing from earlier games is shown)"; the Decks
+    screen's icon reads "plans ahead, uses lookups"). Nor does the connector learn from a player's games: `lessons write`
+    keeps a report in the game folder for an offline review and never shows it in a later game, and only
+    `mine_lessons.py`, run by hand, makes a notes store. The plan's copy check reads the same tuned
+    section the handbook shows.
+  - `mstats`: the `community_deck` (csd) arm: the community mode `seeker`, the tuned deck guide, no combo sheet, the
+    passages naming `threats` / `combos` dropped and both commands refused (`--lookups-seat none`: no MCP tool, `cli`
+    refuses them), and the Seeker's community list noted (`deck_list_block`, with its list advice) when `deck.kind` is
+    `community` and `community_decks.json` holds `deck.name` for that Seeker (the Decks screen sends its first list).
+  Change the table after the evaluation games; nothing else names the switches.
+- **With the process flags.** No `/setup` (an older mod): the flags given at start (`--game-plan`, `--lessons`,
+  `--lookups`, `--community`) decide, byte for byte as before. A `/setup` REPLACES them (and the deck note, the guide
+  and the sheet; `tuned` None leaves `--released-guides` in force) for its game, whatever the flags say: `official` on
+  a connector started with `--game-plan --lookups` serves the released handbook and tool list. **A new game forgets
+  it:** a hello that does not resume the link's game calls `Session.forget_style` (the adapter's `on_new_game`
+  hook), which keeps a style sent for that same game id (the TTS game re-paired on a new adapter) and drops any
+  other, so a game whose `/setup` never arrives plays the process flags, never the previous game's style; that
+  hello's `game_plan` already says so. Every other flag (`--strategy`, `--released-guides`, `--hints-off`,
+  `--lessons-file`, `--record-why`) stays the process's.
+- **Where it lands.** `Session.apply_style` (the adapter's `on_setup` hook, on the link's thread) keeps the style on
+  the session with its game id and calls `Core.set_style`: `plan_switch`, `lessons_switch`, `lookups`,
+  `community_switch`, `deck_switch`, `guide_switch` and `sheet_on`, every one stated (a two-seat seat keeps its own
+  guide and sheet). The style is in `KEEP_ACROSS_GAMES` and is set again on the new Core of a later
+  `start_mod_game`. The adapter's `plan_on` follows, so a later hello's `game_plan` agrees. `seat_handbook_kw` reads
+  the style (`style_handbook_kw`), except on a two-seat seat with its own switches.
+- **The agent is told.** `mcp_server.py` builds the tool list, the handbook resource, the briefing prompt and the
+  decks resource from the current style (`tools_for(record_why, switches)`, `handbook_file_text(text, switches)`,
+  `decks_text(community, tuned)`). Its capability says `tools.listChanged: true`; the first tool reply after a style
+  changed what the agent follows starts with one `NOTICE: the player picked the <label> style ...` line (tools added
+  and gone, "call handbook again") and, when the tool list changed, the client is first sent
+  `notifications/tools/list_changed`. A style that changes nothing for this connector (official on a plain one) says
+  nothing. The single-seat `cli.py serve --mod` host follows the style too (`check_request(..., style)`: plan,
+  lessons and the lookups' commands).
+- **The mod's half.** `AgentLink.send_setup(style, seeker_key, deck)` (`lua/agent_link.lua`) keeps the style as the
+  one wanted for THIS game (`AL.game_id`) and posts it until the connector answers: at once when the hello is done,
+  else after the next hello; a post with no answer within `SETUP_TIMEOUT_S` (6 s), or status 0, 409 or 5xx, is
+  tried again `SETUP_TRIES` (4) times `SETUP_RETRY_S` (3 s) apart, then reported failed (one chat line) and tried
+  every `SETUP_SLOW_S` (20 s); every later hello of the game sends it again (a re-pairing, a reload, a restarted
+  connector). A later call for the same game replaces it (Setup's box-deck fallback). The reply's `game_plan` sets
+  `AL.plan_on`; a 400 plays the reply's style with one chat line; an older connector (404) keeps the defaults, with
+  one chat line per game for a style other than official; a 401 opens the pairing panel. **`AgentLink.setup_settled()`**
+  returns `"none" | "pending" | "ok" | "failed"` (and why): the Decks screen holds START THE GAME while it says
+  pending (bounded by `DecksUI.STYLE_WAIT_S`, with a visible line). **The save:** `AgentLink.save_fields()` (scalars
+  `setup_style`, `setup_seeker`, `setup_deck_kind`, `setup_deck_name`) rides in the bot_remote record, and
+  `AgentLink.after_load` wants the style again, so a reloaded game sends it after its pairing. **The UI hook:**
+  `AgentLink.on_hard_style_ready(style, seeker_key, deck)`, called by the Decks screen when the Hard opponent's half
+  is Ready.
+- **One pairing per session (owner, 2026-12-28).** The token outlives the analyser and a finished agent game: the
+  end's `/bye`, answered, keeps it (`AL._park`: no game, no hello, no pump), and the menu's Hard on a paired link
+  starts the game at once on it (`AL.reuse_start`: no panel, no code). The Deck Analyser opens without the panel on a
+  paired link (`AnalyserUI.start`). A kept token the connector no longer knows (401) or with no connector answering
+  (status 0) opens the pairing panel at the game's first hello. A link still in a game is never reused; a reload
+  pairs again, as before.
+- **Limits.** A style that reaches the connector only after Start (the slow retries) changes the agent's tools and
+  handbook from then on, but the planning step does not open (it is decided at Start).
+
+Tests: `scripts/agent_bridge/tests/test_style_setup.py`, `spec/s3_agent_setup_style_spec.lua`.

@@ -75,7 +75,9 @@ describe("S225 Mad Jonru deck: the seeker menu", function()
         assert.is_true(prev < this and this < nxt)
     end)
 
-    it("D2. the panel is big enough for its tiles (12 seekers and the custom deck, two seats)", function()
+    -- AMENDED 2026-12-27 (S351, the Decks screen): the custom-deck tile left the seeker panel (a custom deck is
+    -- imported in the Decks screen), so a row holds the 12 seekers only.
+    it("D2. the panel is big enough for its tiles (12 seekers, two seats)", function()
         local xml = Setup.init_ui()
         local h = tonumber(xml:match('<Panel id="seekerPanel"%s+height="(%d+)"'))
         local w = tonumber(xml:match('<Panel id="seekerPanel"%s+height="%d+" width="(%d+)"'))
@@ -83,7 +85,7 @@ describe("S225 Mad Jonru deck: the seeker menu", function()
         for _ in xml:gmatch('<Button id="seekerRed_') do
             tiles = tiles + 1
         end
-        assert.are.equal(13, tiles) -- 12 seekers + the custom deck
+        assert.are.equal(12, tiles) -- 12 seekers
         local size = tonumber(xml:match('<Panel id="seekerRedTile_sigrith" preferredWidth="(%d+)"'))
         -- a row: the tiles and a gap of 6 between them, inside a padding of 16 + 16
         assert.is_true(w >= tiles * size + (tiles - 1) * 6 + 32, "panel width " .. tostring(w))

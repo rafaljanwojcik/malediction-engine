@@ -1,0 +1,1765 @@
+-- DecksUI: the Decks screen (S351, stage S2 of the Decks screen build; owner's design of 2026-12-27).
+--
+-- Flow, every engine game but the lessons and the tutorial: pick Seekers -> DECKS (this panel) -> the loading bar
+-- on the same panel -> one big START THE GAME button. The board, the HUD and the pile labels are loaded while the
+-- bar shows and only revealed by Start (Setup.reveal_board, run by the setup_ready decision's callback).
+--
+-- One panel, two halves (Red left, Blue right). Each half: the Seeker's portrait and name, three round icons with a
+-- two-line label (Official / Malediction Stats / Custom; for the Hard opponent the three STYLE icons), a count line,
+-- the card wall (DecksUI.SLOTS pre-declared slots, 8 to a row, painted by setAttribute with the Mask technique of
+-- Setup.show_seeker_card), and a footer with a status line and READY. A custom deck's wall is shown only to its owner
+-- online (XmlUI visibility); a hovered card is enlarged in a panel only the hovering colour sees.
+--
+-- Never setXml or setCustomAssets at runtime: the whole panel is declared by DecksUI.get_xml (installed by main.lua's
+-- onLoad) and every change is an attribute write. A write before TTS has applied the document is lost, so every
+-- element's starting state is the one the XML declares.
+--
+-- Every function is a field of this one table (the built script shares one budget of top-level locals). ASCII only
+-- in the XML and no double hyphen inside an XML comment (there are none here).
+
+DecksUI = {}
+
+do
+    local D = DecksUI
+
+    D.PANEL_ID = "engineDecksPanel"
+    D.CAPS = { red = "Red", blue = "Blue" }
+    D.PK = { red = "player1", blue = "player2" }
+    D.OTHER = { red = "blue", blue = "red" }
+    ---The wall: pre-declared card slots per half, COLS to a row.
+    D.SLOTS = 32
+    D.COLS = 8
+
+    -- geometry (pixels; panel 1500 x 830, two halves of 720 x 752)
+    D.PANEL_W, D.PANEL_H = 1500, 830
+    D.HALF_W, D.HALF_H = 720, 752
+    D.HALF_X = { red = 16, blue = 764 }
+    D.HALF_Y = 60
+    D.CARD_W, D.CARD_H, D.CARD_GAP = 78, 109, 6
+    D.WALL_X, D.WALL_Y = 27, 248
+    D.BIG_W, D.BIG_H = 330, 462
+
+    -- the main menu's colours (lua/ui.lua engineLanding)
+    D.COLOR = {
+        panel = "#141012F5",
+        frame = "#5B4F52",
+        half = "#221C1E",
+        disc = "#1B1517",
+        gold = "#F0C85A",
+        text = "#E8E0D0",
+        muted = "#A09890",
+        dim = "#A0989055",
+        red = "#D9705F",
+        blue = "#6AA8F0",
+    }
+    ---The coloured bottom edge of a wall card, by card type (nil type: the frame colour).
+    D.EDGE = { unit = "#8A6F4A", attachment = "#6A8A5D", channel = "#5D7FA8", swift = "#8A5D9A" }
+
+    ---THE ICON TABLE: every icon's look in one place. `image` names a registered custom UI asset (a row of
+    ---Setup.faction_assets); nil draws `glyph` instead. To drop a real logo in later: add the asset row to
+    ---Setup.faction_assets and set `image` here; nothing else changes. `line1` / `line2` are the label's two lines
+    ---(line2 is replaced by `off_line2` when the choice is not available).
+    D.ICONS = {
+        official = { glyph = "M", image = nil, line1 = "Official", line2 = "box deck" },
+        mstats = {
+            glyph = "MS",
+            image = nil,
+            line1 = "Malediction Stats",
+            line2 = "community list",
+            off_line2 = "no list yet",
+        },
+        custom = { glyph = "+", image = nil, line1 = "Custom", line2 = "import a deck" },
+        style_official = { glyph = "M", image = nil, line1 = "Official", line2 = "plays from the board" },
+        style_strategist = {
+            glyph = "S",
+            image = nil,
+            line1 = "Strategist",
+            -- (what a player's connector really does: the game plan and the lookups. No notes store ships with it,
+            -- and nothing it records from a game is shown in a later one: it does not learn from your games)
+            line2 = "plans ahead, uses lookups",
+        },
+        style_mstats = {
+            glyph = "MS",
+            image = nil,
+            line1 = "Malediction Stats",
+            line2 = "their deck and strategy",
+            off_line2 = "no list yet",
+        },
+        -- S353: the Deck Analyser's counter deck (lua/analyser_ui.lua); not built yet, so always greyed
+        counter_built = {
+            glyph = "C",
+            image = nil,
+            line1 = "Built counter",
+            line2 = "made against your deck",
+            off_line2 = "not built yet",
+        },
+    }
+    ---Which icon each of the three slots shows, by the half's role ("bot": no Custom).
+    D.ROLE_ICONS = {
+        human = { "official", "mstats", "custom" },
+        bot = { "official", "mstats" },
+        agent = { "style_official", "style_strategist", "style_mstats" },
+    }
+    ---The style key an agent icon stands for (AgentLink.on_hard_style_ready's first argument).
+    D.STYLE_OF = { style_official = "official", style_strategist = "strategist", style_mstats = "mstats" }
+
+    ---Every seat colour TTS has: the opponent's cover over a hidden wall is visible to all but the owner.
+    D.ALL_COLORS =
+        { "White", "Brown", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Purple", "Pink", "Grey", "Black" }
+
+    -- session memory (never saved: a reload before the decks are confirmed goes back to the main menu)
+    D.stage = nil -- nil | "choose" | "loading" | "start"
+    D.sides = {}
+    D.big_shown = {} -- viewer ("Red" | "Blue" | "All") -> true while its enlarged card is up
+
+    -- =================================================================
+    -- Small helpers
+    -- =================================================================
+
+    ---One guarded attribute write. Never throws.
+    function D._set(id, attr, value)
+        local ui = rawget(_G, "UI")
+        if ui == nil or ui.setAttribute == nil then
+            return
+        end
+        pcall(ui.setAttribute, id, attr, value)
+    end
+
+    ---S351 fix round (U27): the last value a REPAINT wrote per id and attribute. The repaints (D._paint: the walls,
+    ---the icons, a half's head, wall and footer) write only what changed -- every write is async and goes to every
+    ---client online. The screen's own state writes (panels, loading, Start) stay plain D._set writes, made every
+    ---time. Cleared by D._forget whenever a screen opens, so a write TTS might have lost is always made again then.
+    D._written = {}
+
+    ---Forget what was painted: the next paint of every attribute goes out.
+    function D._forget()
+        D._written = {}
+    end
+
+    ---A repaint's attribute write: skipped when the attribute already holds that value. Never throws.
+    function D._paint(id, attr, value)
+        local ui = rawget(_G, "UI")
+        if ui == nil or ui.setAttribute == nil then
+            return
+        end
+        local key = tostring(id) .. "." .. tostring(attr)
+        if D._written[key] ~= nil and D._written[key] == tostring(value) then
+            return
+        end
+        local ok = pcall(ui.setAttribute, id, attr, value)
+        D._written[key] = ok and tostring(value) or nil
+    end
+
+    ---The longest status line (two lines of the footer's text at 12 px).
+    D.STATUS_MAX = 150
+
+    ---A line fit for a status Text: no rich-text brackets (a card name from an import may carry "<size=300>"),
+    ---cut to D.STATUS_MAX (U25, U29).
+    function D.plain(text, max)
+        text = tostring(text or ""):gsub("[<>]", "")
+        max = max or D.STATUS_MAX
+        if #text > max then
+            text = text:sub(1, max - 3) .. "..."
+        end
+        return text
+    end
+
+    function D._say(msg, rgb)
+        local p = rawget(_G, "printToAll")
+        if p then
+            pcall(p, msg, rgb or { r = 1, g = 0.8, b = 0.4 })
+        end
+    end
+
+    ---The seat colour of a side ("Red" / "Blue"), from State when it names one.
+    function D.color_of(side)
+        local pk = D.PK[side]
+        local p = State and State.players and State.players[pk]
+        return (p and p.color) or D.CAPS[side]
+    end
+
+    ---Who fills a half: "agent" (the Hard opponent, a remote seat), "bot" (Easy / Normal) or "human".
+    ---@param side string "red" | "blue"
+    ---@return string
+    function D.role_of(side)
+        local pk = D.PK[side]
+        if State and State.is_remote and State.is_remote(pk) then
+            return "agent"
+        end
+        if State and State.is_bot and State.is_bot(pk) then
+            return "bot"
+        end
+        return "human"
+    end
+
+    ---S351 fix round (U4): has a half's role changed since it was read (a seat handed to the bot, an agent seat
+    ---taken over, a bot seat given back to a human)?
+    function D.roles_changed()
+        for _, side in ipairs({ "red", "blue" }) do
+            local s = D.sides[side]
+            if s and s.role ~= D.role_of(side) then
+                return true
+            end
+        end
+        return false
+    end
+
+    ---Read every half's role again. A half whose role changed starts over (not ready; a bot or agent half has no
+    ---Custom, so a custom pick goes back to Official), and a human half is un-readied too: it now sets the other
+    ---half's deck as well. Returns whether anything changed.
+    ---@return boolean
+    function D._refresh_roles()
+        local changed = false
+        for _, side in ipairs({ "red", "blue" }) do
+            local s = D.sides[side]
+            local now = s and D.role_of(side) or nil
+            if s and now ~= s.role then
+                s.role = now
+                s.ready = false
+                s.status = nil
+                if now ~= "human" and s.choice == "custom" then
+                    s.choice = "official"
+                    -- N1: the custom deck had switched the Seeker: the picked one comes back with the box deck
+                    if s.picked and s.seeker ~= s.picked.seeker then
+                        D._put_seeker(s, s.picked.seeker, s.picked.lists)
+                    end
+                end
+                changed = true
+            end
+        end
+        if changed then
+            for _, side in ipairs({ "red", "blue" }) do
+                local s = D.sides[side]
+                if s and s.role == "human" then
+                    s.ready = false
+                end
+            end
+        end
+        return changed
+    end
+
+    ---The Seeker's display name (SEEKER_LIST's), or the key.
+    function D.seeker_name(key)
+        if Setup and Setup.seeker_name then
+            local n = Setup.seeker_name(key)
+            if n then
+                return n
+            end
+        end
+        return tostring(key)
+    end
+
+    ---"Sigrith Andravos" -> "SIGRITH ANDRAVOS"; "Londriel, Spellwarden" -> "LONDRIEL".
+    function D.short_upper(key)
+        local name = D.seeker_name(key)
+        return (name:match("^(.-),") or name):upper()
+    end
+
+    ---May `color` click in `side`'s half? Hot seat: anyone. Online: a human's half answers its own colour, a bot's
+    ---or agent's half answers the other (human) seat. A scripted call (no colour) always may.
+    function D.can_click(side, color)
+        if color == nil or State == nil or State.hot_seat ~= false then
+            return true
+        end
+        local s = D.sides[side]
+        local role = s and s.role or D.role_of(side)
+        if role == "human" then
+            return color == D.color_of(side)
+        end
+        return color == D.color_of(D.OTHER[side])
+    end
+
+    ---The community list a half would play (the first, for now), or nil.
+    function D.community_view(s)
+        return s and s.lists and s.lists.community and s.lists.community[1] or nil
+    end
+
+    ---Is the icon available in this half (a greyed icon is inert)?
+    function D.icon_available(s, icon)
+        if icon == "mstats" or icon == "style_mstats" then
+            -- (U18) after a custom deck switched the Seeker, Malediction Stats goes back to the picked Seeker's list
+            local view = s
+            if icon == "mstats" and s.choice == "custom" and s.picked and s.picked.seeker ~= s.seeker then
+                view = { lists = s.picked.lists }
+            end
+            return D.community_view(view) ~= nil
+        end
+        if icon == "custom" then
+            return s.role == "human"
+        end
+        return D.ICONS[icon] ~= nil
+    end
+
+    ---The icon that shows as picked in a half.
+    function D.picked_icon(s)
+        if s.role == "agent" then
+            return "style_" .. (s.style or "official")
+        end
+        if s.choice == "community" then
+            return "mstats"
+        end
+        return s.choice or "official"
+    end
+
+    ---What a half will play: { seeker, kind, name, cards, faces, style }.
+    ---@param side string
+    ---@return table|nil
+    function D.choice_of(side)
+        local s = D.sides[side]
+        if not s then
+            return nil
+        end
+        local kind = s.choice
+        if s.role == "agent" then
+            kind = (s.style == "mstats") and "community" or "official"
+        end
+        local out = { seeker = s.seeker, style = (s.role == "agent") and (s.style or "official") or nil }
+        local cv = D.community_view(s)
+        if kind == "community" and cv then
+            out.kind, out.name, out.cards = "community", cv.name, cv.cards
+        elseif kind == "custom" and s.custom then
+            out.kind, out.name, out.cards, out.faces =
+                "custom", s.custom.name or "Custom", s.custom.cards, s.custom.faces
+        else
+            local ov = s.lists and s.lists.official
+            out.kind, out.name, out.cards = "official", "Official", ov and ov.cards or nil
+        end
+        return out
+    end
+
+    ---The wall entries a half shows now (DeckBuild.entries order).
+    function D.entries_of(side)
+        local c = D.choice_of(side)
+        if not c then
+            return {}
+        end
+        if c.kind == "custom" then
+            return (DeckBuild and DeckBuild.entries) and DeckBuild.entries(c.cards, c.faces) or {}
+        end
+        local s = D.sides[side]
+        local view = (c.kind == "community") and D.community_view(s) or (s.lists and s.lists.official)
+        return (view and view.entries) or {}
+    end
+
+    -- =================================================================
+    -- The XML (installed once by main.lua's onLoad)
+    -- =================================================================
+
+    function D._icon_x(n)
+        return math.floor((D.HALF_W - 3 * 140) / 2) + (n - 1) * 140
+    end
+
+    function D._slot_xy(i)
+        local col = (i - 1) % D.COLS
+        local row = math.floor((i - 1) / D.COLS)
+        return D.WALL_X + col * (D.CARD_W + D.CARD_GAP), D.WALL_Y + row * (D.CARD_H + D.CARD_GAP)
+    end
+
+    -- =================================================================
+    -- Shared parts (S353: the Deck Analyser, lua/analyser_ui.lua, draws its walls, icons and enlarged card with
+    -- these, under its own id prefix). `prefix` is the id stem ("engineDecks", "engineAnalyser"), `cap` the part's
+    -- name in its ids ("Red", "Mine", ...).
+    -- =================================================================
+
+    ---One icon: ring, disc, picture, glyph, the click button and the two-line label. o = { prefix, cap, n, x, y
+    ---(ring's upper left), size (ring), font (glyph), label_x, label_y, label_w, label_h, label_font, handler,
+    ---icon (an ICONS key), picked }.
+    function D.icon_xml(xml, o)
+        local C = D.COLOR
+        local f = string.format
+        local icon = D.ICONS[o.icon]
+        local id = o.cap .. "_" .. o.n
+        local s = o.size
+        xml[#xml + 1] = f(
+            '<Panel id="%sIconRing_%s" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d" color="%s">',
+            o.prefix,
+            id,
+            o.x,
+            o.y,
+            s,
+            s,
+            o.picked and C.gold or C.frame
+        )
+        xml[#xml + 1] = f(
+            '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="%s" />',
+            s - 6,
+            s - 6,
+            C.disc
+        )
+        xml[#xml + 1] = f(
+            '<Image id="%sIconImg_%s" active="false" raycastTarget="false"'
+                .. ' image="engineSeekerTile_custom" preserveAspect="true" rectAlignment="MiddleCenter"'
+                .. ' width="%d" height="%d" />',
+            o.prefix,
+            id,
+            s - 14,
+            s - 14
+        )
+        xml[#xml + 1] = f(
+            '<Text id="%sIconGlyph_%s" raycastTarget="false" text="%s"'
+                .. ' rectAlignment="MiddleCenter" width="%d" height="%d" fontSize="%d" fontStyle="Bold"'
+                .. ' color="%s" alignment="MiddleCenter" />',
+            o.prefix,
+            id,
+            icon.glyph,
+            s - 6,
+            s - 6,
+            o.font,
+            o.picked and C.gold or C.muted
+        )
+        xml[#xml + 1] = f(
+            '<Button id="%sIcon_%s" onClick="%s" text=""'
+                .. ' rectAlignment="MiddleCenter" width="%d" height="%d"'
+                .. ' colors="#00000000|#FFFFFF22|#FFFFFF44|#00000000" />',
+            o.prefix,
+            id,
+            o.handler,
+            s,
+            s
+        )
+        xml[#xml + 1] = "</Panel>"
+        xml[#xml + 1] = f(
+            '<Text id="%sIconLabel_%s" raycastTarget="false" text="%s&#xA;%s"'
+                .. ' rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d" fontSize="%d"'
+                .. ' color="%s" alignment="UpperCenter" />',
+            o.prefix,
+            id,
+            icon.line1,
+            icon.line2,
+            o.label_x,
+            o.label_y,
+            o.label_w,
+            o.label_h,
+            o.label_font,
+            o.picked and C.gold or C.muted
+        )
+    end
+
+    ---Paint one icon: `key` an ICONS key (nil: the slot is hidden), `on` available (greyed when not), `picked`.
+    function D.paint_icon_slot(prefix, cap, n, key, on, picked)
+        local C = D.COLOR
+        local id = cap .. "_" .. n
+        local ring = prefix .. "IconRing_" .. id
+        local label = prefix .. "IconLabel_" .. id
+        if not key then
+            D._paint(ring, "active", "false")
+            D._paint(label, "active", "false")
+            return
+        end
+        local icon = D.ICONS[key]
+        local tint = picked and C.gold or (on and C.muted or C.dim)
+        D._paint(ring, "active", "true")
+        D._paint(label, "active", "true")
+        D._paint(ring, "color", picked and C.gold or C.frame)
+        local img = prefix .. "IconImg_" .. id
+        local glyph = prefix .. "IconGlyph_" .. id
+        if icon.image then
+            D._paint(img, "image", icon.image)
+            D._paint(img, "color", on and "#FFFFFFFF" or "#FFFFFF55")
+            D._paint(img, "active", "true")
+            D._paint(glyph, "active", "false")
+        else
+            D._paint(img, "active", "false")
+            D._paint(glyph, "text", icon.glyph)
+            D._paint(glyph, "color", tint)
+            D._paint(glyph, "active", "true")
+        end
+        local line2 = (not on and icon.off_line2) or icon.line2
+        D._paint(label, "text", icon.line1 .. "\n" .. line2)
+        D._paint(label, "color", tint)
+    end
+
+    ---A wall's pre-declared card slots (declared hidden). o = { prefix, cap, slots, cols, x, y (first slot's upper
+    ---left), w, h, gap, hover, hover_end (handler names) }.
+    function D.wall_slots_xml(xml, o)
+        local C = D.COLOR
+        local f = string.format
+        for i = 1, o.slots do
+            local col = (i - 1) % o.cols
+            local row = math.floor((i - 1) / o.cols)
+            local x, y = o.x + col * (o.w + o.gap), o.y + row * (o.h + o.gap)
+            local id = o.cap .. "_" .. i
+            xml[#xml + 1] = f(
+                '<Panel id="%sCard_%s" active="false" onMouseEnter="%s"'
+                    .. ' onMouseExit="%s" rectAlignment="UpperLeft" offsetXY="%d -%d"'
+                    .. ' width="%d" height="%d" color="#2A2224">',
+                o.prefix,
+                id,
+                o.hover,
+                o.hover_end,
+                x,
+                y,
+                o.w,
+                o.h
+            )
+            xml[#xml + 1] = f(
+                '<Mask raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#FFFFFF"'
+                    .. ' showMaskGraphic="false">',
+                o.w,
+                o.h
+            )
+            xml[#xml + 1] = f(
+                '<Image id="%sCardImg_%s" raycastTarget="false" image="engineSeekerTile_custom"'
+                    .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" />',
+                o.prefix,
+                id,
+                o.w,
+                o.h
+            )
+            xml[#xml + 1] = "</Mask>"
+            xml[#xml + 1] = f(
+                '<Panel id="%sCardEdge_%s" raycastTarget="false" rectAlignment="LowerCenter" width="%d"'
+                    .. ' height="4" color="%s" />',
+                o.prefix,
+                id,
+                o.w,
+                C.frame
+            )
+            xml[#xml + 1] = '<Panel raycastTarget="false" rectAlignment="UpperRight" offsetXY="-2 -2" width="20"'
+                .. ' height="17" color="#141012CC">'
+            xml[#xml + 1] = f(
+                '<Text id="%sCardN_%s" raycastTarget="false" text="" fontSize="12" fontStyle="Bold"'
+                    .. ' color="%s" alignment="MiddleCenter" />',
+                o.prefix,
+                id,
+                C.gold
+            )
+            xml[#xml + 1] = "</Panel>"
+            xml[#xml + 1] = "</Panel>"
+        end
+    end
+
+    ---Paint a wall's slots from `entries` (DeckBuild.entries rows); slots past the entries are hidden.
+    function D.paint_wall_slots(prefix, cap, entries, slots, w, h)
+        for i = 1, slots do
+            local e = entries[i]
+            local id = cap .. "_" .. i
+            local slot = prefix .. "Card_" .. id
+            if e then
+                local face = e.face
+                    or { url = (DeckBuild and DeckBuild.CARD_BACK_URL) or "", cols = 1, rows = 1, cell = 0 }
+                local iw, ih, off = D.mask_attrs(face, w, h)
+                local img = prefix .. "CardImg_" .. id
+                D._paint(img, "image", face.url)
+                D._paint(img, "width", iw)
+                D._paint(img, "height", ih)
+                D._paint(img, "offsetXY", off)
+                D._paint(prefix .. "CardEdge_" .. id, "color", D.EDGE[e.card_type] or D.COLOR.frame)
+                D._paint(prefix .. "CardN_" .. id, "text", tostring(e.count or 1))
+                D._paint(slot, "active", "true")
+            else
+                D._paint(slot, "active", "false")
+            end
+        end
+    end
+
+    ---One viewer's enlarged card panel (declared hidden). `viewer` "Red" | "Blue" restricts it to that colour; "All"
+    ---is seen by everyone (hot seat).
+    function D.big_panel_xml(xml, prefix, viewer, w, h)
+        local f = string.format
+        local vis = (viewer == "All") and "" or f(' visibility="%s"', viewer)
+        xml[#xml + 1] = f(
+            '<Panel id="%sBig_%s" active="false" raycastTarget="false"%s rectAlignment="UpperLeft"'
+                .. ' offsetXY="0 0" width="%d" height="%d" color="%s">',
+            prefix,
+            viewer,
+            vis,
+            w + 6,
+            h + 6,
+            D.COLOR.gold
+        )
+        xml[#xml + 1] = f(
+            '<Mask raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#FFFFFF"'
+                .. ' showMaskGraphic="false">',
+            w,
+            h
+        )
+        xml[#xml + 1] = f(
+            '<Image id="%sBigImg_%s" raycastTarget="false" image="engineSeekerTile_custom"'
+                .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" />',
+            prefix,
+            viewer,
+            w,
+            h
+        )
+        xml[#xml + 1] = "</Mask>"
+        xml[#xml + 1] = "</Panel>"
+    end
+
+    ---Show `face` in a viewer's enlarged card panel at `offset` ("x -y" from the panel's upper left).
+    function D.show_big_card(prefix, viewer, face, w, h, offset)
+        local iw, ih, off = D.mask_attrs(face, w, h)
+        local img = prefix .. "BigImg_" .. viewer
+        D._set(img, "image", face.url)
+        D._set(img, "width", iw)
+        D._set(img, "height", ih)
+        D._set(img, "offsetXY", off)
+        D._set(prefix .. "Big_" .. viewer, "offsetXY", offset)
+        D._set(prefix .. "Big_" .. viewer, "active", "true")
+    end
+
+    ---An imported deck (DeckBuild.parse_import's result) checked for use: nil when it may be used, else the line
+    ---that says why not (already cut to fit a status line).
+    ---@return string|nil
+    function D.import_refusal(res, why)
+        local function refuse(text)
+            -- (cut so the whole line fits the status line's two lines: D.STATUS_MAX)
+            return "Custom deck refused: " .. D.plain(text or "the deck could not be read", D.STATUS_MAX - 21)
+        end
+        if type(res) ~= "table" then
+            return refuse(why)
+        end
+        if type(res.unknown) == "table" and #res.unknown > 0 then
+            return refuse("cards the engine does not know: " .. table.concat(res.unknown, ", "))
+        end
+        local ok, problem = DeckBuild.check(res.cards)
+        if not ok then
+            return refuse(problem)
+        end
+        if not res.seeker_key then
+            return refuse("its Seeker (" .. tostring(res.seeker_name) .. ") has no box in the mod")
+        end
+        return nil
+    end
+
+    ---One half's XML.
+    function D._half_xml(xml, side)
+        local cap = D.CAPS[side]
+        local C = D.COLOR
+        local add = function(s)
+            xml[#xml + 1] = s
+        end
+        local f = string.format
+        add(
+            f(
+                '<Panel id="engineDecksHalf_%s" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d"'
+                    .. ' color="%s">',
+                cap,
+                D.HALF_X[side],
+                D.HALF_Y,
+                D.HALF_W,
+                D.HALF_H,
+                C.frame
+            )
+        )
+        add(
+            f(
+                '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="%s" />',
+                D.HALF_W - 2,
+                D.HALF_H - 2,
+                C.half
+            )
+        )
+        add(
+            f(
+                '<Panel raycastTarget="false" rectAlignment="UpperCenter" width="%d" height="3" color="%s" />',
+                D.HALF_W,
+                (side == "red") and C.red or C.blue
+            )
+        )
+        -- head: portrait, name, hint
+        add(
+            f(
+                '<Panel raycastTarget="false" rectAlignment="UpperLeft" offsetXY="14 -12" width="60" height="60"'
+                    .. ' color="%s">',
+                (side == "red") and C.red or C.blue
+            )
+        )
+        add(
+            f(
+                '<Image id="engineDecksPortrait_%s" raycastTarget="false" image="engineSeekerTile_custom"'
+                    .. ' rectAlignment="MiddleCenter" width="56" height="56" />',
+                cap
+            )
+        )
+        add("</Panel>")
+        add(
+            f(
+                '<Text id="engineDecksName_%s" raycastTarget="false" text="%s" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="88 -14" width="610" height="30" fontSize="20" fontStyle="Bold" color="%s"'
+                    .. ' alignment="MiddleLeft" />',
+                cap,
+                cap:upper(),
+                (side == "red") and C.red or C.blue
+            )
+        )
+        add(
+            f(
+                '<Text id="engineDecksHint_%s" raycastTarget="false" text="choose your deck" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="88 -46" width="610" height="22" fontSize="14" color="%s" alignment="MiddleLeft" />',
+                cap,
+                C.muted
+            )
+        )
+        -- the three icons
+        local first = D.ROLE_ICONS.human
+        for n = 1, 3 do
+            local bx = D._icon_x(n)
+            D.icon_xml(xml, {
+                prefix = "engineDecks",
+                cap = cap,
+                n = n,
+                x = bx + 40,
+                y = 78,
+                size = 60,
+                font = 22,
+                label_x = bx,
+                label_y = 142,
+                label_w = 140,
+                label_h = 34,
+                label_font = 12,
+                handler = "onDecksIcon_" .. cap .. "_" .. n,
+                icon = first[n],
+                picked = n == 1,
+            })
+        end
+        -- the custom deck's link row (shown when Custom is picked; online only to the half's own colour)
+        add(
+            f(
+                '<Panel id="engineDecksCustom_%s" active="false" rectAlignment="UpperLeft" offsetXY="14 -184"'
+                    .. ' width="692" height="30" color="#00000000">',
+                cap
+            )
+        )
+        add(
+            f(
+                '<InputField id="engineDecksUrl_%s" onValueChanged="onDecksUrl_%s" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="0 0" width="560" height="30" fontSize="13" characterLimit="400"'
+                    .. ' placeholder="paste the deck builder JSON URL, then LOAD"'
+                    .. ' colors="#1B1517|#241D20|#241D20|#1B1517"'
+                    .. ' textColor="%s" />',
+                cap,
+                cap,
+                C.text
+            )
+        )
+        add(
+            f(
+                '<Button id="engineDecksLoadUrl_%s" onClick="onDecksLoadUrl_%s" text="LOAD" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="570 0" width="122" height="30" fontSize="14" fontStyle="Bold" textColor="#1A1410"'
+                    .. ' colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
+                cap,
+                cap,
+                C.gold
+            )
+        )
+        add("</Panel>")
+        -- count line
+        add(
+            f(
+                '<Text id="engineDecksCount_%s" raycastTarget="false" text="" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="14 -220" width="692" height="22" fontSize="13" color="%s" alignment="MiddleLeft" />',
+                cap,
+                C.muted
+            )
+        )
+        -- the wall
+        add(
+            f(
+                '<Panel id="engineDecksWall_%s" rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d"'
+                    .. ' color="#00000000" raycastTarget="false">',
+                cap,
+                D.HALF_W,
+                D.HALF_H
+            )
+        )
+        D.wall_slots_xml(xml, {
+            prefix = "engineDecks",
+            cap = cap,
+            slots = D.SLOTS,
+            cols = D.COLS,
+            x = D.WALL_X,
+            y = D.WALL_Y,
+            w = D.CARD_W,
+            h = D.CARD_H,
+            gap = D.CARD_GAP,
+            hover = "onDecksCardHover_" .. cap,
+            hover_end = "onDecksCardHoverEnd_" .. cap,
+        })
+        add("</Panel>")
+        -- the cover the opponent sees over a custom deck's wall (online)
+        add(
+            f(
+                '<Panel id="engineDecksHidden_%s" active="false" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d"'
+                    .. ' height="%d" color="#1B1517">',
+                cap,
+                D.WALL_X,
+                D.WALL_Y,
+                D.COLS * D.CARD_W + (D.COLS - 1) * D.CARD_GAP,
+                4 * D.CARD_H + 3 * D.CARD_GAP
+            )
+        )
+        add(
+            f(
+                '<Text raycastTarget="false" text="Custom deck&#xA;its cards are hidden" fontSize="20" color="%s"'
+                    .. ' alignment="MiddleCenter" />',
+                C.muted
+            )
+        )
+        add("</Panel>")
+        -- footer
+        add(
+            f(
+                '<Text id="engineDecksStatus_%s" raycastTarget="false" text="" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="14 -708" width="530" height="34" fontSize="12" color="%s" alignment="MiddleLeft"'
+                    .. ' horizontalOverflow="Wrap" verticalOverflow="Truncate" />',
+                cap,
+                C.muted
+            )
+        )
+        add(
+            f(
+                '<Button id="engineDecksReady_%s" onClick="onDecksReady%s" text="READY" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="560 -708" width="146" height="34" fontSize="15" fontStyle="Bold"'
+                    .. ' textColor="#1A1410" colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
+                cap,
+                cap,
+                C.gold
+            )
+        )
+        add("</Panel>")
+    end
+
+    ---One viewer's enlarged card. `visibility` restricts it to that colour ("All": everyone, for hot seat).
+    function D._big_xml(xml, viewer)
+        D.big_panel_xml(xml, "engineDecks", viewer, D.BIG_W, D.BIG_H)
+    end
+
+    ---The whole panel's XML: hidden until DecksUI.open. ASCII only.
+    ---@return string
+    function D.get_xml()
+        local C = D.COLOR
+        local f = string.format
+        local xml = {}
+        xml[#xml + 1] = f(
+            '<Panel id="engineDecksPanel" active="false" rectAlignment="MiddleCenter" offsetXY="0 20" width="%d"'
+                .. ' height="%d" color="%s">',
+            D.PANEL_W,
+            D.PANEL_H,
+            C.frame
+        )
+        xml[#xml + 1] = f(
+            '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="%s" />',
+            D.PANEL_W - 4,
+            D.PANEL_H - 4,
+            C.panel
+        )
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksTitle" raycastTarget="false" text="DECKS" rectAlignment="UpperCenter"'
+                .. ' offsetXY="0 -12" width="1300" height="40" fontSize="26" fontStyle="Bold" color="%s"'
+                .. ' alignment="MiddleCenter" />',
+            C.gold
+        )
+        xml[#xml + 1] = f(
+            '<Panel id="engineDecksHalves" rectAlignment="MiddleCenter" width="%d" height="%d" color="#00000000">',
+            D.PANEL_W,
+            D.PANEL_H
+        )
+        D._half_xml(xml, "red")
+        D._half_xml(xml, "blue")
+        xml[#xml + 1] = "</Panel>"
+        -- the loading state: the bar, its line, START THE GAME
+        xml[#xml + 1] = f(
+            '<Panel id="engineDecksLoad" active="false" rectAlignment="MiddleCenter" width="%d" height="%d"'
+                .. ' color="#00000000">',
+            D.PANEL_W,
+            D.PANEL_H
+        )
+        xml[#xml + 1] = '<ProgressBar id="engineDecksLoadBar" percentage="0" color="#1B1517" fillImageColor="'
+            .. C.gold
+            .. '" percentageTextFormat="0" textColor="#FFFFFF" fontSize="16" rectAlignment="UpperCenter"'
+            .. ' offsetXY="0 -330" width="620" height="28" />'
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksLoadHint" raycastTarget="false" text="Unpacking the decks..."'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -368" width="1000" height="28" fontSize="16" color="%s"'
+                .. ' alignment="MiddleCenter" />',
+            C.muted
+        )
+        xml[#xml + 1] = f(
+            '<Button id="engineDecksStartBtn" active="false" onClick="onDecksStart" text="START THE GAME"'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -430" width="400" height="76" fontSize="28"'
+                .. ' fontStyle="Bold" textColor="#1A1410" colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
+            C.gold
+        )
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksStartNote" active="false" raycastTarget="false"'
+                .. ' text="either player may start; the board appears after the click" rectAlignment="UpperCenter"'
+                .. ' offsetXY="0 -514" width="1000" height="24" fontSize="14" color="%s" alignment="MiddleCenter" />',
+            C.muted
+        )
+        xml[#xml + 1] = "</Panel>"
+        -- the enlarged card, one per viewer
+        D._big_xml(xml, "Red")
+        D._big_xml(xml, "Blue")
+        D._big_xml(xml, "All")
+        xml[#xml + 1] = "</Panel>"
+        return table.concat(xml, "\n")
+    end
+
+    -- =================================================================
+    -- Painting
+    -- =================================================================
+
+    ---Paint one icon slot of a half.
+    function D._paint_icon(side, n)
+        local s = D.sides[side]
+        local key = D.ROLE_ICONS[s.role][n]
+        D.paint_icon_slot(
+            "engineDecks",
+            D.CAPS[side],
+            n,
+            key,
+            key and D.icon_available(s, key),
+            key and D.picked_icon(s) == key
+        )
+    end
+
+    ---The count line: "30 cards | Units 17 | Channel 9 | Swift 4" (Items when there are any). `slots`: the wall's
+    ---size (default D.SLOTS), for the "more not shown" tail.
+    function D.count_line(entries, hidden, slots)
+        slots = slots or D.SLOTS
+        local total, by = 0, { unit = 0, attachment = 0, channel = 0, swift = 0 }
+        for _, e in ipairs(entries) do
+            total = total + (e.count or 0)
+            if by[e.card_type] then
+                by[e.card_type] = by[e.card_type] + (e.count or 0)
+            end
+        end
+        if hidden then
+            return total .. " cards | custom deck"
+        end
+        local parts = { total .. " cards", "Units " .. by.unit }
+        if by.attachment > 0 then
+            parts[#parts + 1] = "Items " .. by.attachment
+        end
+        parts[#parts + 1] = "Channel " .. by.channel
+        parts[#parts + 1] = "Swift " .. by.swift
+        local line = table.concat(parts, " | ")
+        if #entries > slots then
+            line = line .. " | " .. (#entries - slots) .. " more not shown"
+        end
+        return line
+    end
+
+    ---Where the sheet must sit behind a w x h window so the card's cell shows: image size and offsetXY.
+    function D.mask_attrs(face, w, h)
+        local cols = math.max(1, tonumber(face.cols) or 1)
+        local rows = math.max(1, tonumber(face.rows) or 1)
+        local cell = tonumber(face.cell) or 0
+        local col = cell % cols
+        local row = math.floor(cell / cols)
+        return tostring(cols * w), tostring(rows * h), string.format("%d %d", -col * w, row * h)
+    end
+
+    ---Paint a half's wall from its entries.
+    function D._paint_wall(side)
+        local s = D.sides[side]
+        local cap = D.CAPS[side]
+        local entries = D.entries_of(side)
+        s.entries = entries
+        D.paint_wall_slots("engineDecks", cap, entries, D.SLOTS, D.CARD_W, D.CARD_H)
+        -- a custom deck's wall: online only its owner sees it; the others see the cover
+        local private = (D.choice_of(side) or {}).kind == "custom" and State and State.hot_seat == false
+        local owner = D.color_of(side)
+        D._paint("engineDecksWall_" .. cap, "visibility", private and owner or "")
+        if private then
+            local others = {}
+            for _, c in ipairs(D.ALL_COLORS) do
+                if c ~= owner then
+                    others[#others + 1] = c
+                end
+            end
+            D._paint("engineDecksHidden_" .. cap, "visibility", table.concat(others, "|"))
+            D._paint("engineDecksHidden_" .. cap, "active", "true")
+            D._paint("engineDecksCount_" .. cap, "text", D.count_line(entries, true))
+        else
+            D._paint("engineDecksHidden_" .. cap, "active", "false")
+            D._paint("engineDecksHidden_" .. cap, "visibility", "")
+            D._paint("engineDecksCount_" .. cap, "text", D.count_line(entries, false))
+        end
+    end
+
+    ---The name over a half: "RED - SIGRITH ANDRAVOS", "YOU - ...", "EASY BOT - ...", "HARD OPPONENT - ...".
+    function D.title_of(side)
+        local s = D.sides[side]
+        local who
+        if s.role == "agent" then
+            who = "HARD OPPONENT"
+        elseif s.role == "bot" then
+            local word = (Bot and Bot.level_word) and Bot.level_word(D.PK[side]) or "Normal"
+            who = tostring(word):upper() .. " BOT"
+        else
+            local other = D.sides[D.OTHER[side]]
+            who = (other and other.role ~= "human") and "YOU" or D.color_of(side):upper()
+        end
+        return who .. " - " .. D.short_upper(s.seeker)
+    end
+
+    function D.hint_of(side)
+        local s = D.sides[side]
+        if s.role == "agent" then
+            return "choose its style - different styles, not harder levels"
+        end
+        local cv = D.community_view(s)
+        if D.choice_of(side).kind == "community" and cv and cv.source then
+            local src = tostring(cv.source)
+            if #src > 90 then
+                src = src:sub(1, 87) .. "..."
+            end
+            return src
+        end
+        return (s.role == "bot") and "choose its deck" or "choose your deck"
+    end
+
+    ---The footer: status line and READY.
+    function D._paint_footer(side)
+        local s = D.sides[side]
+        local cap = D.CAPS[side]
+        local ready = "engineDecksReady_" .. cap
+        if s.role ~= "human" then
+            D._paint(ready, "active", "false")
+            D._paint("engineDecksStatus_" .. cap, "text", D.plain(s.status or ("set by " .. D.color_of(D.OTHER[side]))))
+            return
+        end
+        D._paint(ready, "active", "true")
+        if s.ready then
+            D._paint(ready, "text", "UNDO READY")
+            D._paint(ready, "colors", "#4A4446|#5A5456|#3A3436|#4A444666")
+            D._paint(ready, "textColor", D.COLOR.text)
+        else
+            D._paint(ready, "text", "READY")
+            D._paint(ready, "colors", D.COLOR.gold .. "|#FFD97A|#C9A23A|#F0C85A66")
+            D._paint(ready, "textColor", "#1A1410")
+        end
+        local who = D.color_of(side)
+        D._paint(
+            "engineDecksStatus_" .. cap,
+            "text",
+            D.plain(s.status or (who .. (s.ready and " is ready" or " is choosing")))
+        )
+    end
+
+    ---Paint a whole half.
+    function D.paint_side(side)
+        local s = D.sides[side]
+        if not s then
+            return
+        end
+        local cap = D.CAPS[side]
+        D._paint("engineDecksPortrait_" .. cap, "image", "engineSeekerPortrait_" .. tostring(s.seeker))
+        D._paint("engineDecksName_" .. cap, "text", D.title_of(side))
+        D._paint("engineDecksHint_" .. cap, "text", D.hint_of(side))
+        for n = 1, 3 do
+            D._paint_icon(side, n)
+        end
+        local custom_row = "engineDecksCustom_" .. cap
+        if s.role == "human" and s.choice == "custom" then
+            D._paint(custom_row, "visibility", (State and State.hot_seat == false) and D.color_of(side) or "")
+            D._paint(custom_row, "active", "true")
+        else
+            D._paint(custom_row, "active", "false")
+        end
+        D._paint_wall(side)
+        D._paint_footer(side)
+    end
+
+    ---The seat map or the roster changed (lua/ui.lua's seat callbacks and the bot-seat toggle; Bot.set_seat):
+    ---repaint both halves while they are on screen, so a custom wall and its link row follow hot seat <-> online.
+    ---S351 fix round (U4): the roles are read again first (D._refresh_roles), and a change that leaves no human
+    ---half to press Ready confirms the decks at once, as D.open does.
+    ---@return boolean repainted
+    function D.repaint()
+        if D.stage ~= "choose" then
+            return false
+        end
+        local changed = D._refresh_roles()
+        for _, side in ipairs({ "red", "blue" }) do
+            if D.sides[side] then
+                D.paint_side(side)
+            end
+        end
+        if changed and D.all_ready() then
+            D.confirm()
+        end
+        return true
+    end
+
+    ---A click on a stale role map repaints first (U4: a seat that changed hands while nobody repainted).
+    function D._fresh()
+        if D.stage == "choose" and D.roles_changed() then
+            D.repaint()
+        end
+        return D.stage == "choose"
+    end
+
+    -- =================================================================
+    -- The choose stage
+    -- =================================================================
+
+    ---Seconds a LOAD waits for the deck builder before it says the deck could not be read (U23).
+    D.FETCH_TIMEOUT_S = 20
+    ---Seconds Start waits for the connector to take the Hard opponent's style before it is offered anyway (U8).
+    D.STYLE_WAIT_S = 20
+
+    ---Open the Decks screen for the picked Seekers. A half with no human (bot, agent) is set by the human; with no
+    ---human at all (bot against bot) the decks are confirmed at once with their defaults.
+    ---@param selection table { red = key, blue = key }
+    ---@return boolean opened
+    function D.open(selection)
+        selection = selection or {}
+        D._forget()
+        D.sides = {}
+        D.big_shown = {}
+        D._load = {}
+        D.style_sent = nil
+        D._style_gave_up = false
+        D._style_told = false
+        for _, side in ipairs({ "red", "blue" }) do
+            local key = selection[side]
+            local lists = (DeckBuild and DeckBuild.lists_for) and DeckBuild.lists_for(key) or nil
+            D.sides[side] = {
+                seeker = key,
+                lists = lists,
+                -- (U18) the Seeker picked on the Seeker panel: a custom deck of another Seeker switches the half, a
+                -- pick of another icon afterwards brings this one back
+                picked = { seeker = key, lists = lists },
+                role = D.role_of(side),
+                choice = "official",
+                style = "official",
+                ready = false,
+                url = "",
+                status = nil,
+            }
+        end
+        D.stage = "choose"
+        D._set("engineDecksTitle", "text", "DECKS")
+        D._set("engineDecksLoad", "active", "false")
+        D._set("engineDecksStartBtn", "active", "false")
+        D._set("engineDecksStartNote", "active", "false")
+        D._set("engineDecksHalves", "active", "true")
+        for _, side in ipairs({ "red", "blue" }) do
+            D.paint_side(side)
+        end
+        D._set(D.PANEL_ID, "active", "true")
+        if D.all_ready() then
+            D.confirm()
+        end
+        return true
+    end
+
+    ---Any choice changed: the half is not ready any more.
+    function D._changed(side)
+        local s = D.sides[side]
+        s.ready = false
+        s.status = nil
+        -- a bot / agent half's change un-readies the human who set it (only that half's footer changes: U27)
+        if s.role ~= "human" then
+            local o = D.sides[D.OTHER[side]]
+            if o and o.role == "human" then
+                o.ready = false
+                o.status = nil
+                D._paint_footer(D.OTHER[side])
+            end
+        end
+        D.paint_side(side)
+    end
+
+    ---Put a half on a Seeker (the picked one, or a custom deck's): its name, portrait and lists follow.
+    function D._put_seeker(s, key, lists)
+        s.seeker = key
+        s.lists = lists
+    end
+
+    ---Pick an icon by its key (official | mstats | custom | style_official | style_strategist | style_mstats). No
+    ---colour check (the click handler makes it). An unavailable icon changes nothing.
+    ---S351 fix round (U18): Official or Malediction Stats after a custom deck switched the Seeker brings the picked
+    ---Seeker back (and says so); Custom again brings the custom deck's Seeker back.
+    ---@return boolean changed
+    function D.choose(side, key)
+        local s = D.sides[side]
+        if not D._fresh() or not s then
+            return false
+        end
+        local allowed = false
+        for _, k in ipairs(D.ROLE_ICONS[s.role]) do
+            if k == key then
+                allowed = true
+            end
+        end
+        if not allowed or not D.icon_available(s, key) then
+            return false
+        end
+        local back = nil
+        if s.role ~= "agent" and s.picked and key ~= "custom" and s.seeker ~= s.picked.seeker then
+            back = s.picked
+        end
+        local to_custom = nil
+        if key == "custom" and s.custom and s.custom.seeker and s.custom.seeker ~= s.seeker then
+            to_custom = s.custom
+        end
+        if s.role == "agent" then
+            s.style = D.STYLE_OF[key]
+        elseif key == "mstats" then
+            s.choice = "community"
+        else
+            s.choice = key
+        end
+        if back then
+            D._put_seeker(s, back.seeker, back.lists)
+        elseif to_custom then
+            D._put_seeker(s, to_custom.seeker, to_custom.lists)
+        end
+        D._changed(side)
+        if back then
+            D.say_status(side, "Seeker back to " .. D.seeker_name(back.seeker))
+        elseif to_custom then
+            D.say_status(side, "Custom deck: Seeker switched to " .. D.seeker_name(to_custom.seeker))
+        end
+        return true
+    end
+
+    ---An icon click: slot n of a half, by colour.
+    function D.click_icon(side, n, color)
+        if not D._fresh() then
+            return false
+        end
+        local s = D.sides[side]
+        if not s or not D.can_click(side, color) then
+            return false
+        end
+        local key = D.ROLE_ICONS[s.role][n]
+        if not key then
+            return false
+        end
+        return D.choose(side, key)
+    end
+
+    ---The link typed into a half's custom row.
+    function D.set_url(side, value, color)
+        D._fresh()
+        local s = D.sides[side]
+        if s and D.can_click(side, color) then
+            s.url = tostring(value or "")
+        end
+    end
+
+    ---A half's status line (s.status overrides the default until the next change).
+    function D.say_status(side, text)
+        local s = D.sides[side]
+        if not s then
+            return
+        end
+        s.status = text
+        D._set("engineDecksStatus_" .. D.CAPS[side], "text", D.plain(text))
+    end
+
+    ---LOAD: fetch the deck builder's JSON for a half's link. S351 fix round (U23): each LOAD is its own request
+    ---(a slower reply to an earlier LOAD changes nothing), and one with no reply in D.FETCH_TIMEOUT_S says so.
+    ---@return boolean asked
+    function D.load_url(side, color, url)
+        if not D._fresh() then
+            return false
+        end
+        local s = D.sides[side]
+        if not s or s.role ~= "human" or not D.can_click(side, color) then
+            return false
+        end
+        if url ~= nil then
+            s.url = tostring(url)
+        end
+        if not (DeckBuild and DeckBuild.fetch_import) then
+            return false
+        end
+        D.say_status(side, "Reading the deck...")
+        D._load = D._load or {}
+        local token = { side = s, owner = color }
+        D._load[side] = token
+        local function current()
+            return D._load[side] == token and D.sides[side] == s and D.stage == "choose"
+        end
+        local ok = DeckBuild.fetch_import(s.url, function(res, why)
+            -- a reply after another LOAD, after the screen moved on (or a new game) changes nothing
+            if not current() then
+                return
+            end
+            D._load[side] = nil
+            D.apply_import(side, res, why)
+        end)
+        if ok == true and D._load[side] == token then
+            local wait = rawget(_G, "Wait")
+            if wait and wait.condition then
+                wait.condition(
+                    function() end,
+                    function()
+                        return D._load[side] ~= token
+                    end,
+                    D.FETCH_TIMEOUT_S,
+                    function()
+                        if current() then
+                            D._load[side] = nil
+                            D.say_status(
+                                side,
+                                "The deck could not be read: the deck builder did not answer in "
+                                    .. D.FETCH_TIMEOUT_S
+                                    .. " s. Press LOAD to try again."
+                            )
+                        end
+                    end
+                )
+            end
+        end
+        return ok == true
+    end
+
+    ---Say why an import was refused. Online the reason names cards of a private deck (U19): the status line, which
+    ---every colour sees, says only that it was refused, and the reason goes to the half's own colour in chat.
+    function D._say_refusal(side, refusal)
+        if State and State.hot_seat == false then
+            local owner = D.color_of(side)
+            D.say_status(side, "Custom deck refused: the reason is in " .. owner .. "'s chat.")
+            local tell = (rawget(_G, "Bridge") and Bridge.tell) or nil
+            if tell then
+                pcall(tell, owner, "[Decks] " .. D.plain(refusal, 400), { r = 1, g = 0.7, b = 0.4 })
+            end
+            return
+        end
+        D.say_status(side, refusal)
+    end
+
+    ---Use an imported deck (DeckBuild.parse_import's result) for a half, or say why not.
+    ---@return boolean used
+    function D.apply_import(side, res, why)
+        local s = D.sides[side]
+        if not s then
+            return false
+        end
+        local refusal = D.import_refusal(res, why)
+        if refusal then
+            D._say_refusal(side, refusal)
+            return false
+        end
+        local switched = res.seeker_key ~= s.seeker
+        local lists = s.lists
+        if switched then
+            lists = DeckBuild.lists_for(res.seeker_key)
+            D._put_seeker(s, res.seeker_key, lists)
+        end
+        s.custom = {
+            cards = DeckBuild.copy_cards(res.cards),
+            faces = res.faces or {},
+            name = "Custom",
+            seeker = res.seeker_key,
+            lists = lists,
+        }
+        s.choice = "custom"
+        D._changed(side)
+        D.say_status(
+            side,
+            "Custom deck loaded: "
+                .. DeckBuild.total(res.cards)
+                .. " cards"
+                .. (
+                    (res.seeker_key ~= (s.picked and s.picked.seeker))
+                        and (". Seeker switched to " .. D.seeker_name(res.seeker_key))
+                    or ""
+                )
+        )
+        return true
+    end
+
+    ---READY / UNDO READY of a human half.
+    function D.click_ready(side, color)
+        if not D._fresh() then
+            return false
+        end
+        local s = D.sides[side]
+        if not s or s.role ~= "human" or not D.can_click(side, color) then
+            return false
+        end
+        if s.choice == "custom" and not s.custom then
+            D.say_status(side, "Load a custom deck first, or pick another icon.")
+            return false
+        end
+        s.ready = not s.ready
+        s.status = nil
+        D._paint_footer(side)
+        if D.all_ready() then
+            D.confirm()
+        end
+        return true
+    end
+
+    ---Every human half is ready (true when there is no human half).
+    function D.all_ready()
+        for _, side in ipairs({ "red", "blue" }) do
+            local s = D.sides[side]
+            if s and s.role == "human" and not s.ready then
+                return false
+            end
+        end
+        return true
+    end
+
+    ---The programmatic driver (onConfirmDecks): every human half Ready with its current choice; the decks are
+    ---confirmed. A custom pick with no deck loaded falls back to Official.
+    ---@return boolean confirmed
+    function D.confirm_all()
+        if not D._fresh() then
+            return false
+        end
+        for _, side in ipairs({ "red", "blue" }) do
+            local s = D.sides[side]
+            if s and s.role == "human" then
+                -- (a custom pick with no deck loaded plays Official: D.choice_of)
+                s.ready = true
+            end
+        end
+        return D.confirm()
+    end
+
+    ---Every half is set: tell the Hard connector its style, then Setup.confirm_decks; the panel goes to loading.
+    ---Only an AGENT half posts a style (an Easy / Normal bot half has none to post). The hook's answer is kept
+    ---(D.style_sent): false means the style did not go out (U8).
+    ---@return boolean confirmed
+    function D.confirm()
+        if D.stage ~= "choose" then
+            return false
+        end
+        local choices = { red = D.choice_of("red"), blue = D.choice_of("blue") }
+        D.style_sent = nil
+        D._style_gave_up = false
+        for _, side in ipairs({ "red", "blue" }) do
+            local s = D.sides[side]
+            local c = choices[side]
+            if s and s.role == "agent" and AgentLink and AgentLink.on_hard_style_ready then
+                local called, sent =
+                    pcall(AgentLink.on_hard_style_ready, c.style, c.seeker, { kind = c.kind, name = c.name })
+                D.style_sent = called and sent ~= false
+            end
+        end
+        D.stage = "loading"
+        D.show_loading(choices.red and choices.red.seeker, choices.blue and choices.blue.seeker)
+        local ok, why = true, nil
+        if Setup and Setup.confirm_decks then
+            local called, r1, r2 = pcall(Setup.confirm_decks, choices)
+            if not called then
+                ok, why = false, r1
+            else
+                ok, why = r1, r2
+            end
+        end
+        if ok == false then
+            D.stage = "choose"
+            D._set("engineDecksLoad", "active", "false")
+            D._set("engineDecksHalves", "active", "true")
+            D._set("engineDecksTitle", "text", "DECKS")
+            for _, side in ipairs({ "red", "blue" }) do
+                local s = D.sides[side]
+                if s then
+                    s.ready = false
+                    s.status = "The decks could not be set up: " .. tostring(why)
+                    D.paint_side(side)
+                end
+            end
+            return false
+        end
+        return true
+    end
+
+    -- =================================================================
+    -- Loading and Start
+    -- =================================================================
+
+    ---The panel's loading state: "<Seeker> vs <Seeker>", the bar at 0, Start hidden.
+    function D.show_loading(red_key, blue_key)
+        D._hide_big()
+        D._set("engineDecksHalves", "active", "false")
+        D._set("engineDecksTitle", "text", D.short_upper(red_key or "?") .. "  vs  " .. D.short_upper(blue_key or "?"))
+        D._set("engineDecksLoadBar", "percentage", "0")
+        D._set("engineDecksLoadHint", "text", "Unpacking the decks...")
+        D._set("engineDecksStartBtn", "active", "false")
+        D._set("engineDecksStartNote", "active", "false")
+        D._set("engineDecksLoad", "active", "true")
+        D._set(D.PANEL_ID, "active", "true")
+    end
+
+    ---Where the Hard opponent's style stands (U8): "none" (no agent seat, or nothing to wait for), "pending" (the
+    ---connector has not answered /setup yet), "ok", or "failed". Reads AgentLink.setup_settled() when it exists
+    ---(the connector group's side); without it, a hook that answered false reads "failed".
+    ---@return string state
+    ---@return string|nil why
+    function D.style_state()
+        local agent = State and State.is_remote and (State.is_remote("player1") or State.is_remote("player2"))
+        if not agent then
+            return "none"
+        end
+        local link = rawget(_G, "AgentLink")
+        if type(link) == "table" and link.setup_settled then
+            local ok, st, why = pcall(link.setup_settled)
+            if ok and (st == "pending" or st == "ok" or st == "failed" or st == "none") then
+                return st, why
+            end
+        end
+        if D.style_sent == false then
+            return "failed", "the style was not sent"
+        end
+        return "none"
+    end
+
+    ---Is Start held for the connector's answer on the style?
+    function D.style_holds_start()
+        return D.style_state() == "pending" and not D._style_gave_up
+    end
+
+    ---Wait (once) for the style to settle, then show Start again; past D.STYLE_WAIT_S Start is offered anyway.
+    function D._wait_style()
+        if D._style_waiting then
+            return
+        end
+        local wait = rawget(_G, "Wait")
+        if not (wait and wait.condition) then
+            D._style_gave_up = true
+            return
+        end
+        D._style_waiting = true
+        -- (N3) the wait is also the HUD's Start prompt's, after the failsafe took the panel down (stage nil)
+        local on_hud = D.stage ~= "start"
+        wait.condition(
+            function()
+                D._style_waiting = false
+                if not D.show_start() then
+                    D._reshow_hud_start()
+                end
+            end,
+            function()
+                if on_hud then
+                    return D.style_state() ~= "pending"
+                end
+                return D.stage ~= "start" or D.style_state() ~= "pending"
+            end,
+            D.STYLE_WAIT_S,
+            function()
+                D._style_waiting = false
+                D._style_gave_up = true
+                if not D.show_start() then
+                    D._reshow_hud_start()
+                end
+            end
+        )
+    end
+
+    ---N3: paint the HUD's Start prompt again (the setup_ready still up, the Decks panel gone): the style wait ended.
+    function D._reshow_hud_start()
+        local d = State and State.pending_decision
+        local ui = rawget(_G, "UI_Decision")
+        if d and d.type == "setup_ready" and type(ui) == "table" and ui.show then
+            pcall(ui.show, d)
+        end
+    end
+
+    ---Loading is complete (the setup_ready decision is up): the bar full and the big START THE GAME button. Against
+    ---the Hard opponent Start waits until the connector has taken its style (Phases.start_game reads the plan
+    ---switch its reply sets); if it never answers, Start comes anyway with a line that says so.
+    ---@return boolean shown false when the panel is not loading (a late call after a timeout, a new game)
+    function D.show_start()
+        if D.stage ~= "loading" and D.stage ~= "start" then
+            return false
+        end
+        D.stage = "start"
+        D._set("engineDecksLoadBar", "percentage", "100")
+        if D.style_holds_start() then
+            D._set("engineDecksLoadHint", "text", "The table is ready. Waiting for the connector to take the style...")
+            D._set("engineDecksStartBtn", "active", "false")
+            D._set("engineDecksStartNote", "active", "false")
+            D._wait_style()
+            if not D._style_gave_up then
+                return true
+            end
+        end
+        local hint = "The table is ready."
+        local link = rawget(_G, "AgentLink")
+        if type(link) == "table" and link.planning_wanted and link.planning_wanted() then
+            hint = "The table is ready. After Start the agent prepares its game plan."
+        end
+        local st, why = D.style_state()
+        if st == "failed" or st == "pending" then
+            hint = "The connector did not take the opponent's style: the agent plays as the connector was started."
+            if not D._style_told then
+                D._style_told = true
+                D._say(
+                    "[Decks] The opponent's style did not reach the connector"
+                        .. (why and (": " .. D.plain(why, 120)) or "")
+                        .. "."
+                )
+            end
+        end
+        D._set("engineDecksLoadHint", "text", hint)
+        D._set("engineDecksStartBtn", "active", "true")
+        D._set("engineDecksStartNote", "active", "true")
+        return true
+    end
+
+    ---After a reload between Ready and Start: the panel comes back at its Start state (main.lua's restore).
+    function D.reopen_at_start()
+        local p = State and State.players or {}
+        local r = p.player1 and p.player1.deck_source
+        local b = p.player2 and p.player2.deck_source
+        D._forget()
+        D.sides = {}
+        D.stage = "loading"
+        D.show_loading(r and r.seeker, b and b.seeker)
+        return D.show_start()
+    end
+
+    ---What the failsafe says beside lua/loading.lua's own line: where the way on is (U26). N2: the ONE line of the
+    ---Decks failsafe -- Setup._decks_load_timed_out raises Start the Game on the HUD right after this, so the line says
+    ---Start is there now (Setup prints its own line only when there is no Decks screen).
+    D.TIMEOUT_WAY_ON = "[Decks] A deck took too long to set up. Check that each player's deck and models are on the"
+        .. " table, then press Start the Game on the HUD. If the game does not go on, PLAY AGAIN goes back to the menu."
+
+    ---The loading session ran out of time (lua/loading.lua's failsafe). Loading that did finish (setup_ready is up)
+    ---shows Start as usual. Else the screen is unlocked as the old overlay did -- the panel goes and the board
+    ---shows -- and chat says where the way on is: a late setup_ready then shows the HUD's Start the Game prompt
+    ---(lua/ui.lua _show_setup_ready), and PLAY AGAIN is on screen.
+    function D.on_load_timeout()
+        local d = State and State.pending_decision
+        if d and d.type == "setup_ready" and D.show_start() then
+            return
+        end
+        if Setup and Setup.reveal_board then
+            pcall(Setup.reveal_board)
+        else
+            D.close()
+        end
+        D._say(D.TIMEOUT_WAY_ON)
+    end
+
+    ---START THE GAME: answers the setup_ready decision; its callback reveals the board and starts. Either PLAYER may
+    ---start: online a colour that is neither seat's (a spectator) is refused (U17); a scripted call (no colour)
+    ---always may. Held while the connector has not taken the Hard style (U8).
+    ---@return boolean started
+    function D.click_start(color)
+        local d = State and State.pending_decision
+        if not d or d.type ~= "setup_ready" then
+            return false
+        end
+        if color ~= nil and State.hot_seat == false and color ~= D.color_of("red") and color ~= D.color_of("blue") then
+            return false
+        end
+        if D.style_holds_start() then
+            return false
+        end
+        if UI_Decision and UI_Decision.resolve then
+            UI_Decision.resolve("start_game")
+        else
+            State.resolve_decision("start_game")
+        end
+        return true
+    end
+
+    ---Take the panel down (Start, a new game).
+    function D.close()
+        D._hide_big()
+        D.stage = nil
+        D._set(D.PANEL_ID, "active", "false")
+    end
+
+    ---A new game (Setup.reset_logical_state): forget the halves, take the panel down.
+    function D.reset()
+        D.sides = {}
+        D._load = {}
+        D.style_sent = nil
+        D._style_gave_up = false
+        D._style_told = false
+        D.close()
+        D._forget()
+    end
+
+    -- =================================================================
+    -- The enlarged card
+    -- =================================================================
+
+    function D._hide_big()
+        for viewer in pairs(D.big_shown or {}) do
+            D._set("engineDecksBig_" .. viewer, "active", "false")
+        end
+        D.big_shown = {}
+    end
+
+    ---The enlarge panel a colour's hover uses: "All" in hot seat, the colour's own online (nil for a spectator).
+    function D.viewer_of(color)
+        if State == nil or State.hot_seat ~= false then
+            return "All"
+        end
+        if color == "Red" or color == "Blue" then
+            return color
+        end
+        return nil
+    end
+
+    ---The pointer entered or left a wall card. id: "engineDecksCard_<Cap>_<i>".
+    function D.hover(side, id, entered, color)
+        local s = D.sides[side]
+        local viewer = D.viewer_of(color)
+        if not viewer then
+            return false
+        end
+        local big = "engineDecksBig_" .. viewer
+        local i = tonumber(tostring(id or ""):match("^engineDecksCard_%a+_(%d+)$"))
+        local e = s and i and s.entries and s.entries[i]
+        if not entered or not e or not e.face or D.stage ~= "choose" then
+            if D.big_shown[viewer] then
+                D._set(big, "active", "false")
+                D.big_shown[viewer] = nil
+            end
+            return false
+        end
+        -- over the OTHER half, so the wall under the pointer stays in view
+        local x = D.HALF_X[D.OTHER[side]] + math.floor((D.HALF_W - D.BIG_W - 6) / 2)
+        D.show_big_card("engineDecks", viewer, e.face, D.BIG_W, D.BIG_H, string.format("%d -%d", x, D.HALF_Y + 150))
+        D.big_shown[viewer] = true
+        return true
+    end
+end
+
+-- =================================================================
+-- XmlUI handlers (TTS calls an onClick as (player, value, id))
+-- =================================================================
+
+for _, side in ipairs({ "red", "blue" }) do
+    local cap = DecksUI.CAPS[side]
+    for n = 1, 3 do
+        _G["onDecksIcon_" .. cap .. "_" .. n] = function(player)
+            DecksUI.click_icon(side, n, player and player.color or nil)
+        end
+    end
+    _G["onDecksCardHover_" .. cap] = function(player, _, id)
+        DecksUI.hover(side, id, true, player and player.color or nil)
+    end
+    _G["onDecksCardHoverEnd_" .. cap] = function(player, _, id)
+        DecksUI.hover(side, id, false, player and player.color or nil)
+    end
+    _G["onDecksUrl_" .. cap] = function(player, value)
+        DecksUI.set_url(side, value, player and player.color or nil)
+    end
+    _G["onDecksLoadUrl_" .. cap] = function(player)
+        DecksUI.load_url(side, player and player.color or nil)
+    end
+end
+
+function onDecksReadyRed(player)
+    DecksUI.click_ready("red", player and player.color or nil)
+end
+
+function onDecksReadyBlue(player)
+    DecksUI.click_ready("blue", player and player.color or nil)
+end
+
+function onDecksStart(player)
+    DecksUI.click_start(player and player.color or nil)
+end
+
+---The programmatic driver for test drivers and the bot harness: every human half Ready with its current choice.
+function onConfirmDecks()
+    return DecksUI.confirm_all()
+end

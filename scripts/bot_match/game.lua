@@ -67,6 +67,12 @@ Game.MODULES = {
     "terrain",
     "placement",
     "data.card_spawn_db",
+    -- S353 fix round (U32): the deck lists and the deck builder, for the ONE deck rule (DeckBuild.check, which
+    -- Game.check_deck_list uses). The Decks screen itself (decks_ui, analyser_ui) is NOT loaded, on purpose: the
+    -- harness seeds each seat's deck directly (seed_seat; a list through Game.set_seat_decks) and never runs
+    -- the unpack the screen chooses for, so Setup keeps its old path headless (decks_screen_wanted needs DecksUI).
+    "data.deck_lists",
+    "deck_build",
     "debug_spawn",
     "debug_overlay",
     "hud_compat",
@@ -383,9 +389,7 @@ end
 -- terrain), copies by rank (basic 3, elite 2, unique 1). The faction rule is not checked: the card data records one
 -- faction per card and none of a Seeker's second sigil.
 -- ---------------------------------------------------------------------------------------------------------------
-Game.DECK_SIZE_MIN, Game.DECK_SIZE_MAX = 30, 50
-Game.DECK_COPY_LIMIT = { basic = 3, elite = 2, unique = 1 }
-Game.DECK_CARD_TYPES = { unit = true, channel = true, swift = true, attachment = true }
+-- (the rule itself is DeckBuild.check, lua/deck_build.lua: one copy of it for the mod and the harness)
 -- the lists the next game seeds ({ player1 = list|nil, player2 = list|nil }; Game.set_seat_decks); nil: box decks
 Game.SEAT_DECKS = nil
 -- the seats whose list the opponent's view must not take for the box's (Game.hide_custom_lists)
@@ -411,40 +415,7 @@ function Game.check_deck_list(list)
     if type(list) ~= "table" or type(list.cards) ~= "table" then
         return false, "a deck list needs its cards: { name, cards = { [card name] = copies } }"
     end
-    local bad, total = {}, 0
-    for _, name in ipairs(sorted_keys(list.cards)) do
-        local n = list.cards[name]
-        local cd = type(name) == "string" and CARD_DB[name] or nil
-        if type(n) ~= "number" or n < 1 or n % 1 ~= 0 then
-            bad[#bad + 1] = tostring(name) .. ": copies must be a whole number of 1 or more, not " .. tostring(n)
-        elseif not cd then
-            bad[#bad + 1] = "unknown card " .. string.format("%q", tostring(name)) .. " (not in the card data)"
-        elseif not Game.DECK_CARD_TYPES[cd.card_type] then
-            bad[#bad + 1] = name .. " is a " .. tostring(cd.card_type) .. " card, not a deck card"
-        else
-            local cap = Game.DECK_COPY_LIMIT[cd.rank]
-            if not cap then
-                bad[#bad + 1] = name .. " has no rank the copy limits know (" .. tostring(cd.rank) .. ")"
-            elseif n > cap then
-                bad[#bad + 1] = name .. ": " .. n .. " copies, a " .. cd.rank .. " card allows " .. cap
-            end
-        end
-        if type(n) == "number" then
-            total = total + n
-        end
-    end
-    if total < Game.DECK_SIZE_MIN or total > Game.DECK_SIZE_MAX then
-        bad[#bad + 1] = "the list holds "
-            .. total
-            .. " cards; a deck holds "
-            .. Game.DECK_SIZE_MIN
-            .. " to "
-            .. Game.DECK_SIZE_MAX
-    end
-    if #bad > 0 then
-        return false, table.concat(bad, "; ")
-    end
-    return true, nil
+    return DeckBuild.check(list.cards)
 end
 
 ---A seat's deck from a deck list, in Game.resolve_deck's shape: the list's cards (copies expanded, by name: the

@@ -2,7 +2,8 @@
 -- tasks 3 and 9): the mod's side of the connection to the agent bridge (scripts/agent_bridge/http_adapter.py).
 --
 -- TTS can only make OUTBOUND HTTP calls (WebRequest, asynchronous, a callback), so the MOD is the client and the
--- bridge the server, on 127.0.0.1 only (no host field anywhere). All WebRequest use of the engine is in this module.
+-- bridge the server, on 127.0.0.1 only (no host field anywhere). Every WebRequest of the engine is in this module but
+-- one: DeckBuild.fetch_import (lua/deck_build.lua) reads a deck from the official deck builder for the Decks screen.
 -- Two lanes, each with at most one request in flight:
 --   * the POLL lane: POST /poll, held by the bridge up to 20 s; it returns the agent's answer, a query, nothing new
 --     (idle, with the seconds since the agent's last call) or a bye. The next poll is issued from the previous
@@ -94,6 +95,15 @@ do
     AL.STALL_PUMPS = 40
     ---Fix round: network failures a /bye is retried before the link is dropped anyway.
     AL.BYE_TRIES = 5
+    ---U7: posts of the opponent style (/setup) tried quickly before the Decks screen is told it failed (each
+    ---SETUP_RETRY_S apart; a post with no answer after SETUP_TIMEOUT_S counts as failed); after that one post every
+    ---SETUP_SLOW_S until the connector answers. Every later hello of the game sends it again.
+    AL.SETUP_TRIES = 4
+    AL.SETUP_RETRY_S = 3
+    AL.SETUP_TIMEOUT_S = 6
+    AL.SETUP_SLOW_S = 20
+    ---U7: the serial of the last /setup post (never reset: a late reply of any earlier post is dropped)
+    AL.setup_serial = 0
     ---Fix round: refusals of a /decision (4xx) re-sent before the link reads lost; /hello 409s retried.
     AL.DECISION_REFUSALS = 3
     AL.HELLO_CONFLICTS = 3
@@ -131,7 +141,7 @@ do
     ---The link's state and counters. Public, plain data, never the token.
     function AL._reset_fields()
         AL.state = "off" -- off | unpaired | pairing | paired | lost
-        AL.purpose = nil -- "start" (the menu's Hard button) | "reload" (a reloaded agent game)
+        AL.purpose = nil -- "start" (the menu's Hard button) | "analysis" (the menu's Deck Analyser) | "reload"
         AL.player_color = nil -- the colour that clicked Hard (a string; the Player is re-fetched)
         AL.game_id = nil
         AL.typed = ""
@@ -156,6 +166,17 @@ do
         -- (2026-12-23) the connector's game plan switch, as its hello said (`game_plan`): on, the game opens with the
         -- planning step (AL.begin_planning); an older connector says nothing and counts as off
         AL.plan_on = false
+        -- U7 (2026-12-28): the opponent style wanted for this game ({ game_id, style, seeker, deck }; AL.send_setup),
+        -- where its /setup stands (AL.setup_settled: "none" | "pending" | "ok" | "failed", and why), the posts of
+        -- the current round of tries and the one in flight (its serial; a reply of an older post is not this one's)
+        AL.setup_want = nil
+        AL.setup_state = "none"
+        AL.setup_why = nil
+        AL.setup_tries = 0
+        AL.setup_inflight = nil
+        -- (owner, 2026-12-28) a menu start on a link kept from the analyser or an earlier game: its first hello may
+        -- find no connector (AL._hello then opens the pairing panel)
+        AL._reused = false
         AL.panel_open = false
         AL.hello_busy = false
         AL.ages = {}
@@ -2662,8 +2683,32 @@ do
         return nil
     end
 
-    ---Paired: arm the seat (the menu's start) or re-attach to it (a reload), then say hello.
+    ---S353, the menu's Deck Analyser: paired, the analyser opens. No game is started, no seat is armed, no hello is
+    ---sent and the pump does not run (the analyser has no connector route yet); the token is kept, so the card
+    ---opens the analyser without the panel for the rest of the session (AnalyserUI.start reads AL.paired()).
+    function AL._on_paired_analysis()
+        AL.close_panel()
+        -- the analyser takes the landing menu's place; its Back brings the menu back
+        AL._landing_hidden = false
+        local refusal = AL._start_refusal()
+        if refusal then
+            AL._say("[Agent] another game was started from the menu meanwhile: the Deck Analyser was not opened.")
+            return
+        end
+        AL._say("[Agent] paired: the Deck Analyser opens.")
+        local A = rawget(_G, "AnalyserUI")
+        if A and A.open then
+            pcall(A.open, AL.player_color)
+        end
+    end
+
+    ---Paired: arm the seat (the menu's start) or re-attach to it (a reload), then say hello. The menu's Deck
+    ---Analyser (S353) only opens the analyser.
     function AL._on_paired()
+        if AL.purpose == "analysis" then
+            AL._on_paired_analysis()
+            return
+        end
         if AL.purpose == "start" then
             local refusal = AL._start_refusal()
             if refusal then
@@ -2772,6 +2817,16 @@ do
                     AL.disarm()
                     return
                 end
+                if AL._reused and status == 0 then
+                    -- (owner, 2026-12-28) the link kept from the analyser or an earlier game finds no connector: the
+                    -- pairing panel, as a fresh pairing would have said
+                    AL._reused = false
+                    AL._token_refused(
+                        "no agent bridge answers on this computer: start it in your chat app, then type the code it "
+                            .. "shows"
+                    )
+                    return
+                end
                 AL._fail()
                 AL._later("hello_backoff", backoff(), AL._hello)
                 return
@@ -2779,6 +2834,7 @@ do
             AL._ok()
             AL.conflicts = 0
             AL.hello_done = true
+            AL._reused = false
             -- (live_setup_g1) a new link: the bridge's answers on it are numbered past anything received before
             AL.got_seq = 0
             -- (round 6, REVIEW6A I-E) a hello that does not resume the bridge's game starts a new game's timers: a
@@ -2872,12 +2928,243 @@ do
             AL._poll()
             AL._pump_posts()
             AL._schedule()
+            -- U7 / U22: the opponent style of this game, posted again on every hello of it
+            AL._setup_after_hello()
             if parked then
                 -- (REVIEW3B m1) the item is sent again after the hello (its rows are not there yet): the parked
                 -- answer is told back unanswered, never delivered into a refusal counted against the agent
                 AL._drop_parked(parked, "the game reconnected before your answer was used: read the decision again")
             end
         end)
+    end
+
+    ---S3 (the Decks screen; docs/dev/agent_bridge.md "The opponent style"): the style the player picked for the
+    ---Hard opponent ("official" | "strategist" | "mstats"), its Seeker key and the deck its half built
+    ---({ kind, name }), posted to the connector's /setup for THIS game (AL.game_id). U7 (2026-12-28): it is kept as
+    ---the style wanted for the game and posted until the connector answers: now when the link's hello is done, else
+    ---after the next hello; a failed post (no answer within AL.SETUP_TIMEOUT_S, status 0, 409, 5xx) is tried again
+    ---AL.SETUP_TRIES times AL.SETUP_RETRY_S apart, then reported failed (AL.setup_settled; one chat line) and tried
+    ---every AL.SETUP_SLOW_S; every later hello of the game sends it again (a re-pairing, a reload, a restarted
+    ---connector). A later call for the same game replaces the style wanted. Returns false only when there is no
+    ---agent game to send it for (nothing kept).
+    ---The reply's `game_plan` sets AL.plan_on as the hello's does (the planning step opens the game when it is on); a
+    ---refused style (400) plays the style the reply names. An older connector (404): the defaults stay, with at most
+    ---one chat line for the game (a style other than official only). Never throws.
+    ---@param style string
+    ---@param seeker_key string|nil
+    ---@param deck table|nil
+    ---@return boolean kept
+    function AL.send_setup(style, seeker_key, deck)
+        if AL.state == "off" or type(AL.game_id) ~= "string" then
+            return false
+        end
+        local want = { game_id = AL.game_id, style = tostring(style or ""):sub(1, 40) }
+        if type(seeker_key) == "string" then
+            want.seeker = seeker_key:sub(1, 60)
+        end
+        if type(deck) == "table" then
+            want.deck = { kind = tostring(deck.kind or ""):sub(1, 40), name = tostring(deck.name or ""):sub(1, 120) }
+        end
+        AL.setup_want = want
+        AL.setup_state, AL.setup_why = "pending", nil
+        AL.setup_tries = 0
+        AL._post_setup()
+        return true
+    end
+
+    ---U7: where the opponent style of THIS game stands (the Decks screen holds Start while "pending";
+    ---lua/decks_ui.lua D.style_state): "none" (no style wanted for this game), "pending" (wanted, no final answer
+    ---yet: waiting for the hello, in flight, or between quick retries), "ok" (the connector took it: 200, or 400 with
+    ---the style it plays instead; an older connector given "official"), "failed" (the quick retries spent, the
+    ---connector does not know styles (404), or it no longer knows this table (401)); and for "failed" a short line
+    ---why. Never throws.
+    ---@return string state
+    ---@return string|nil why
+    function AL.setup_settled()
+        local w = AL.setup_want
+        if type(w) ~= "table" or w.game_id ~= AL.game_id or AL.game_id == nil then
+            return "none", nil
+        end
+        return AL.setup_state or "pending", AL.setup_why
+    end
+
+    ---U7: the final answer (or the give-up) of the style's post: kept, and the Decks screen repainted at its Start
+    ---(it polls too; this is only quicker).
+    ---@param st string
+    ---@param why string|nil
+    function AL._setup_settle(st, why)
+        local was = AL.setup_state
+        AL.setup_state, AL.setup_why = st, why
+        if was == "pending" and st ~= "pending" then
+            local D = rawget(_G, "DecksUI")
+            if type(D) == "table" and D.stage == "start" and D.show_start then
+                pcall(D.show_start)
+            end
+        end
+    end
+
+    ---U7: post the style wanted for this game once (nothing while no hello is done: the hello sends it). A reply
+    ---of an older post (AL.setup_serial) is not this one's.
+    ---@return boolean posted
+    function AL._post_setup()
+        local w = AL.setup_want
+        if type(w) ~= "table" or w.game_id ~= AL.game_id or AL.game_id == nil then
+            return false
+        end
+        if not (AL.paired() and AL.hello_done) then
+            return false
+        end
+        AL.setup_serial = AL.setup_serial + 1
+        local ser = AL.setup_serial
+        AL.setup_inflight = ser
+        AL.setup_tries = AL.setup_tries + 1
+        local body = { game_id = w.game_id, style = w.style }
+        if w.seeker then
+            body.seeker = w.seeker
+        end
+        if w.deck then
+            body.deck = { kind = w.deck.kind, name = w.deck.name }
+        end
+        local gid = w.game_id
+        -- a post the request never answers (TTS can hold a callback) counts as failed after AL.SETUP_TIMEOUT_S
+        AL._later("setup_timeout", AL.SETUP_TIMEOUT_S, function()
+            if AL.setup_inflight == ser then
+                AL.setup_inflight = nil
+                AL._setup_retry("no answer")
+            end
+        end)
+        -- (a reply of a link dropped or paired again meanwhile never comes: AL._request's generation)
+        AL._request("/setup", body, function(status, r)
+            if ser ~= AL.setup_serial or AL.setup_inflight ~= ser then
+                return
+            end
+            AL.setup_inflight = nil
+            if (status == 200 or status == 400) and type(r) == "table" and type(r.style) == "string" then
+                AL.plan_on = r.game_plan == true
+                if status == 400 then
+                    AL._say(
+                        "[Agent] The connector does not know the opponent style "
+                            .. body.style:sub(1, 20)
+                            .. ": the agent plays the "
+                            .. r.style:sub(1, 20)
+                            .. " style."
+                    )
+                elseif AL.setup_state == "failed" then
+                    AL._say("[Agent] The connector took the opponent style now.")
+                end
+                AL._setup_settle("ok", nil)
+                return
+            end
+            if status == 404 then
+                -- an older connector: it never will; the defaults stay
+                if body.style ~= "official" and AL.setup_said ~= gid then
+                    AL.setup_said = gid
+                    AL._say(
+                        "[Agent] This connector does not know the opponent styles: the agent plays as the connector "
+                            .. "was started. Update the connector to choose its style."
+                    )
+                end
+                if body.style == "official" then
+                    AL._setup_settle("ok", nil)
+                else
+                    AL._setup_settle("failed", "this connector does not know the opponent styles")
+                end
+                return
+            end
+            if status == 401 then
+                -- the connector no longer knows this table: the pairing panel; the next hello sends the style again
+                AL._setup_settle("failed", "the connector no longer knows this table: pair again")
+                AL._token_refused()
+                return
+            end
+            AL._setup_retry(tostring(status))
+        end)
+        return true
+    end
+
+    ---U7: a failed post of the style: tried again AL.SETUP_RETRY_S later while the quick tries last; then "failed"
+    ---(one chat line) and one try every AL.SETUP_SLOW_S.
+    ---@param why string
+    function AL._setup_retry(why)
+        local w = AL.setup_want
+        if type(w) ~= "table" or w.game_id ~= AL.game_id then
+            return
+        end
+        if AL.setup_tries < AL.SETUP_TRIES then
+            AL._later("setup_retry", AL.SETUP_RETRY_S, AL._post_setup)
+            return
+        end
+        if AL.setup_state ~= "failed" then
+            AL._setup_settle("failed", "the connector did not answer (" .. tostring(why):sub(1, 20) .. ")")
+            AL._say(
+                "[Agent] The opponent style did not reach the connector yet: the agent plays as the connector was "
+                    .. "started until it does (the game keeps trying)."
+            )
+        end
+        AL._later("setup_slow", AL.SETUP_SLOW_S, AL._post_setup)
+    end
+
+    ---U7: a hello of this game is done: the style wanted for it is posted again (the connector forgets a style a
+    ---new game id did not send it; a restarted one never had it).
+    function AL._setup_after_hello()
+        local w = AL.setup_want
+        if type(w) ~= "table" or w.game_id ~= AL.game_id then
+            return
+        end
+        AL.setup_tries = 0
+        if AL.setup_state ~= "ok" then
+            AL.setup_state = "pending"
+        end
+        AL._post_setup()
+    end
+
+    ---U22: what the save keeps of the style (scalars; lua/bot.lua's bot_remote record carries them, beside the game
+    ---id): {} when no style is wanted for this game.
+    ---@return table
+    function AL.save_fields()
+        local w = AL.setup_want
+        if type(w) ~= "table" or w.game_id ~= AL.game_id or AL.game_id == nil then
+            return {}
+        end
+        local out = { setup_style = w.style, setup_seeker = w.seeker }
+        if w.deck then
+            out.setup_deck_kind = w.deck.kind
+            out.setup_deck_name = w.deck.name
+        end
+        return out
+    end
+
+    ---U22: the style of a reloaded game (its bot_remote record, AL.save_fields' keys), wanted again: sent after the
+    ---pairing's hello. A value that is not a plain word is ignored.
+    ---@param rr table|nil
+    function AL._restore_setup(rr)
+        if type(rr) ~= "table" or type(AL.game_id) ~= "string" then
+            return
+        end
+        local function word(v, n)
+            if type(v) == "string" and #v <= n and v:match("^[%w_%-]+$") then
+                return v
+            end
+            return nil
+        end
+        local style = word(rr.setup_style, 40)
+        if not style then
+            return
+        end
+        local w = { game_id = AL.game_id, style = style, seeker = word(rr.setup_seeker, 60) }
+        local kind, name = word(rr.setup_deck_kind, 40), word(rr.setup_deck_name, 120)
+        if kind then
+            w.deck = { kind = kind, name = name or "" }
+        end
+        AL.setup_want = w
+        AL.setup_state, AL.setup_why, AL.setup_tries = "pending", nil, 0
+    end
+
+    ---S3: THE HOOK the Decks screen calls when the Hard opponent's half is Ready (lua/decks_ui.lua, stage S2): the
+    ---style, the opponent's Seeker key and its deck ({ kind = "official" | "community" | "custom", name }). Setup's
+    ---box-deck fallback calls it again for the same game (U21): the later call replaces the style wanted.
+    AL.on_hard_style_ready = function(style, seeker_key, deck)
+        return AL.send_setup(style, seeker_key, deck)
     end
 
     ---(REVIEW3B m1 / m6) an answer the mod parked and does not deliver: told back to the bridge as not used (the
@@ -2927,6 +3214,37 @@ do
         end
     end
 
+    ---(owner, 2026-12-28: one pairing per session) the end of an agent game the connector answered: everything of
+    ---the game goes (AL.disarm: no game, no hello, no sink, no pump, no queue), the token stays, so the next agent game
+    ---(AL.reuse_start) and the Deck Analyser (AnalyserUI.start reads AL.paired()) need no new code.
+    function AL._park()
+        local kept = token
+        AL.disarm()
+        if kept then
+            token = kept
+            AL.state = "paired"
+        end
+    end
+
+    ---(owner, 2026-12-28) the menu's Hard start on a link already paired this session (the analyser's pairing, or an
+    ---agent game that ended): no panel, no code; the game starts at once (AL._on_paired, purpose "start") and says
+    ---hello on the kept token. A connector that no longer knows the token (401) or does not answer (status 0) opens
+    ---the pairing panel then (AL._hello). Not for a link still in a game (its game id is set).
+    ---@param color string|nil the clicking colour
+    ---@return boolean started
+    function AL.reuse_start(color)
+        if not (AL.paired() and AL.game_id == nil and not AL.hello_done and not AL.hello_busy) then
+            return false
+        end
+        AL.purpose = "start"
+        AL.player_color = type(color) == "string" and color or nil
+        AL.reason = nil
+        AL.menu_epoch = State and State._game_epoch or nil
+        AL._reused = true
+        AL._on_paired()
+        return true
+    end
+
     ---Bot.after_load, on every load (a fresh VM has nothing; an in-VM reload must not keep the old token).
     function AL.reset()
         AL.disarm()
@@ -2943,6 +3261,8 @@ do
         AL.purpose = "reload"
         local gid = type(rr) == "table" and rr.game_id or nil
         AL.game_id = (type(gid) == "string" and gid:match("^[%w]+$") and #gid <= 40) and gid or nil
+        -- U22: the opponent style the save kept (AL.save_fields), sent after the pairing's hello
+        AL._restore_setup(rr)
         AL._schedule()
         -- the engine XML is installed later in onLoad (UI.setXml is asynchronous): open the panel a little later
         -- (round 6, J-C) a chain too: a lost frame opens the panel from the pump
@@ -3019,8 +3339,14 @@ do
             body = body,
             kind = "bye",
             tries = 0,
-            after = function()
-                AL.disarm()
+            after = function(status)
+                -- (owner, 2026-12-28: one pairing per session) a connector that answered keeps the token for the
+                -- next agent game and the Deck Analyser (AL._park); any other end drops the link
+                if status == 200 then
+                    AL._park()
+                else
+                    AL.disarm()
+                end
             end,
         })
         AL._pump_posts()
@@ -3582,17 +3908,25 @@ do
     AL.help_open = false
     AL._help_token = 0
 
-    ---Open the pairing panel. `purpose` "start" (the menu) or "reload".
+    ---Is `purpose` a pairing asked for from the menu: "start" (Hard) or "analysis" (S353, the Deck Analyser card)?
+    ---@param purpose string|nil
+    ---@return boolean
+    function AL.menu_purpose(purpose)
+        return purpose == "start" or purpose == "analysis"
+    end
+
+    ---Open the pairing panel. `purpose` "start" (the menu's Hard), "analysis" (S353: the menu's Deck Analyser;
+    ---paired, the analyser opens and no game is started) or "reload".
     ---@param purpose string
     ---@param color string|nil the clicking colour (the menu)
     function AL.open_panel(purpose, color)
-        if purpose == "start" then
+        if AL.menu_purpose(purpose) then
             -- fix round M4: a link left from an earlier game (or a start still pairing) never blocks a new start
             if AL.state ~= "off" then
                 AL.disarm()
             end
             AL.state = "unpaired"
-            AL.purpose = "start"
+            AL.purpose = purpose
             AL.player_color = type(color) == "string" and color or nil
             AL.reason = nil
             -- fix round M3: the menu as it was when Hard was pressed (any start meanwhile bumps the epoch)
@@ -3620,7 +3954,7 @@ do
         -- Permissions panel at the bottom left, "Allow for This Mod" included. It steps aside while the
         -- pairing panel of a menu start is up; Cancel brings it back (AL.cancel).
         AL._landing_hidden = false
-        if purpose == "start" and UI_Engine and UI_Engine.landing_open then
+        if AL.menu_purpose(purpose) and UI_Engine and UI_Engine.landing_open then
             AL._landing_hidden = true
             set_attr("engineLanding", "active", "false")
         end
@@ -3661,7 +3995,7 @@ do
             set_attr("engineLanding", "active", "true")
         end
         AL._landing_hidden = false
-        if AL.purpose == "start" then
+        if AL.menu_purpose(AL.purpose) then
             AL.disarm()
         elseif AL.state == "pairing" then
             AL._new_gen()() -- (round 7, K-A) the old generation's chains end (their outcomes run)
@@ -3674,7 +4008,7 @@ do
     ---panel of a menu start is open: the agent start is cancelled (the panel is not modal). The agent's own start
     ---(AL._on_paired runs Bot.setup_vs_bot) is not "another".
     function AL.cancel_pending_start()
-        if AL.purpose == "start" and not AL._starting and (AL.state == "unpaired" or AL.state == "pairing") then
+        if AL.menu_purpose(AL.purpose) and not AL._starting and (AL.state == "unpaired" or AL.state == "pairing") then
             AL.close_panel()
             AL.disarm()
         end
@@ -3706,6 +4040,10 @@ do
         pcall(function()
             color = player and player.color
         end)
+        -- (owner, 2026-12-28) one pairing per session: a link paired already starts the game at once
+        if AL.reuse_start(color) then
+            return
+        end
         AL.open_panel("start", color)
     end
 

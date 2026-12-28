@@ -138,6 +138,13 @@ as `"malediction": {"command": "...", "args": ["..."]}`. Restart the app afterwa
    you do not have to go back to the chat.
 4. Pick the seekers and start the game. You are Red; the AI plays Blue.
 
+On the Decks screen the AI's half offers its style for the game: **Official** (the box deck, everything below off),
+**Strategist** (game plan and lookups on; no notes store ships with the connector, so it shows no notes and does
+not learn from your games) or **Malediction Stats powered** (a community deck and community
+advice). The mod sends the choice to the connector (`POST /setup`); it replaces the `--game-plan`, `--lessons`,
+`--lookups` and `--community` flags for that game, and the AI is told its tools and handbook changed. The mapping is one
+table, `core.STYLES` (`docs/dev/agent_bridge.md`, "The opponent style").
+
 ## Other entry points
 
 - `cli.py`: the same functions from a terminal (`serve`, `wait`, `act`, `state`, ...). `selftest_game.py` plays a

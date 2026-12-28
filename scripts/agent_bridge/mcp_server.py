@@ -284,18 +284,24 @@ LESSONS_TOOL = {
 }
 
 
-def tools_for(record_why: bool) -> list:
+def tools_for(record_why: bool, switches: dict | None = None) -> list:
     """The tool list as served: TOOLS itself without the switches; with `record_why`, a copy whose act takes `why`;
     with the lookups on, a copy whose threats and combos say what they answer then; with the game plan or the
-    lessons on, their tool added."""
-    from core import game_plan_on, lessons_on, lookups_on
+    lessons on, their tool added. S3: `switches` are the current game's opponent style (Session.style_switches);
+    None: the process flags (core.host_switches)."""
+    from core import host_switches
 
-    lookups = lookups_on()
-    plan, lessons = game_plan_on(), lessons_on()
-    if not record_why and not lookups and not plan and not lessons:
+    sw = host_switches() if switches is None else switches
+    lookups = bool(sw.get("lookups"))
+    plan, lessons = bool(sw.get("plan")), bool(sw.get("lessons"))
+    # S3 (mstats, as the csd arm's --lookups-seat none): no `threats` / `combos` tool
+    no_lookup_cmds = sw.get("sheet") is False
+    if not record_why and not lookups and not plan and not lessons and not no_lookup_cmds:
         return TOOLS
     out = []
     for t in TOOLS:
+        if no_lookup_cmds and t["name"] in LOOKUP_DESCRIPTIONS:
+            continue
         if t["name"] == "act" and record_why:
             t = json.loads(json.dumps(t))
             t["inputSchema"]["properties"]["why"] = dict(WHY_PROPERTY)
@@ -310,19 +316,49 @@ def tools_for(record_why: bool) -> list:
     return out
 
 
-def handbook_file_text(text: str) -> str:
+def handbook_file_text(text: str, switches: dict | None = None) -> str:
     """HANDBOOK.md as served (a resource, the briefing prompt): with the lookups on, their help appended, and the game
     plan's and the lessons' section while their switch is on (the same as core.handbook_text); with the community mode
-    on, its swaps and its block."""
-    from core import _apply_swaps, _drop_live_only, community_mode, community_parts, lookups_help, lookups_on, plan_help
+    on, its swaps and its block. S3: `switches`, the current game's opponent style (None: the process flags)."""
+    from core import (
+        LOOKUPS_OFF_DROPS,
+        _apply_swaps,
+        _drop_live_only,
+        community_parts,
+        host_switches,
+        lookups_help,
+        plan_help,
+    )
 
-    if community_mode():
+    sw = host_switches() if switches is None else switches
+    if sw.get("community"):
         block, swaps = community_parts()
         text = _apply_swaps(text, swaps).rstrip("\n") + "\n\n" + block
     text = _drop_live_only(text, True)  # S292 (H1): the live-only marker lines are never served
-    text = text + lookups_help() if lookups_on() else text
-    ph = plan_help()
+    if sw.get("drop_lookups") and not sw.get("lookups"):
+        # S3 (mstats, as the csd arm): the passages naming `threats` / `combos` go with the commands (handbook_text)
+        text = _apply_swaps(text, LOOKUPS_OFF_DROPS)
+    text = text + lookups_help() if sw.get("lookups") else text
+    ph = plan_help(bool(sw.get("plan")), bool(sw.get("lessons")))
     return text.rstrip("\n") + "\n" + ph if ph else text
+
+
+def style_key(switches: dict | None) -> tuple:
+    """S3: what of the five switches the agent's tools and handbook follow (None: the process flags)."""
+    from core import host_switches
+
+    sw = host_switches() if switches is None else switches
+    dk = sw.get("deck")
+    return (
+        bool(sw.get("plan")),
+        bool(sw.get("lessons")),
+        bool(sw.get("lookups")),
+        sw.get("community") or None,
+        dk.get("name") if isinstance(dk, dict) else None,
+        sw.get("tuned"),
+        sw.get("sheet") is not False,
+        bool(sw.get("drop_lookups")),
+    )
 
 
 PROMPTS = [
@@ -341,6 +377,8 @@ class Server:
         self.session = Session(record_why=self.record_why)
         self.tools = tools_for(self.record_why)
         self.legacy_version: str | None = None
+        # S3: the switches the agent's tool list and handbook were last told for (style_key)
+        self.told_key = style_key(None)
 
     def send(self, msg: dict) -> None:
         self.out.write(json.dumps(msg, separators=(",", ":")) + "\n")
@@ -412,7 +450,44 @@ class Server:
         return text.replace(generic, status)
 
     def capabilities(self) -> dict:
-        return {"tools": {"listChanged": False}, "resources": {}, "prompts": {"listChanged": False}}
+        # S3: the tool list follows the game's opponent style (notifications/tools/list_changed when it changes)
+        return {"tools": {"listChanged": True}, "resources": {}, "prompts": {"listChanged": False}}
+
+    def current_tools(self) -> list:
+        """S3: the tool list for the current game's opponent style (the process flags before any /setup). `self.tools`
+        stays the list the client was last given (tools/list, style_news)."""
+        return tools_for(self.record_why, self.session.style_switches())
+
+    def style_news(self, text: str) -> str:
+        """S3: the mod's /setup changed what the agent's tools or handbook follow since it was last told: the client is
+        sent notifications/tools/list_changed when the tool list changed, and this reply starts with one NOTICE line
+        telling the agent to read the handbook again. Unchanged: `text` as it is."""
+        key = style_key(self.session.style_switches())
+        if key == self.told_key:
+            return text
+        self.told_key = key
+        before = self.tools
+        after = self.tools = self.current_tools()
+        old, new = [t["name"] for t in before], [t["name"] for t in after]
+        added, gone = [n for n in new if n not in old], [n for n in old if n not in new]
+        from core import style_label
+
+        st = self.session.style or {}
+        label = style_label(st.get("name"))
+        what = []
+        if added:
+            what.append("new tools: " + ", ".join(added))
+        if gone:
+            what.append("tools gone: " + ", ".join(gone))
+        if before != after:
+            # (names, or a description: the lookups' threats and combos)
+            self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        line = (
+            f"NOTICE: the player picked the {label} style for you this game: your handbook changed"
+            + (f" ({'; '.join(what)})" if what else "")
+            + ". Call handbook again before your next decision."
+        )
+        return line + "\n" + text
 
     def handle(self, msg: dict) -> None:
         method, mid = msg.get("method"), msg.get("id")
@@ -460,11 +535,12 @@ class Server:
             self.result(mid, {})
             return
         if method == "tools/list":
+            self.tools = self.current_tools()
             self.result(mid, {"tools": self.tools})
             return
         if method == "tools/call":
             name, args = params.get("name"), params.get("arguments") or {}
-            if name not in {t["name"] for t in self.tools}:
+            if name not in {t["name"] for t in self.current_tools()}:
                 self.error(mid, -32602, f"Unknown tool: {name}")
                 return
             if name == "deck":
@@ -485,6 +561,7 @@ class Server:
                     text = self.session.call("concede" if name == "concede" else name, args)
                     if name == "wait_for_turn":
                         text = self.unpaired_status(text)
+                text = self.style_news(text)
                 self.result(mid, {"content": [{"type": "text", "text": text}], "isError": False})
             except Exception as e:  # a tool execution error the model can read
                 traceback.print_exc(file=sys.stderr)
@@ -500,13 +577,16 @@ class Server:
                 self.error(mid, -32002, "Resource not found", {"uri": uri})
                 return
             text = (HERE / r["file"]).read_text(encoding="utf-8")
+            sw = self.session.style_switches()
             if r["file"] == "HANDBOOK.md":
-                text = handbook_file_text(text)
+                text = handbook_file_text(text, sw)
             if r["file"] == "DECKS.md":
                 # (2026-12-26) the tuned sections of DECKS_TUNED.md in place while their switch is on (the default)
                 from core import decks_text
 
-                text = decks_text()
+                text = decks_text(
+                    None if sw is None else (sw.get("community") or "off"), None if sw is None else sw.get("tuned")
+                )
             if self.record_why and r["file"] == "HANDBOOK.md":
                 text = with_why(text)
             self.result(mid, {"contents": [{"uri": uri, "mimeType": r["mimeType"], "text": text}]})
@@ -518,7 +598,7 @@ class Server:
             if params.get("name") != "briefing":
                 self.error(mid, -32602, f"Unknown prompt: {params.get('name')}")
                 return
-            hb = handbook_file_text((HERE / "HANDBOOK.md").read_text(encoding="utf-8"))
+            hb = handbook_file_text((HERE / "HANDBOOK.md").read_text(encoding="utf-8"), self.session.style_switches())
             if self.record_why:
                 hb = with_why(hb)
             self.result(

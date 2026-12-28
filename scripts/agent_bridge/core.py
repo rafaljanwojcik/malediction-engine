@@ -1482,6 +1482,7 @@ def handbook_text(
     tuned: bool | None = None,
     community: str | bool | None = None,
     deck_list: str | None = None,
+    drop_lookups: bool | None = None,
 ) -> str:
     """The handbook for a Seeker. `plan` / `lessons` (None: the host's switches, game_plan_on / lessons_on) are one
     seat's own switches in a two-agent game with per-seat switches (seat_handbook_kw). S292 (H1): `live` False (a
@@ -1495,14 +1496,16 @@ def handbook_text(
     "seeker" reads the Seeker's section from DECKS_COMMUNITY.md instead when that file has one. Off: the handbook
     byte for byte. S302: `deck_list` (the name of the community list the seat plays, community_decks.json; None: its
     box deck) adds the list and its list-specific advice (deck_list_block) after the Seeker's guide; None: the
-    handbook byte for byte."""
+    handbook byte for byte. S3 (the opponent style): `drop_lookups` False keeps the passages naming `threats` /
+    `combos` with `lookups` False (the style's lookups off: those tools stay, as in the released handbook); None drops
+    them whenever `lookups` is False (a two-seat seat whose commands are refused)."""
     key = seeker_key(seeker) or (_seeker_norm(seeker) if seeker else None)
     lk = lookups_on() if lookups is None else lookups
     mode = _community_of(community)
     raw = (HERE / "HANDBOOK.md").read_text(encoding="utf-8")
     block, swaps = _mode_parts(mode)
     hb = _drop_live_only(_apply_swaps(raw, swaps), live is not False)
-    if lookups is False:
+    if lookups is False and drop_lookups is not False:
         # S300 (planeval10 item 8: g014p2, g015p2, g017p2 called `combos` / `threats` and were refused): a seat whose
         # own lookups switch is off (`serve --two-seats --lookups-seat`; cli.check_request refuses both commands for it,
         # and it gets no sheet) is not pointed at them. With the switch on, or no seat switch, the text is as written.
@@ -1825,14 +1828,15 @@ def _deck_guide(seeker: str | None, tuned: bool | None = None, community: str | 
     return _deck_section(key, tuned, community)
 
 
-def decks_text() -> str:
+def decks_text(community: str | bool | None = None, tuned: bool | None = None) -> str:
     """DECKS.md as served whole (mcp_server.py's `malediction://decks` resource): with the tuned guides on
     (tuned_guides_on), each Seeker's section that DECKS_TUNED.md holds is replaced by its tuned section; off, DECKS.md
     byte for byte. With the community mode "seeker" (community_mode), each section DECKS_COMMUNITY.md holds replaces
-    the one served otherwise."""
+    the one served otherwise. S3: `community` (the game's opponent style; None: the host's mode) as _community_of;
+    `tuned` the style's deck guide switch (None: the host's, tuned_guides_on)."""
     text = (HERE / "DECKS.md").read_text(encoding="utf-8")
-    mode = community_mode()
-    tuned = tuned_guides_on()
+    mode = _community_of(community)
+    tuned = tuned_guides_on() if tuned is None else bool(tuned)
     if not tuned and mode != "seeker":
         return text
     out = []
@@ -1849,6 +1853,10 @@ def seat_handbook_kw(core) -> dict:
     own (Core.set_seat_switches: `serve --two-seats --game-plan-seat / --lessons-seat`), then that seat's."""
     # S292 (H1): a headless two-seat game has no live TTS table: its handbook leaves the live-only sections out
     live = {"live": False} if core is not None and getattr(core, "two_seat", False) is True else {}
+    st = getattr(core, "style", None) if core is not None else None
+    if isinstance(st, dict) and not getattr(core, "seat_switched", False):
+        # S3: the game's opponent style (Core.set_style) sets these five, whatever the process flags say
+        return {**style_handbook_kw(st), **live}
     if core is None or not getattr(core, "seat_switched", False):
         return live
     # S322: the seat's own lookups switch when the host gave it one (--lookups-seat); else the host's, as before
@@ -2005,6 +2013,152 @@ def plan_help(plan: bool | None = None, lessons: bool | None = None) -> str:
     lessons = lessons_on() if lessons is None else lessons
     mod = _game_plan_module() if (plan or lessons) else None
     return mod.help_text(plan, lessons) if mod is not None else ""
+
+
+# ---------------------------------------------------------------------------------------------- the opponent style
+# S3 (the Decks screen; docs/dev/agent_bridge.md "The opponent style"): the style the player picks for the Hard
+# opponent in the mod, sent once a game by the mod's POST /setup (lua/agent_link.lua AL.send_setup;
+# http_adapter.HttpAdapter._r_setup). THE ONE TABLE of what each style switches on: change it here after the
+# evaluation games. Each row is an evaluation arm's treated seat (owner, 2026-12-28), as eval_pairs.serve_args gives
+# it:
+# - official: the released Hard default (no plan, notes or lookups; the host's deck guide; the combo sheet and the
+#   `threats` / `combos` commands as released).
+# - strategist: the community_plan arm (cpr) WITHOUT its community content: --game-plan-seat X --lessons-seat X
+#   --lookups-seat X --guide-seat both (the tuned guide). The arm also passed --notes-file (the frozen notes store):
+#   the notes are shown only when the process has one (AGENT_BRIDGE_NOTES_FILE); none ships with the connector
+#   (scripts/build_mcpb.py), so a player's connector shows no notes (style_label says so).
+# - mstats: the community_deck arm (csd): --lookups-seat none (no combo sheet, the passages naming `threats` /
+#   `combos` dropped, both commands refused), --guide-seat both, --community-mode seeker and the Seeker's community
+#   list with its list advice (the deck note: its name in the /setup's deck, community_decks.json).
+# Keys: "community" None (off) or a community mode; "deck" True notes the community list the mod built; "tuned" the
+# deck guide (True: DECKS_TUNED.md where it has a section; None: the host's switch); "sheet" False: no combo sheet
+# and the `threats` / `combos` commands refused (a two-seat seat's --lookups-seat none); "drop_lookups" True drops
+# the handbook passages that name those commands.
+# How it combines with the process flags: a /setup REPLACES these (--game-plan, --lessons, --lookups, --community; the
+# others have no single-seat flag; "tuned" None leaves --released-guides in force) for its game; a new game that sends
+# no /setup of its own plays the process flags again (Session.forget_style). Every other flag (--strategy,
+# --released-guides, --hints-off, --lessons-file, --record-why) stays the process's. No /setup (an older mod): the
+# process flags alone, as before.
+STYLES = {
+    "official": {
+        "plan": False,
+        "lessons": False,
+        "lookups": False,
+        "community": None,
+        "deck": False,
+        "tuned": None,
+        "sheet": True,
+        "drop_lookups": False,
+    },
+    "strategist": {
+        "plan": True,
+        "lessons": True,
+        "lookups": True,
+        "community": None,
+        "deck": False,
+        "tuned": True,
+        "sheet": True,
+        "drop_lookups": False,
+    },
+    "mstats": {
+        "plan": False,
+        "lessons": False,
+        "lookups": False,
+        "community": "seeker",
+        "deck": True,
+        "tuned": True,
+        "sheet": False,
+        "drop_lookups": True,
+    },
+}
+# an unknown style plays this one (the /setup is refused with a 400 that says so; the game goes on)
+DEFAULT_STYLE = "official"
+# the words the agent's notice uses for each style (style_label: the Strategist's names the notes only when there are)
+STYLE_LABELS = {
+    "official": "Official (the box deck, playing from the board)",
+    "strategist": "Strategist (game plan and lookups)",
+    "mstats": "Malediction Stats powered (a community deck and community advice)",
+}
+
+
+def style_label(name) -> str:
+    """The agent's words for a style (STYLE_LABELS). The Strategist's says whether this connector has notes from
+    earlier games: only a process with a sound notes store (AGENT_BRIDGE_NOTES_FILE, notes_view.snapshot) shows any,
+    and none ships with the connector."""
+    label = STYLE_LABELS.get(name, str(name or "the default"))
+    if name != "strategist":
+        return label
+    nv = _notes_module()
+    snap = None
+    if nv is not None:
+        try:
+            snap = nv.snapshot()
+        except Exception:  # a label never breaks a reply
+            snap = None
+    if isinstance(snap, dict) and snap.get("live"):
+        return label[:-1] + "; notes from earlier games)"
+    # (a player's connector: no notes store ships, and a `lessons write` report is never shown in a later game, so
+    # nothing it records from the player's games comes back: it does not learn from them)
+    return label[:-1] + "; no notes: nothing from earlier games is shown)"
+
+
+def host_switches() -> dict:
+    """The five switches as the process flags set them (what a game without a /setup plays with)."""
+    return {
+        "plan": game_plan_on(),
+        "lessons": lessons_on(),
+        "lookups": lookups_on(),
+        "community": community_mode(),
+        "deck": None,
+        "tuned": None,
+        "sheet": True,
+        "drop_lookups": False,
+    }
+
+
+def resolve_style(style, seeker=None, deck=None) -> tuple[str, dict, bool]:
+    """A /setup's style: (the style played, its switches {plan, lessons, lookups, community, deck}, known). An unknown
+    style (or not a string) plays DEFAULT_STYLE (known False). "deck" is the community list noted (core's deck_switch
+    shape {"seeker", "name", "cards", "source"}) when the style notes one, `deck` is {"kind": "community", "name"} and
+    community_decks.json holds that name for `seeker`; else None."""
+    name = style.strip().lower() if isinstance(style, str) else ""
+    known = name in STYLES
+    if not known:
+        name = DEFAULT_STYLE
+    row = STYLES[name]
+    sw = {
+        "plan": bool(row.get("plan")),
+        "lessons": bool(row.get("lessons")),
+        "lookups": bool(row.get("lookups")),
+        "community": _community_of(row.get("community") or "off"),
+        "deck": None,
+        "tuned": None if row.get("tuned") is None else bool(row.get("tuned")),
+        "sheet": row.get("sheet") is not False,
+        "drop_lookups": bool(row.get("drop_lookups")),
+    }
+    if row.get("deck") and isinstance(seeker, str) and isinstance(deck, dict) and deck.get("kind") == "community":
+        key = seeker_key(seeker) or _seeker_norm(seeker)
+        dname = deck.get("name")
+        e = community_deck_entry(key, dname) if key and isinstance(dname, str) and dname else None
+        if e:
+            sw["deck"] = {"seeker": key, "name": dname, "cards": dict(e["cards"]), "source": str(e.get("source") or "")}
+    return name, sw, known
+
+
+def style_handbook_kw(sw: dict) -> dict:
+    """handbook_text's switches for a game with an opponent style: its switches, every one stated (the process flags
+    never show through, except the host's deck guide switch while the style's "tuned" is None); the lookups' passages
+    kept with the lookups off (the released handbook's) unless the style drops them (mstats, as the csd arm)."""
+    dk = sw.get("deck")
+    return {
+        "plan": bool(sw.get("plan")),
+        "lessons": bool(sw.get("lessons")),
+        "lookups": bool(sw.get("lookups")),
+        "drop_lookups": bool(sw.get("drop_lookups")),
+        "community": sw.get("community") or "off",
+        **({"tuned": bool(sw["tuned"])} if sw.get("tuned") is not None else {}),
+        **({"deck_list": str(dk["name"])} if isinstance(dk, dict) and dk.get("name") else {}),
+    }
 
 
 # ---------------------------------------------------------------------------------------------- the strategy layer
@@ -4246,6 +4400,8 @@ class Core:
         # S302: the community deck list the seat plays (set_seat_switches with --deck-seat: {"seeker", "name", "cards",
         # "source"}); None: its Seeker's box deck
         self.deck_switch: dict | None = None
+        # S3: the game's opponent style's switches (set_style, from the mod's /setup); None: the process flags
+        self.style: dict | None = None
         # Step 12: the trail-only cond_log row at each decision (two_seats.apply_seat_switches turns it on for BOTH seats
         # of a game where a seat has the `plan` community mode); it changes no reply. The decision last logged, and the
         # effect tags it read (their lists' key)
@@ -4320,6 +4476,7 @@ class Core:
         "guide_switch",
         "community_switch",
         "deck_switch",
+        "style",
         "community_cond_log",
         "game_dir",
     )
@@ -4403,6 +4560,29 @@ class Core:
             self.lookups = bool(lookups)
             self.sheet_on = bool(lookups)
         self.plan = None
+        self._ensure_plan()
+
+    def set_style(self, sw: dict | None) -> None:
+        """S3: the game's opponent style (resolve_style's switches, from the mod's /setup), or None for the process
+        flags (host_switches). Sets the game plan, lessons, lookups, community and deck switches; the handbook then
+        reads them (seat_handbook_kw). Every one is stated, so a process flag never shows through a style. The deck
+        guide switch (guide_switch: the handbook and the plan's copy check) is the style's "tuned" (None: the host's);
+        the combo sheet is the style's "sheet" (mstats: none, as the csd arm's --lookups-seat none). A plan already
+        kept (the same game re-paired) is kept while the plan stays on; the plan off drops it."""
+        self.style = dict(sw) if isinstance(sw, dict) else None
+        h = self.style if self.style is not None else host_switches()
+        self.plan_switch = bool(h.get("plan"))
+        self.lessons_switch = bool(h.get("lessons"))
+        self.lookups = bool(h.get("lookups"))
+        self.community_switch = (h.get("community") or "off") if self.style is not None else None
+        dk = h.get("deck")
+        self.deck_switch = dict(dk) if isinstance(dk, dict) and dk else None
+        if not self.seat_switched:
+            # (a two-seat seat keeps its own guide and sheet: set_seat_switches)
+            self.guide_switch = None if h.get("tuned") is None else bool(h.get("tuned"))
+            self.sheet_on = h.get("sheet") is not False
+        if not self.plan_switch:
+            self.plan = None
         self._ensure_plan()
 
     def _ensure_plan(self) -> None:
@@ -16595,7 +16775,13 @@ class Core:
                 else None
             ),
             "handbook_text": _handbook_raw(self.community_switch),
-            "guide_text": _deck_guide(key, self.guide_switch, self.community_switch),
+            # (U9) the section the seat's handbook shows: with no guide switch, the host's tuned guide unless the
+            # seat's lookups are on (handbook_text's own default)
+            "guide_text": _deck_guide(
+                key,
+                self.guide_switch if self.guide_switch is not None else (tuned_guides_on() and not self.lookups),
+                self.community_switch,
+            ),
             "sheet_text": sheet,
         }
 

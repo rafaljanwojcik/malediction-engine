@@ -128,6 +128,8 @@ ROUTES = (
     "/bye",
     "/snapshot",
     "/decided_by_bot",
+    # S3 (the Decks screen): the opponent style the player picked for this game (HttpAdapter._r_setup)
+    "/setup",
 )
 
 
@@ -311,6 +313,14 @@ class HttpAdapter(GameAdapter):
         self.refusals_told: dict = {}
         self.aseq = 0
         self.on_relink = None
+        # S3: the session's hook for a /setup (Session.apply_style: (style, switches) -> the game plan on); the style
+        # the last /setup played (None: none came, the process flags)
+        self.on_setup = None
+        self.style: str | None = None
+        # S3 (U7): the game id that /setup was for, and the session's hook for a hello of a new game
+        # (Session.forget_style: (game_id) -> the game plan on, or None to leave it)
+        self.style_game: str | None = None
+        self.on_new_game = None
         self.silent_told: float | None = None
         self.stats = {"decisions": 0, "answers": 0, "queries": 0, "refused": 0, "polls": 0}
         # S178 phase I: the mirror (a factory of mirror.MirrorSession, or None), its code stamp, whether the connected
@@ -617,6 +627,23 @@ class HttpAdapter(GameAdapter):
                 f"[agent bridge] the TTS mod speaks protocol {self.mod_protocol} (this bridge: {PROTOCOL}): its "
                 "answers are acknowledged by decision only (update the mod for the answer numbers)"
             )
+        if not resumed:
+            # S3 (U7): a hello that does not resume this link's game: the opponent style of an earlier game is not
+            # this one's. The hook (Session.forget_style) keeps a style of THIS game id (a re-pairing of the same TTS
+            # game on a new adapter) and drops any other, so a game whose /setup never arrives plays the process flags,
+            # never the last game's style; the mod posts its /setup after this hello (lua/agent_link.lua)
+            hook = self.on_new_game
+            plan = None
+            if callable(hook):
+                try:
+                    plan = hook(gid)
+                except Exception:
+                    plan = None
+            with self.cv:
+                if plan is not None:
+                    self.plan_on = bool(plan)
+                if self.style_game != gid:
+                    self.style, self.style_game = None, None
         reply = {"ok": True, "agent": "connected" if seen else "none", "resumed": resumed}
         if self.plan_on:
             # (2026-12-23) the game plan is on: the mod opens the game with the planning step (an older connector says
@@ -711,6 +738,41 @@ class HttpAdapter(GameAdapter):
             self._note_serial(body.get("serial"))
             self.mirror_id, self.mirror_serial = None, None
         return self._accept_decision(d)
+
+    def _r_setup(self, body: dict) -> tuple[int, dict]:
+        """S3 (the Decks screen): the opponent style the player picked for this game, {game_id, style, seeker, deck:
+        {kind, name}}, posted by the mod's Ready (lua/agent_link.lua AL.send_setup) after its hello. The style's
+        switches (core.STYLES, core.resolve_style) replace the process flags' for the game (Session.apply_style). The
+        reply says what the mod needs: the style played and `game_plan` (the planning step opens the game). An unknown
+        style is refused with a 400 that plays the default style (official) all the same: the game goes on."""
+        from core import DEFAULT_STYLE, resolve_style
+
+        style, seeker, deck = body.get("style"), body.get("seeker"), body.get("deck")
+        style = style[:40] if isinstance(style, str) else None
+        seeker = seeker[:60] if isinstance(seeker, str) else None
+        if isinstance(deck, dict):
+            deck = {k: deck[k][:120] for k in ("kind", "name") if isinstance(deck.get(k), str)}
+        else:
+            deck = None
+        name, sw, known = resolve_style(style, seeker, deck)
+        hook = self.on_setup
+        plan = bool(sw.get("plan"))
+        if callable(hook):
+            plan = bool(hook(name, sw))
+        with self.cv:
+            self.plan_on = plan
+            self.style = name
+            self.style_game = self.game_id
+        dk = sw.get("deck")
+        self._trail(
+            "setup",
+            {"style": style, "played": name, "seeker": seeker, "deck": deck, "noted": dk.get("name") if dk else None},
+        )
+        reply = {"ok": known, "style": name, "game_plan": plan}
+        if not known:
+            reply["error"] = f"unknown style {str(style)[:40]!r}: the agent plays {DEFAULT_STYLE}"
+            return 400, reply
+        return 200, reply
 
     def _r_decided_by_bot(self, body: dict) -> tuple[int, dict]:
         """(round 4, F-A) the mod could not have this decision built by the mirror: the built-in bot took it. Counted,

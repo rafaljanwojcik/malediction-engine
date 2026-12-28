@@ -90,17 +90,31 @@ retracted. The headline one — "🔴🔴 the engine HUD does not render at all"
 ("forced active + red + MiddleCenter and nothing renders", the reverse-order test, the base/engine
 split) was measuring the self-inflicted state. The other two are retracted immediately below.
 
-`Setup.confirm_seeker_selection()` does three things the direct call skips:
+**Since 2026-12-27 Confirm Seekers opens the Decks screen** (`lua/decks_ui.lua`; owner's design in
+`docs/decisions.md`, "The Decks screen ..."). `onConfirmSeekers()` → `Setup.open_decks()` only hides the seeker
+panel and opens `engineDecksPanel` (`DecksUI.stage == "choose"`); **nothing is unpacked yet**. The Decks confirm,
+`Setup.confirm_decks(choices)` (run by the last READY, or by `onConfirmDecks()`), does what the direct call skips:
 
-1. `UI_Engine.show()` + `update()` — **the engine HUD appears here, and only here**;
-2. `Bridge.spawn_pile_labels()`;
-3. `Setup.unpack_deck_box(guid, colour, cb)` per seat — **the real deck source** — raising
-   `setup_ready` only once every unpack callback has fired.
+1. records each seat's `State.players[pk].deck_source` (`kind` official / community / custom, `name`, `seeker`);
+2. `UI_Engine.update()` (the HUD's values; the HUD itself stays hidden) and `Bridge.spawn_pile_labels()`;
+3. `Setup.unpack_deck_box(guid, colour, cb, progress, opts)` per seat — **the real deck source**; a community or
+   custom list replaces the box's deck (`DeckBuild.replace_box_deck`) and the models are topped up — raising
+   `setup_ready` only once every seat is done (`DecksUI.stage` then reads `"start"`);
+4. at Start, `Setup.commit_start_game` → `Setup.reveal_board()`: the Decks panel goes, **the engine HUD appears
+   here** (`UI_Engine.show()`) and PLAY AGAIN with it.
 
-From the confirm until `setup_ready` (and on load with the engine on, until the XML is in) a full-screen
-**loading overlay** (`lua/loading.lua`, id `engineLoadingOverlay`) covers the screen and blocks clicks. It does not
-block `exec` calls. `Loading.shown` / `Loading.kind` / `Loading.percent` read its state; a capture taken while it
-is up shows the dim, not the table.
+`Setup.confirm_seeker_selection()` (the pre-2026-12-27 confirm: HUD, labels and unpack at once) still runs when
+`Setup.decks_screen_wanted()` is false: a lesson, the tutorial, the engine switched off, or a seat on `none`.
+
+From the Decks confirm until `setup_ready` the loading bar runs **inside the Decks panel** (`Loading.begin("decks",
+…, "decks")`: `engineDecksLoadBar` / `engineDecksLoadHint`), not in the full-screen overlay. The old flow and onLoad
+with the engine on (until the XML is in) still use the full-screen **loading overlay** (`lua/loading.lua`, id
+`engineLoadingOverlay`), which covers the screen and blocks clicks. Neither blocks `exec` calls. `Loading.shown` /
+`Loading.kind` / `Loading.percent` read its state; a capture taken while it is up shows the dim, not the table. If
+the Decks loading never finishes, its failsafe (`Setup._decks_load_timed_out`) takes the panel down, shows the board
+and raises `setup_ready` for the HUD's own Start the Game prompt (one chat line, `DecksUI.TIMEOUT_WAY_ON`).
+Against Hard that prompt is held, as the panel's button is, while `DecksUI.style_holds_start()` (at most
+`DecksUI.STYLE_WAIT_S`); a driver's `State.resolve_decision()` is not held.
 
 ```lua
 -- exec 1 — choose the game mode (a mod XmlUI button handler).
@@ -113,18 +127,39 @@ EngineMode.set_enabled(true)
 setupVeteran(Player.getPlayers()[1], "", "startPrecon")
 
 -- exec 2 — one seeker per seat, then confirm. Keys: sigrith auric thundersteps
--- ingor nartak vorendal morrida polinore londriel jonru griza liena none
--- ("none" = that seat uses the Deck Importer instead).
+-- ingor nartak vorendal morrida polinore londriel jonru griza liena
+-- (an old driver's "none" still exists: that seat skips the Decks screen and
+-- uses the mod's Deck Importer; the seeker panel no longer shows its tile).
 -- onSeekerRed_<key>() / onSeekerBlue_<key>() -> Setup.select_seeker(side, key)
 onSeekerRed_sigrith()
 onSeekerBlue_thundersteps()
-onConfirmSeekers()          -- -> Setup.confirm_seeker_selection()
+onConfirmSeekers()          -- -> Setup.open_decks() -> DecksUI.open: the Decks screen
 
--- exec 3 — SEPARATE exec: the unpack is ASYNCHRONOUS, so poll for it.
--- Wait for State.pending_decision.type == "setup_ready". Set Bidding._die_roll_fn
--- here if you want a deterministic terrain roll. Then:
-State.resolve_decision()    -- -> Setup.commit_start_game()
+-- exec 3 — the Decks screen. Optionally pick a deck per half first (as the icon
+-- buttons do): DecksUI.choose("blue", "mstats") (keys official | mstats | custom;
+-- a Hard opponent's half: style_official | style_strategist | style_mstats), or
+-- the button globals onDecksIcon_Blue_2(player) and so on. Then every human half
+-- Ready on its current pick (a custom pick with no deck loaded plays Official):
+onConfirmDecks()            -- -> DecksUI.confirm_all() -> Setup.confirm_decks(choices)
+-- Read DecksUI.stage afterwards, not the return value: "loading" means the unpack
+-- started. (onConfirmDecks returns false when a seat change already confirmed
+-- the decks, e.g. both seats bots.)
+
+-- exec 4 — SEPARATE exec: the unpack is ASYNCHRONOUS, so poll for it.
+-- Wait for State.pending_decision.type == "setup_ready" (DecksUI.stage reads
+-- "start"). Set Bidding._die_roll_fn here if you want a deterministic terrain
+-- roll. Then press the big START THE GAME button:
+onDecksStart()              -- -> UI_Decision.resolve("start_game") -> Setup.commit_start_game()
+-- (State.resolve_decision() works too; Setup.reveal_board runs either way. Online,
+-- pass a seat's Player: onDecksStart({ color = "Red" }); a spectator is refused.)
 ```
+
+🔴 **A poll for `setup_ready` straight after `onConfirmSeekers()` never ends** while the engine is on: the Decks
+screen waits for its READY and nothing unpacks. That broke the release smoke test and the terrain-fixture capture
+until both were given the Decks step (`scripts/workshop_release.py` `SMOKE_DECKS_LUA`,
+`scripts/capture_terrain_fixture.py` `DECKS_LUA`; `spec/s354_driver_sequences_spec.lua` runs their Lua against the
+engine). A driver should fail fast when `DecksUI.stage` stays `"choose"`, as both now do. The exec 3 / exec 4 lines
+were written from the code and the specs (s351, s352, s354); the 2026-08-14 readings below are of the old confirm.
 
 Verified end to end 2026-08-14 from a clean push:
 
@@ -237,7 +272,7 @@ run it, plus the direct calls used instead of going through `State.resolve_decis
 
 | Step | Driver | Note |
 |---|---|---|
-| Start (mode → seekers → confirm → `setup_ready`) | **Step 0 above.** Never `Setup.commit_start_game()` on its own | ends in `placement.stage = "terrain_1"`, `State.phase = nil` |
+| Start (mode → seekers → confirm → Decks screen → `onConfirmDecks()` → `setup_ready`) | **Step 0 above.** Never `Setup.commit_start_game()` on its own | ends in `placement.stage = "terrain_1"`, `State.phase = nil` |
 | Deterministic terrain roll | set `Bidding._die_roll_fn` **before** resolving `setup_ready` | bypasses both d20 prompts entirely |
 | Terrain | `Placement.request_skip('player1')` then `('player2')` | **both** `skip_request` flags are required (`placement.lua:2257`); the observed run reached `husks` after one call, which means the other seat was already flagged. Poll `State.placement.stage`, do not count calls |
 | Husks | `Placement.auto_place_husks()` | places all four and jumps to `done` in **one** call — it is not per-husk, and repeat calls in the same exec do nothing |
@@ -261,7 +296,7 @@ the mulligan there is no `State.pending_decision` to wait on; a driver that poll
 
 | Step | Driver | Standard |
 |---|---|---|
-| Start the Game (`setup_ready`) | `State.resolve_decision()` — **only after the Step 0 chain**, never as a substitute for it | ✅ |
+| Start the Game (`setup_ready`) | `onDecksStart()` (the Decks panel's START THE GAME) or `State.resolve_decision()` — **only after the Step 0 chain**, never as a substitute for it | ✅ |
 | **TERRAIN ORDER roll** (`setup_bid_tiebreak_roll`, raised **twice**) | `State.resolve_decision(<number>)` | ✅ |
 | Terrain | `Placement.request_skip('player1')` + `…('player2')` | ⚠️ skips, does not place |
 | Husks | `Placement.auto_place_husks()` | ⚠️ preset positions |
@@ -346,7 +381,8 @@ GMNote recording its tray slot — the integration point `Bridge.return_standee_
 back to.
 
 Two paths still have no model source at all: **Deck Importer and Skip-seekers never call
-`unpack_deck_box`**. `Bridge.take_standee_from_pool(card_name, owner, cb)` covers them, sourcing from
+`unpack_deck_box`** (both only on the old path since 2026-12-27; the Decks screen's Custom deck unpacks the
+Seeker's box and tops the models up from the pool). `Bridge.take_standee_from_pool(card_name, owner, cb)` covers them, sourcing from
 the top-level Miniature Pool (`Config.GUIDS.miniature_pool` = `9cd3b2`, 132 minis) and writing the
 same `origin:` GMNote.
 
@@ -1099,8 +1135,8 @@ BEFORE Step 0, then PLAY AGAIN and the chain again without re-marking. Full acco
   resolver that stays installed answers the nested `deploy_order` with nil (→ the initiative
   holder's default) and then cascades into `deploy_select` with nothing to say. Uninstalling inside
   the answer lets the nested advance's `deploy_order` reach the real UI path and render.
-- **Two polls after `onConfirmSeekers()`**: the first exec after it timed out at 5 s in both games
-  (the unpack is busy), the second read `setup_ready`. Use `--timeout 30`.
+- **Two polls after the unpack starts** (`onConfirmSeekers()` then; `onConfirmDecks()` since 2026-12-27): the first
+  exec after it timed out at 5 s in both games (the unpack is busy), the second read `setup_ready`. Use `--timeout 30`.
 
 #### 4.0.ah — The S50 drives: two games, the undo narrowing and the grant doors, five driver facts
 
@@ -3171,9 +3207,14 @@ The register above was the specification for this; `lua/bot.lua` is the first co
 - **Starting a vs-bot game:** `setupVsBot(Player.getPlayers()[1])` (the engine button "Clash vs Bot (you are Red)"
   under the mod menu) marks `State.bot_players.player2`, starts the loop and runs `Setup.start_standard()` — then
   Step 0 continues exactly as for Clash: pick Red's seeker, `onConfirmSeekers()` (the bot's seeker is auto-picked,
-  one chat line), Red answers `setup_ready`.
+  one chat line), then the Decks screen (2026-12-27): Red sets both halves (the bot's half offers Official and
+  Malediction Stats, no Custom) and presses READY, or a driver calls `onConfirmDecks()`; Red answers `setup_ready`
+  (`onDecksStart()`).
 - **Bot-vs-bot soak (the unattended test):** `State.bot_players.player1 = true` BEFORE `setupVsBot(...)`, then
-  `onConfirmSeekers()`; touch nothing and poll `State.game_result`. S81: a whole game in 819 s live, no stuck line.
+  `onConfirmSeekers()` (no human half: the Decks screen confirms both box decks at once, and the bot answers
+  `setup_ready`); touch nothing and poll `State.game_result`. A seat made a bot AFTER `onConfirmSeekers()` (the
+  release smoke test's `Bot.set_seat("player1", true)`) is followed by the screen at once: `Bot.set_seat` calls
+  `DecksUI.repaint`, which re-reads the roles and confirms when no human half is left. S81: a whole game in 819 s live, no stuck line.
   **Test shortcut used in S81:** let the bot do Red's setup too, then `State.bot_players.player1 = nil` at the action
   phase to take Red back — and call `UI_Decision.show(State.pending_decision)` after, or the HUD keeps the stale
   "Red (Bot) is thinking..." paint (the HUD toggle repaints on its own; a bare roster write does not).
@@ -3218,7 +3259,8 @@ The register above was the specification for this; `lua/bot.lua` is the first co
   roster: `State.is_remote`) with the option that helps the caster less, `Bot.dilemma_order`; Easy and a built-in
   bot's own cast keep the first option.)*
 - **Soak recipe:** pick spell-rich seekers explicitly — `onSeekerRed_morrida(); onSeekerBlue_polinore()` before
-  `onConfirmSeekers()`. With random seekers both S82 decks drew only excluded spells and the bot cast nothing.
+  `onConfirmSeekers()` (and `onConfirmDecks()` when a human half is left). With random seekers both S82 decks drew
+  only excluded spells and the bot cast nothing.
 
 ### 7.be — The bot drives granted actions, places its own terrain and husks, and reacts silently (S85, Stage 3 milestone 3, contracts G47 / G45)
 
@@ -3581,7 +3623,11 @@ live; what follows is the driver as built and spec'd (`spec/s156_agent_link_spec
   `/pair_request`), `onAgentCodeChanged(nil, "123456")` (the InputField; non-digits dropped, six kept), `onAgentPair(nil)`
   (the Pair button: `POST /pair`). On success the link runs `Bot.setup_vs_bot(player, "hard")` (the chain's
   `Setup.start_standard`), `Bot.set_remote("player2", true)`, then `/hello`, `AgentView.install("player2")` and
-  `Bot.set_remote_sink(AgentLink.sink)`; then the usual seekers / `onConfirmSeekers()` / `setup_ready`.
+  `Bot.set_remote_sink(AgentLink.sink)`; then the usual seekers / `onConfirmSeekers()`, the Decks screen (the
+  agent's half shows the three STYLE icons, `DecksUI.choose("blue", "style_strategist")` and so on; Red's READY or
+  `onConfirmDecks()` posts the style to the connector, `AgentLink.on_hard_style_ready`) / `setup_ready`. START THE
+  GAME is held while `DecksUI.style_state()` reads `"pending"` (at most `DecksUI.STYLE_WAIT_S`, 20 s; then it is
+  offered with a line saying the style was not taken).
   `onAgentCancel(nil)` closes the panel and drops the link (at the menu nothing was armed; a `/pair` in flight is
   dropped too). Fix round: the pairing refuses to start the game if another menu start ran meanwhile (the game
   epoch moved); another vs-Bot start, the plain Clash button or the engine switch cancels a pending agent start;
@@ -3626,6 +3672,40 @@ live; what follows is the driver as built and spec'd (`spec/s156_agent_link_spec
   choice): chat shows `[Bot] Blue (Agent) rolls its d20 (TERRAIN ORDER): N` and `TERRAIN ORDER — Blue rolled N`,
   and the agent's events read `player2 (Blue) rolled N for terrain order` (Red's roll likewise).
 
+### 7.bn — The Decks screen: what a driver papers over, what a bot needs (2026-12-27)
+
+The Decks screen (`lua/decks_ui.lua`, design in `docs/decisions.md`) sits between Confirm Seekers and the unpack.
+It is **panel state, not a decision**: nothing is raised while it waits (`DecksUI.stage == "choose"`), so a bot
+loop that only answers `State.pending_decision` never sees it, and a driver that polls for a decision hangs.
+
+- **A bot never presses anything here.** A bot or agent half is not a human half: it has no READY, and the human
+  sets its deck (Easy / Normal: Official or Malediction Stats, no Custom; the Hard agent: one of three STYLES). With
+  no human half at all (bot against bot) `DecksUI.open` confirms at once with the defaults (both box decks, the
+  agent's style Official). So the unattended bot-vs-bot soak needs no Decks call, and the bot needs no Decks
+  answer. Its first decision is still `setup_ready`, which it answers (`start_game`) only when it owns it:
+  `State.setup_ready_owner()` names Red unless Red is a bot seat and Blue is not ("no bot or agent reveals the
+  board for a human", owner 2026-12-27).
+- **What a driver papers over:** `onConfirmDecks()` (`DecksUI.confirm_all`) Readies every human half on its
+  current pick, i.e. it plays the human's READY clicks, and a Custom pick with no deck loaded plays Official
+  instead of refusing. A real player cannot Ready an empty Custom half.
+- **A seat that changes hands while the screen is up.** The halves' roles are read at open; `DecksUI.repaint()`
+  re-reads them (the HUD's bot-seat toggle calls it through `UI_Engine.decks_follow_roster`, and every Decks
+  click re-reads stale roles first, `DecksUI._fresh`), and when no human half is left it confirms. `Bot.set_seat`
+  calls `DecksUI.repaint` too, so a bare `Bot.set_seat(pk, true)` from a driver repaints the screen (and confirms it
+  when that left no human half); `scripts/workshop_release.py`'s `onConfirmDecks()` only while
+  `DecksUI.stage == "choose"` still works either way.
+- **The Hard agent's style** travels to the connector at the confirm (`AgentLink.on_hard_style_ready(style, seeker,
+  deck)`, a `/setup` post), not at pairing. START THE GAME is held while `DecksUI.style_state()` reads
+  `"pending"` (at most `DecksUI.STYLE_WAIT_S`, 20 s). A list that cannot be built falls back to the box deck, and the
+  agent is told the deck it really plays (a second `on_hard_style_ready` from `Setup._replace_deck_if_asked`).
+- **The deck a seat plays** is `State.players[pk].deck_source` (`kind` official / community / custom, `name`,
+  `seeker`; saved). A custom list's cards are not recorded there (the agent's mirror reads `State.players`); the
+  physical deck is what the setup scan reads, as before. Nothing in `lua/bot.lua` reads `deck_source`: the bot
+  plays whatever deck the scan finds.
+- **The headless harness skips the screen on purpose** (`scripts/bot_match/game.lua` loads `deck_build` but not
+  `decks_ui`, so `Setup.decks_screen_wanted()` is false there): a harness game seeds its decks directly and never
+  exercises this path. Only a live game or a spec (s351, s352, s354) does.
+
 ## 8. The UI action reference — every entry point, phase by phase
 
 ### 8.1 The rule, and what breaking it cost
@@ -3634,8 +3714,9 @@ live; what follows is the driver as built and spec'd (`spec/s156_agent_link_spec
 
 The globals are the contract. The internals are not — they are the second half of a call, and the
 first half is where the UI side effects live. `Setup.commit_start_game()` advances the engine
-perfectly well, and skipping `Setup.confirm_seeker_selection()` (`setup.lua:1393`) skips
-`UI_Engine.show()`, `Bridge.spawn_pile_labels()` and `Setup.unpack_deck_box()` — so the HUD is
+perfectly well, and skipping the confirm (`Setup.confirm_decks()` since 2026-12-27; `Setup.confirm_seeker_selection()`
+before, and still on the old path) skips `Bridge.spawn_pile_labels()` and `Setup.unpack_deck_box()`, and skipping
+Start's `Setup.reveal_board()` skips `UI_Engine.show()` — so the HUD is
 hidden, both decks are empty and the mod's menus are still up. **That one substitution cost most of
 S27 and produced three written-up findings that were all false** (§4.0, Step 0). Everything below is
 named at the layer a player actually touches.
@@ -3735,14 +3816,36 @@ is what dismisses `mainMenu` and puts the player in the state the selection belo
 | Global | Line | Notes |
 |---|---|---|
 | `onSeekerRed_<key>()` / `onSeekerBlue_<key>()` | generated at `setup.lua:1498` / `:1501` | → `Setup.select_seeker("red"\|"blue", key)`. **Keys** (`SEEKER_LIST`): `sigrith auric thundersteps ingor nartak vorendal morrida polinore londriel jonru griza liena` ✅ |
-| `onSeekerRed_none()` / `onSeekerBlue_none()` | `setup.lua:1506` / `:1510` | "Skip" — that seat uses the Deck Importer instead, and therefore **never calls `unpack_deck_box`**, so it gets no standees (§2, "Getting a model onto the table") 📖 |
-| `onConfirmSeekers()` | `setup.lua:1514` | the green **START GAME** button on the seeker panel (id `seekerConfirm`, XML at `setup.lua:676`). → `Setup.confirm_seeker_selection()`. **ASYNC** ✅ |
+| `onSeekerRed_none()` / `onSeekerBlue_none()` | `setup.lua` (file scope) | "Skip" — that seat uses the Deck Importer instead, and therefore **never calls `unpack_deck_box`**, so it gets no standees (§2, "Getting a model onto the table"). Since 2026-12-27 the panel has no tile for it (the Decks screen's Custom replaces it); the globals stay for old drivers, and a seat on `none` takes the old path with no Decks screen 📖 |
+| `onConfirmSeekers()` | `setup.lua` (file scope) | the green **START GAME** button on the seeker panel (id `seekerConfirm`). → `Setup.open_decks()` (the Decks screen, §8.2.3b) when `Setup.decks_screen_wanted()`; else `Setup.confirm_seeker_selection()` (the old unpack, **ASYNC**) 📖 |
 | `onChooseDeploymentZone_1..4(_, player_colour)` | `setup.lua:1563` `:1567` `:1571` `:1575` | 3D corner buttons on the battlefield (`click_function` set at `setup.lua:341`). `createButton` signature, so the **colour is the second argument** — `onChooseDeploymentZone_1(nil, "Blue")` ✅ |
 
 ⚠️ **Two different buttons are both labelled "START GAME"** — this one (the seeker panel's, which
-begins the physical unpack) and the HUD's `setup_ready` prompt button (which boots
-`Setup.commit_start_game`). They are never on screen together, but they read identically out loud.
+opens the Decks screen; on the old path it begins the physical unpack) and the `setup_ready` answer
+(the Decks panel's START THE GAME; on the old path the HUD's prompt button), which boots
+`Setup.commit_start_game`. They are never on screen together, but they read identically out loud.
 `game_sequence.md` §1 covers it.
+
+#### 8.2.3b The Decks screen and the Deck Analyser — `lua/decks_ui.lua`, `lua/analyser_ui.lua` (2026-12-27)
+
+XmlUI `onClick`s, so TTS calls them as `(player, value, id)`. Online (`State.hot_seat == false`) a colour clicks
+only in its own half; on a bot or agent half the other seat's colour clicks (`DecksUI.can_click`); a call with no
+`player` (a script) always may. Written from the code and specs (s351, s352, s353, s354), not yet driven live.
+
+| Global | Panel element | Does |
+|---|---|---|
+| `onDecksIcon_<Red\|Blue>_<1..3>(player)` | the three round icons of a half | → `DecksUI.click_icon`: human half 1 Official, 2 Malediction Stats, 3 Custom; bot half 1 Official, 2 Malediction Stats; agent half 1 Official, 2 Strategist, 3 Malediction Stats powered (`DecksUI.ROLE_ICONS`). A greyed icon (no list for that Seeker) changes nothing. Engine call without the gate: `DecksUI.choose(side, key)` |
+| `onDecksUrl_<Cap>(player, value)` / `onDecksLoadUrl_<Cap>(player)` | the Custom link row | the deck-builder link, then LOAD (`DeckBuild.fetch_import`, a `WebRequest`; a deck of another Seeker switches the half to it; a refusal is said on the half's status line, online only "refused" there and the reason in the owner's chat) |
+| `onDecksCardHover_<Cap>` / `onDecksCardHoverEnd_<Cap>` | a wall card | the enlarged card, per viewer colour online |
+| `onDecksReadyRed(player)` / `onDecksReadyBlue(player)` | READY of a human half | toggles Ready; the last human Ready confirms (`DecksUI.confirm` → `Setup.confirm_decks`). A Custom pick with no deck loaded refuses |
+| `onConfirmDecks()` | — (drivers and the harness) | every human half Ready on its current pick, then confirm (`DecksUI.confirm_all`). Returns false when the screen is not choosing any more; read `DecksUI.stage` |
+| `onDecksStart(player)` | START THE GAME (`engineDecksStartBtn`) | answers `setup_ready` (`DecksUI.click_start`); refused for a non-seat colour online, and while a Hard style is still pending |
+| `onLandingAnalyser(player)` | the main menu's Deck Analyser card (`lua/ui.lua`) | → `AnalyserUI.start`: the connector pairing panel, then the analyser screen (no game starts) |
+| `onAnalyserIcon_<Mine\|Counter>_<n>`, `onAnalyserSeeker_<1..12>`, `onAnalyserUrl` / `onAnalyserLoadUrl`, `onAnalyserCardHover_<Cap>`, `onAnalyserAction_<n>`, `onAnalyserBack` | the analyser's columns | your deck, the counter deck, the mockup actions (they only say "not built yet"), BACK to the main menu |
+
+Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), `DecksUI.sides.<red|blue>` (`seeker`,
+`role`, `choice`, `style`, `ready`, `status`), `DecksUI.choice_of(side)`, `State.players[pk].deck_source` (saved) and
+`State.decks_stage` (`"loading"` from the confirm to Start, then `"done"`; saved).
 
 #### 8.2.4 The engine HUD — `lua/ui.lua`
 
@@ -3838,11 +3941,16 @@ Full narrative in §2, Step 0. This is the same chain as a lookup table.
 |---|---|---|---|---|
 | clicks **Clash (Standard Duel)** on the main menu | `setupVeteran` (`setup_compat.lua:48`) | `setupVeteran()` | `mainMenu` gone; SELECT YOUR SEEKERS panel up. `SETUP_OBJECTS` (`setup.lua:14`) has cloned the relic deck, initiative token, both Mastery Trackers and **all four husks** onto the table | ✅ |
 | clicks **Select** beside a seeker, per seat | `onSeekerRed_<key>` / `onSeekerBlue_<key>` (`setup.lua:1498`/`:1501`) | `onSeekerRed_sigrith()` then `onSeekerBlue_thundersteps()` | button recolours; `Setup.select_seeker` has recorded both sides | ✅ |
-| clicks the panel's green **START GAME** | `onConfirmSeekers` (`setup.lua:1514`) | `onConfirmSeekers()` | **engine HUD appears** (`UI_Engine.show()`); pile labels spawn; per-seat `unpack_deck_box` starts | ✅ |
-| *(waits — the unpack is asynchronous)* | — | **a SEPARATE exec** polling `State.pending_decision.type == "setup_ready"` | `p1.deck` 30, `p2.deck` 30, echo 25 each, `State.husk_tray` 4, seeker + legacy per seat | ✅ |
-| clicks the HUD's **Start the Game** | `onDecisionBtn1` → `DECISION_BTN_CHOICES.setup_ready = { "start_game" }` (`ui.lua:2381`) | `onDecisionBtn1()` — or `State.resolve_decision()`, which S27 used | `State.placement.stage == "terrain_1"` and the TERRAIN ORDER roll is pending | ✅ |
+| clicks the panel's green **START GAME** | `onConfirmSeekers` (`setup.lua`) | `onConfirmSeekers()` | the seeker panel goes; the **Decks screen** is up (`DecksUI.stage == "choose"`); nothing unpacked, HUD hidden, no pile labels yet | 📖 |
+| picks a deck per half and presses **READY** (both halves when both are human) | `onDecksIcon_<Cap>_<n>`, `onDecksReadyRed` / `onDecksReadyBlue` (`decks_ui.lua`) | `DecksUI.choose(side, key)` if wanted, then `onConfirmDecks()` | `DecksUI.stage == "loading"`; `State.players[pk].deck_source` set; pile labels spawn; per-seat `unpack_deck_box` starts; the bar runs in the Decks panel | 📖 |
+| *(waits — the unpack is asynchronous)* | — | **a SEPARATE exec** polling `State.pending_decision.type == "setup_ready"` | `DecksUI.stage == "start"` (START THE GAME shown). Old confirm, measured: `p1.deck` 30, `p2.deck` 30, echo 25 each, `State.husk_tray` 4, seeker + legacy per seat | ✅ old / 📖 Decks |
+| clicks **START THE GAME** on the Decks panel (old path: the HUD's **Start the Game**) | `onDecksStart` (old path: `onDecisionBtn1` → `DECISION_BTN_CHOICES.setup_ready = { "start_game" }`) | `onDecksStart()` — or `State.resolve_decision()`, which S27 used | the Decks panel gone, the HUD up (`Setup.reveal_board`, `State.decks_stage == "done"`); `State.placement.stage == "terrain_1"` and the TERRAIN ORDER roll is pending | ✅ old / 📖 Decks |
 
-🔴 **Never `Setup.commit_start_game()`** (`setup.lua:880`) as a substitute for the four rows above.
+Old path (a lesson, the tutorial, a seat on `none`, the engine off): `onConfirmSeekers()` runs
+`Setup.confirm_seeker_selection()` — the HUD appears, the pile labels spawn and the unpack starts at once — and the
+HUD's own prompt answers `setup_ready`; there is no Decks row.
+
+🔴 **Never `Setup.commit_start_game()`** (`setup.lua`) as a substitute for the rows above.
 That is the internal the last row's button eventually reaches, and calling it alone is the S27
 mistake.
 
@@ -4263,7 +4371,9 @@ expected output, not an error.
 Each numbered block is **one exec**. The splits are not stylistic — they are where the engine goes
 asynchronous, and merging them across a split reads state that has not arrived yet.
 
-**Confidence, honestly.** ✅ **The whole block was run start to finish on 2026-08-16 (S30)**, from a
+**Confidence, honestly.** ✅ **The whole block was run start to finish on 2026-08-16 (S30)** (before the Decks
+screen: EXEC 1's `onConfirmDecks()`, EXEC 2's `decks=` field and EXEC 3's `onDecksStart()` were added 2026-12-27 from
+the code and specs, not re-run live), from a
 clean `push_and_test` through to **round 2**, and the two sentences that used to stand here
 ("nobody has run this exact block start to finish") are retired. What that run changed:
 
@@ -4275,7 +4385,7 @@ clean `push_and_test` through to **round 2**, and the two sentences that used to
 
 **Re-run 2026-08-17 (S31)**, clean push, EXEC 1 → 10 again. Three things it measured:
 
-- **`onConfirmSeekers()` really does need EXEC 2's poll.** `State.pending_decision` read **nil** on
+- **The confirm really does need EXEC 2's poll** (`onConfirmSeekers()` then; `onConfirmDecks()` since 2026-12-27). `State.pending_decision` read **nil** on
   the first check after it and became `setup_ready` a few seconds later. A driver that reads once
   and branches on nil concludes the startup chain failed.
 - **EXEC 9's position is not negotiable at the corner.** `{ -15, 1.1, -15 }` — the
@@ -4294,7 +4404,7 @@ mastery 0 → 10) · and into **round 2 / refresh / `initiative_bid_challenger`*
 so 25 starting echo buys a seeker plus roughly two units.
 
 ```lua
--- ═══ EXEC 1 ═══  game mode + seekers + confirm.
+-- ═══ EXEC 1 ═══  game mode + seekers + confirm + the Decks screen's confirm.
 -- setupVeteran ignores its arguments (setup_compat.lua:48). S95: switch on first.
 EngineMode.set_enabled(true)
 setupVeteran()
@@ -4319,19 +4429,22 @@ Bidding._die_roll_fn = function()
     return (Bidding._n % 2 == 1) and 18 or 7
 end
 -- Must be set before EXEC 3 resolves setup_ready; here is the earliest safe point.
-onConfirmSeekers()                                 -- ASYNC: unpack_deck_box per seat
-return "confirm fired"
+onConfirmSeekers()                                 -- the Decks screen (2026-12-27): nothing unpacked yet
+onConfirmDecks()                                   -- both box decks; ASYNC: unpack_deck_box per seat
+return "decks stage=" .. tostring(DecksUI.stage)   -- expect: loading
 ```
 
 ```lua
 -- ═══ EXEC 2 ═══  MUST be separate: the unpack is asynchronous.
 -- Poll until this returns setup_ready; re-run it as often as needed.
 local d = State.pending_decision
-return string.format("pending=%s p1deck=%d p2deck=%d husks=%d",
+return string.format("pending=%s p1deck=%d p2deck=%d husks=%d decks=%s",
     tostring(d and d.type),
     #State.players.player1.deck, #State.players.player2.deck,
-    (function() local n=0 for _ in pairs(State.husk_tray or {}) do n=n+1 end return n end)())
--- expect: pending=setup_ready p1deck=0 p2deck=0 husks=0
+    (function() local n=0 for _ in pairs(State.husk_tray or {}) do n=n+1 end return n end)(),
+    tostring(DecksUI.stage))
+-- expect: pending=setup_ready p1deck=0 p2deck=0 husks=0 decks=start
+-- (decks=choose here means EXEC 1's onConfirmDecks() did not run: the poll never ends)
 --
 -- 🔴 CORRECTED 2026-08-16 (S30), measured on a clean push. This line used to
 -- read `p1deck=30 p2deck=30 husks=4` and it is WRONG AT THIS POINT: the logical
@@ -4346,7 +4459,8 @@ return string.format("pending=%s p1deck=%d p2deck=%d husks=%d",
 ```lua
 -- ═══ EXEC 3 ═══  Start the Game.  With _die_roll_fn set, Placement.activate's
 -- roll-off resolves inline and placement opens in the same call.
-onDecisionBtn1()                                   -- setup_ready -> "start_game"
+onDecksStart()                                     -- setup_ready -> "start_game" (the Decks panel's button;
+                                                   -- old path: onDecisionBtn1(), the HUD's)
 return "stage=" .. tostring(State.placement and State.placement.stage)
 -- expect: stage=terrain_1   (State.current_phase is still "setup", and stays "setup")
 ```

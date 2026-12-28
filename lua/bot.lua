@@ -1026,6 +1026,11 @@ do
         if type(d) ~= "table" then
             return false
         end
+        -- (owner, 2026-12-27) no bot or agent reveals the board for a human: Start the Game is a bot's only when
+        -- every seat is a bot, whatever seat the decision names (a roster changed after the raise too)
+        if d.type == "setup_ready" then
+            return Bot.all_seats_bots()
+        end
         if d.player_key ~= nil then
             return _is_bot(d.player_key)
         end
@@ -1053,6 +1058,12 @@ do
         end
         if on and not Bot._running then
             Bot.start()
+        end
+        -- R-UI-2 (U4): the Decks screen reads the roles again (a no-op unless it is in its choose stage; a screen
+        -- left with no human half confirms the decks)
+        local decks = rawget(_G, "DecksUI")
+        if type(decks) == "table" and decks.repaint then
+            pcall(decks.repaint)
         end
     end
 
@@ -39300,6 +39311,18 @@ do
                     -- the agent's session by it after a re-pairing). Never the token.
                     game_id = AgentLink and type(AgentLink.game_id) == "string" and AgentLink.game_id or nil,
                 }
+                -- R-CONN-1 (U22): the Hard opponent's style beside the game id (AgentLink.save_fields: string
+                -- scalars or {}), so AgentLink.after_load sends it again after a reload's pairing
+                if AgentLink and AgentLink.save_fields then
+                    local okf, extra = pcall(AgentLink.save_fields)
+                    if okf and type(extra) == "table" then
+                        for k, v in pairs(extra) do
+                            if remote[k] == nil then
+                                remote[k] = v
+                            end
+                        end
+                    end
+                end
             end
         end
         return {

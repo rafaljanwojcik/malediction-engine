@@ -17,7 +17,7 @@ the game running with its command-line tool (`~/.tts/tts.exe`). First used on 20
 | load | loads that save and waits for the table | |
 | audit | reads the running table | a different stamp; the engine off; any unit, round or prompt; an object that is not in the built save or is missing; a Lua error |
 | upload | `tts workshop update --id 3850136294`, with no thumbnail | runs only with `--yes-upload`, and only right after a clean audit |
-| verify | compares the installed item file with the built save (Global script, XmlUI, every object's script, contents and place), loads the item from the Workshop list, starts a game against Easy through the menu chain, hands Red to a second Easy bot and lets the game play into round 2 | any difference; a Lua error; a network permission prompt left waiting; a game that does not reach round 2 |
+| verify | compares the installed item file with the built save (Global script, XmlUI, every object's script, contents and place), loads the item from the Workshop list, starts a game against Easy through the menu chain, hands Red to a second Easy bot, confirms the Decks screen (`onConfirmDecks()`, both box decks) and lets the game play into round 2 | any difference; a Lua error; a network permission prompt left waiting; the Decks screen not confirmed (at once), or still waiting for its decks after about a minute; a game that does not reach round 2 |
 
 What the comparison has to allow for, measured on the first run:
 

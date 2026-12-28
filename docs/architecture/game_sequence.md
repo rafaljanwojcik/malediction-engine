@@ -1,6 +1,7 @@
 # The game sequence — engine order, and where it differs from the rules
 
-**Status: revised 2026-08-09 for S25, amended 2026-08-14 for S27, §5 re-measured 2026-09-06 for S35.**
+**Status: revised 2026-08-09 for S25, amended 2026-08-14 for S27, §5 re-measured 2026-09-06 for S35;
+steps 4–6 rewritten 2026-12-27 for the Decks screen (rows 4b, 4c).**
 The original (2026-08-07) trace
 stands for everything S25 did not touch; the **step order, the divergence table, §3 and §4 were
 rewritten** against the S25 Stage A–D commits and against a real game driven from the main menu to
@@ -29,10 +30,12 @@ expecting the mulligan first, get a d20 prompt, and report the engine as broken.
 | 0 | Mod load → main menu | — | — | — |
 | 1 | **Game mode** — 6 buttons, **5 are no-op stubs** | mod XML `mod_extracts/xml_ui.xml:57-109` | `setupVeteran` → `Setup.start_standard` | click |
 | 2 | Relic deck shuffled, **4 relics dealt face-up**; 4 husks cloned aside; cameras reset | — | automatic, inside `Setup.start_standard` | — |
-| 3 | **Seeker selection** panel (12 seekers × Red/Blue, or Skip) | XML built by `Setup.init_ui` | `Setup.select_seeker` | click |
-| 4 | Seeker panel's green **"START GAME"** button (`id=seekerConfirm`) | `Setup.init_ui` | `onConfirmSeekers` → `Setup.confirm_seeker_selection` | click |
-| 5 | **Physical unpack** — standee grid, terrain bag → tray, deck split, Seeker extracted, **Legacy card's echo_cost becomes starting echo** (`Setup.unpack_deck_box`) | — | async; several frames | — |
-| 6 | HUD **"Start the Game"** prompt — *a different button* | `setup_ready` | `Setup.commit_start_game` | click |
+| 3 | **Seeker selection** panel (12 seekers × Red/Blue; the Skip / custom-deck tile is gone since 2026-12-27, Custom is on the Decks screen) | XML built by `Setup.init_ui` | `Setup.select_seeker` | click |
+| 4 | Seeker panel's green **"START GAME"** button (`id=seekerConfirm`) | `Setup.init_ui` | `onConfirmSeekers` → `Setup.open_decks` → `DecksUI.open` (2026-12-27; the old `Setup.confirm_seeker_selection` runs only for lessons, the tutorial, a seat on `none`, or the engine off: `Setup.decks_screen_wanted`) | click |
+| 4b | **Decks screen** (`lua/decks_ui.lua`, panel `engineDecksPanel`): a half per seat, three deck icons (Official / Malediction Stats / Custom; a Hard opponent's half shows three STYLE icons), a card wall, READY. Nothing is unpacked yet; the HUD is hidden | *(no decision: panel state `DecksUI.stage == "choose"`)* | the icons `onDecksIcon_<Red\|Blue>_<1..3>`, the link row `onDecksUrl_<Cap>` / `onDecksLoadUrl_<Cap>`, then `onDecksReadyRed` / `onDecksReadyBlue`; a driver calls `onConfirmDecks()`. A half with no human (bot, agent) is set by the human; with no human half at all the decks are confirmed at once | click |
+| 4c | **Decks confirm** (`Setup.confirm_decks`): each seat's `deck_source` recorded, the pile labels spawned, the HUD's values loaded (the HUD stays hidden), then step 5 per seat; the loading bar runs inside the Decks panel (`DecksUI.stage == "loading"`). Against Hard the chosen style goes to the connector here (`AgentLink.on_hard_style_ready`) | — | automatic | — |
+| 5 | **Physical unpack** — standee grid, terrain bag → tray, deck split, Seeker extracted, **Legacy card's echo_cost becomes starting echo** (`Setup.unpack_deck_box`); a Malediction Stats or Custom list then replaces the box's 30-card deck (`DeckBuild.replace_box_deck`) and the models are topped up | — | async; several frames | — |
+| 6 | **START THE GAME**, the big button on the Decks panel (`DecksUI.stage == "start"`; held up to 20 s while the connector has not taken a Hard style). The HUD's own small prompt is not painted in this flow (it is, as before, in the old flow and after the loading failsafe) | `setup_ready` (owner: Red, or Blue when only Red is a bot) | `onDecksStart` → `UI_Decision.resolve("start_game")` → `Setup.commit_start_game`, whose first step `Setup.reveal_board` takes the Decks panel down and shows the HUD and PLAY AGAIN | click |
 | 7 | **Physical deck scan** — walks `getAllObjects()`, rebuilds both logical decks by z-sign; prints `[Setup] Deck scan: player1=N, player2=M` (`Setup.populate_decks_from_table`) | — | automatic | — |
 | 8 | Bid zones spawned; hot-seat recomputed | — | automatic | — |
 | 8b | **The agent's planning step** (2026-12-23): only in an agent game whose connector has the game plan on (its hello's `game_plan`). The agent's seat plans; nobody else's prompt comes before it ends (plan stored, `plan skip`, or Switch to Normal). Otherwise skipped, and step 9 follows at once | `agent_plan` (Blue, the agent's) | the connector's `plan_done` (`AgentLink._end_planning`), or the agent's answer | — |
@@ -70,19 +73,26 @@ step 12 is asserting on an empty table.
 
 🔴 **Steps 1–6 are a chain, and a driver must walk all of it.** The "Answered by" column names
 `Setup.commit_start_game` at step 6, and that is an invitation to a mistake that cost most of S27:
-calling it directly to skip steps 1–5. **Never do that.** Step 4 (`Setup.confirm_seeker_selection`) is
-what calls `UI_Engine.show()` — the engine HUD appears there and only there — and what runs
-`Setup.unpack_deck_box` per seat, the real deck source; step 1 (`Setup.start_standard`, via the
+calling it directly to skip steps 1–5. **Never do that.** Steps 4b–4c (the Decks screen and
+`Setup.confirm_decks`; before 2026-12-27 step 4's `Setup.confirm_seeker_selection`, still the path for
+lessons, the tutorial and a `none` seat) are what run `Setup.unpack_deck_box` per seat, the real deck
+source, and Start (`Setup.reveal_board`) is what shows the engine HUD; step 1 (`Setup.start_standard`, via the
 game-mode button) is what *clones* the relic deck, the initiative token, both Mastery Trackers and all
 four husks onto the table. Reach past them and the resulting state — hidden HUD, empty decks, no
 husks, the mod's own menus still up — is one no player can reach, and every part of it presents as an
 engine defect. S27 published three false findings from exactly that state. The programmatic driver for
 the whole chain is **Step 0 of `docs/dev/driving_the_game.md`**; the retraction is `phase_2n.md` §1.
 
-**There are two different buttons whose label contains "START GAME"**, and the physical unpack sits
-between them. The seeker panel's green `START GAME` (`Setup.init_ui`, `id=seekerConfirm`) *starts*
-the unpack; the HUD's `Start the Game` (`UI_Decision._show_setup_ready`) is raised only once
-`pending_unpacks` hits 0 in `Setup.confirm_seeker_selection`, and *starts the terrain-order roll*.
+**There are two different buttons whose label contains "START GAME"**, and the Decks screen and the
+physical unpack sit between them. The seeker panel's green `START GAME` (`Setup.init_ui`,
+`id=seekerConfirm`) *opens the Decks screen*; the unpack starts when every human half has pressed READY
+(`Setup.confirm_decks`); the Decks panel's `START THE GAME` (`engineDecksStartBtn`, `onDecksStart`)
+answers `setup_ready` once both seats are unpacked, and *starts the terrain-order roll*. 🔴 **A driver
+that polls for `setup_ready` straight after `onConfirmSeekers()` waits forever** — the Decks screen is
+waiting for its READY; call `onConfirmDecks()` first. In the old flow (lessons, tutorial, a `none`
+seat) the HUD's `Start the Game` (`UI_Decision._show_setup_ready`) is raised once `pending_unpacks`
+hits 0 in `Setup.confirm_seeker_selection`, as before; it is also the way on after the Decks loading
+failsafe (a seat that never finished unpacking: `Setup._decks_load_timed_out`).
 The HUD prompt now says so in as many words ("Start the Game (this HUD button) rolls for terrain
 order, then terrain and husk placement. Mulligan and the setup bid come after") — before S25 it said
 the button began the mulligan, which was the first thing a player read about the new sequence and
@@ -310,6 +320,13 @@ deploy phase was never entered. It took a second reload to get out. Now:
   used to consume the one prompt the player had left to click.
 - ⚠️ The button the player must press to recover is still labelled **"Start the Game"**, in the
   middle of a half-finished placement. It does not restart anything, but it does not look that way.
+- **A reload between the Decks confirm and Start (2026-12-27)** brings the Decks panel back at its
+  START THE GAME state (`State.decks_stage == "loading"`, saved; `main.lua` calls
+  `Setup.check_decks_after_reload` and `DecksUI.reopen_at_start`), with the HUD still hidden. A seat
+  whose unpack or list build had not finished when the save was taken (its `deck_source.in_place` is not
+  `true`) is named in chat; nothing re-runs the cut build, the deck on the table is the one played and
+  its models are laid out at Start. After Start (`decks_stage == "done"`) a reload behaves as above,
+  through the HUD's own prompt.
 
 **The resume no longer deals a second full hand.** The draw in `Bidding._mulligan_round` was
 unconditional, so a resume dealt 7 more on top of the 7 that came back with the save (and, with

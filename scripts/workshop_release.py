@@ -13,7 +13,7 @@ foolproof ... its possible there are some artifacts from previous games"):
   origin/main (override: --allow-unmerged), and stamps the commit into the Global script (ENGINE_BUILD), which
   the audit and the final check read back from the running game;
 - an item that does not start. After the upload the item is loaded from the Workshop list and a Clash game against
-  a bot is started through the mod's own menu chain; any Lua error fails the run.
+  a bot is started through the mod's own menu chain (mode, Seekers, the Decks screen); any Lua error fails the run.
 
 Stages (run all with no --stage, or one at a time):
   build    make_release.py twice (same bytes), stamp the commit, write <TTS>/Saves/Malediction_release_<sha>.json
@@ -63,17 +63,39 @@ return JSON.encode({
 })
 """
 
-# The mod's own startup chain (CLAUDE.md "Step 0"), one call per step.
-SMOKE_STEPS = (
-    ("mode", 'setupVsBotEasy(Player.getPlayers()[1]) return "ok"', 12),
-    ("seekers", 'onSeekerRed_sigrith() onSeekerBlue_auric() onConfirmSeekers() return "ok"', 6),
-    # both seats to Easy bots: the game then plays itself, through setup, deploy and a whole round
-    ("bots", 'Bot.set_seat("player1", true) Bot.set_level("player1", "easy") return "ok"', 2),
+# The mod's own startup chain (CLAUDE.md "Step 0"), one call per step. Confirm Seekers opens the Decks screen
+# (lua/decks_ui.lua): nothing unpacks until its decks are confirmed. spec/s354_driver_sequences_spec.lua reads the
+# SMOKE_* strings and the SMOKE_STEPS order out of this file and runs them against the engine: keep every Lua string
+# in single quotes (one literal, or several inside parentheses) and every step as ("label", NAME, pause).
+SMOKE_MODE_LUA = 'setupVsBotEasy(Player.getPlayers()[1]) return "ok"'
+SMOKE_SEEKERS_LUA = 'onSeekerRed_sigrith() onSeekerBlue_auric() onConfirmSeekers() return "ok"'
+# both seats to Easy bots: the game then plays itself, through setup, deploy and a whole round
+SMOKE_BOTS_LUA = 'Bot.set_seat("player1", true) Bot.set_level("player1", "easy") return "ok"'
+# the Decks screen, both box decks. A seat change may already have confirmed them (no human half left), so the
+# confirm runs only while the screen still waits; the step answers the screen's stage
+SMOKE_DECKS_LUA = (
+    'if DecksUI and DecksUI.stage == "choose" then onConfirmDecks() end '
+    'return tostring(rawget(_G, "DecksUI") and DecksUI.stage)'
 )
+SMOKE_STEPS = (
+    ("mode", SMOKE_MODE_LUA, 12),
+    ("seekers", SMOKE_SEEKERS_LUA, 6),
+    ("bots", SMOKE_BOTS_LUA, 2),
+    ("decks", SMOKE_DECKS_LUA, 2),
+)
+# What the "decks" step must answer: the decks are confirmed (unpacking) or already at Start.
+DECKS_CONFIRMED = ("loading", "start")
+# pending | phase | round | Decks screen stage
 SMOKE_STATE = (
     'return tostring(State.pending_decision and State.pending_decision.type) .. "|" .. '
-    'tostring(State.current_phase) .. "|" .. tostring(State.round)'
+    'tostring(State.current_phase) .. "|" .. tostring(State.round) .. "|" .. '
+    'tostring(rawget(_G, "DecksUI") and DecksUI.stage)'
 )
+SMOKE_POLLS = 80  # about ten minutes at most; a round of two Easy bots takes four to six
+SMOKE_PAUSE = 8
+# Polls the Decks screen may still wait for its decks before the run fails (about a minute): nothing unpacks
+# until they are confirmed, so the game can never reach round 2 from there.
+DECKS_STUCK_POLLS = 8
 
 
 class Fail(Exception):
@@ -331,15 +353,8 @@ def stage_verify(a) -> None:
     short = git("rev-parse", "HEAD")[:9]
     if got.get("build") != short:
         raise Fail(f"the item loaded from the Workshop list is build {got.get('build')!r}, not {short}")
-    for _label, code, pause in SMOKE_STEPS:
-        lua(code)
-        time.sleep(pause)
-    state = ""
-    for _ in range(80):  # about ten minutes at most; a round of two Easy bots takes four to six
-        state = str(lua(SMOKE_STATE))
-        if "|2" in state:
-            break
-        time.sleep(8)
+    run_smoke_steps(lua, time.sleep)
+    state = poll_smoke(lua, time.sleep)
     errs = lua_errors()
     pending = ((tts("network", "permissions").get("result") or {}).get("pending")) or []
     print(f"verify  bot game from the Workshop item reached: {state}; Lua errors {len(errs)}; prompts {len(pending)}")
@@ -347,8 +362,49 @@ def stage_verify(a) -> None:
         raise Fail(f"Lua errors in the game from the item: {errs[0]}")
     if pending:
         raise Fail(f"the game is waiting for a network permission: {pending[0]}")
-    if not state.endswith("|2"):
+    if not reached_round_2(state):
         raise Fail(f"the bot game from the item did not reach round 2: {state}")
+
+
+def parse_smoke_state(text) -> dict:
+    """SMOKE_STATE's answer 'pending|phase|round|decks' as a dict (missing fields read 'nil')."""
+    parts = (str(text).split("|") + ["nil"] * 4)[:4]
+    return dict(zip(("pending", "phase", "round", "decks"), parts, strict=True))
+
+
+def reached_round_2(text) -> bool:
+    r = parse_smoke_state(text)["round"]
+    return r.isdigit() and int(r) >= 2
+
+
+def run_smoke_steps(lua_fn, sleep_fn) -> None:
+    """Run SMOKE_STEPS in order. The "decks" step must leave the Decks screen confirmed: a screen still waiting for
+    a Ready never unpacks, and the poll would only time out ten minutes later."""
+    for label, code, pause in SMOKE_STEPS:
+        got = lua_fn(code)
+        if label == "decks" and str(got) not in DECKS_CONFIRMED:
+            raise Fail(
+                f"the Decks screen did not confirm the decks (its stage reads {got!r}, not loading or start): "
+                "onConfirmDecks() is missing from this build, or a half is still waiting for its Ready"
+            )
+        sleep_fn(pause)
+
+
+def poll_smoke(lua_fn, sleep_fn, polls: int = SMOKE_POLLS) -> str:
+    """Poll SMOKE_STATE until round 2; fail at once when the Decks screen keeps waiting for its decks."""
+    state, stuck = "", 0
+    for _ in range(polls):
+        state = str(lua_fn(SMOKE_STATE))
+        if reached_round_2(state):
+            return state
+        stuck = stuck + 1 if parse_smoke_state(state)["decks"] == "choose" else 0
+        if stuck >= DECKS_STUCK_POLLS:
+            raise Fail(
+                f"the game is still on the Decks screen after {stuck} polls ({state}): nobody confirmed the decks, "
+                "so nothing was unpacked (the smoke steps need onConfirmDecks())"
+            )
+        sleep_fn(SMOKE_PAUSE)
+    return state
 
 
 def main(argv: list[str] | None = None) -> int:

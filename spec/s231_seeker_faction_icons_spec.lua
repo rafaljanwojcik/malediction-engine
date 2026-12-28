@@ -65,7 +65,9 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         _tts_mock.restore()
     end)
 
-    it("A1. each seat has a tile per Seeker in menu order, then the custom-deck tile", function()
+    -- AMENDED 2026-12-27 (S351, the Decks screen): the custom-deck tile left the panel; a custom deck is imported
+    -- in the seat's half of the Decks screen. A1, A3 and C4 changed with it.
+    it("A1. each seat has a tile per Seeker in menu order, and no custom-deck tile", function()
         local xml = Setup.init_ui()
         for _, cap in ipairs({ "Red", "Blue" }) do
             local got = {}
@@ -76,7 +78,6 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             for i, key in ipairs(KEYS) do
                 want[i] = key
             end
-            want[#want + 1] = "none"
             assert.are.same(want, got, cap)
         end
     end)
@@ -113,13 +114,11 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end
     end)
 
-    it("A3. the custom-deck tile has its own icon and no badge", function()
+    it("A3. no custom-deck tile and no click target for it on the panel", function()
         local xml = Setup.init_ui()
         for _, cap in ipairs({ "Red", "Blue" }) do
-            local tile = tile_of(xml, cap, "none")
-            assert.is_truthy(tile:find('image="engineSeekerTile_custom"', 1, true))
-            assert.is_falsy(tile:find("<Image", 1, true))
-            assert.is_truthy(tile:find('preferredWidth="76" preferredHeight="76"', 1, true))
+            assert.is_nil(xml:find('id="seeker' .. cap .. 'Tile_none"', 1, true))
+            assert.is_nil(xml:find('onClick="onSeeker' .. cap .. '_none"', 1, true))
         end
     end)
 
@@ -193,17 +192,17 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal("false", writes["seekerRedPop.active"])
     end)
 
-    it("C4. the pop-out stays inside the panel at both ends; the custom-deck tile has no badge", function()
+    it("C4. the pop-out stays inside the panel at the first tile; the gone custom-deck tile has no pop-out", function()
         local writes = record_writes(ui)
         onSeekerHover(nil, nil, "seekerRed_sigrith")
         assert.are.equal("306 -62", writes["seekerRedPop.offsetXY"])
+        assert.are.equal("#FFFFFFFF", writes["seekerRedPopBadge.color"])
         onSeekerHoverEnd(nil, nil, "seekerRed_sigrith")
+        -- S351 took the custom-deck tile off the panel (A3): a hover on its old id is not a tile and writes nothing
+        local after = record_writes(ui)
         onSeekerHover(nil, nil, "seekerRed_none")
-        assert.are.equal("1234 -62", writes["seekerRedPop.offsetXY"]) -- 302 + 1092 - 156 - 4
-        assert.are.equal("engineSeekerTile_custom", writes["seekerRedPopArt.image"])
-        assert.are.equal("#FFFFFF00", writes["seekerRedPopBadge.color"])
-        assert.are.equal("Custom deck", writes["seekerRedPopName.text"])
-        onSeekerHoverEnd(nil, nil, "seekerRed_none")
+        onSeekerHover(nil, nil, "seekerBlue_none")
+        assert.is_nil(next(after))
     end)
 
     it("C5. a hover on anything that is not a tile writes nothing", function()

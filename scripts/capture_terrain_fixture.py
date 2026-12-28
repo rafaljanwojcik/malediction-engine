@@ -1,6 +1,7 @@
 """Capture every seeker's terrain pieces live from TTS, in each piece's local frame.
 
-For each seeker pair: drive Step 0 (setupVeteran -> seekers -> confirm), wait for the unpack (trays filled),
+For each seeker pair: drive Step 0 (setupVeteran -> seekers -> confirm -> the Decks screen's confirm, both box decks),
+wait for the unpack (setup_ready, trays filled; a pair that never gets there stops the run, nothing is written),
 then for every tray piece record name, texture url, scale, rotation, normalized bounds size and the engine's own
 probe footprint (Geometry.probe_footprint) un-rotated about its origin. Output: scripts/cache/terrain_fixture.json.
 Then: python scripts/gen_terrain_fixture.py scripts/cache/terrain_fixture.json  (writes scripts/bot_match/terrain_fixture.lua).
@@ -90,6 +91,58 @@ def raise_tts():
     )
 
 
+# Step 0 (CLAUDE.md), one exec per step. Confirm Seekers opens the Decks screen (lua/decks_ui.lua): nothing unpacks
+# until its decks are confirmed, and the trays stay empty. spec/s354_driver_sequences_spec.lua reads these strings out
+# of this file and runs them against the engine: keep them in single quotes (one literal, or several in parentheses).
+MODE_LUA = 'EngineMode.set_enabled(true); setupVeteran(Player.getPlayers()[1], "", "startPrecon"); return "mode"'
+# @RED@ / @BLUE@: the pair's seeker keys
+SEEKERS_LUA = 'onSeekerRed_@RED@(); onSeekerBlue_@BLUE@(); onConfirmSeekers(); return "seekers"'
+# both halves on their box decks; the answer is the Decks screen's stage ("loading" or "start" once confirmed)
+DECKS_LUA = (
+    'if DecksUI and DecksUI.stage == "choose" then onConfirmDecks() end; '
+    'return tostring(rawget(_G, "DecksUI") and DecksUI.stage)'
+)
+# pending decision | tray pieces | Decks screen stage
+POLL_LUA = (
+    "local d = State.pending_decision; local n = 0; "
+    'for _, pk in ipairs({ "player1", "player2" }) do '
+    "for _ in pairs(State.terrain_trays[pk] or {}) do n = n + 1 end end; "
+    'return tostring(d and d.type) .. "|" .. n .. "|" .. tostring(rawget(_G, "DecksUI") and DecksUI.stage)'
+)
+DECKS_CONFIRMED = ("loading", "start")
+POLLS = 60
+# polls the Decks screen may still wait for its decks before the capture stops (nothing unpacks from there)
+DECKS_STUCK_POLLS = 5
+
+
+def seekers_lua(red, blue):
+    return SEEKERS_LUA.replace("@RED@", red).replace("@BLUE@", blue)
+
+
+def wait_setup_ready(ex_fn, sleep_fn, polls=POLLS):
+    """Poll POLL_LUA until setup_ready; raise (never record a pair) when it does not come or the Decks screen keeps
+    waiting for its decks."""
+    st, stuck = "", 0
+    for _ in range(polls):
+        sleep_fn(2)
+        st = str(ex_fn(POLL_LUA))
+        if st.startswith("setup_ready|"):
+            return st
+        stuck = stuck + 1 if st.endswith("|choose") else 0
+        if stuck >= DECKS_STUCK_POLLS:
+            raise RuntimeError(f"still on the Decks screen ({st}): the decks were never confirmed (onConfirmDecks)")
+    raise RuntimeError(f"setup_ready did not come after {polls} polls (last: {st})")
+
+
+def check_pieces(red, blue, recs, keep):
+    """Every kept seat must have tray pieces: an empty tray means the seat never unpacked, not a seeker without
+    terrain (every box carries five)."""
+    for seat in keep:
+        if not any(r.get("seat") == seat for r in recs):
+            seeker = red if seat == "player1" else blue
+            raise RuntimeError(f"{red} vs {blue}: {seat} ({seeker}) has no terrain pieces in its tray")
+
+
 PAIRS = [
     ("sigrith", "auric"),
     ("thundersteps", "ingor"),
@@ -168,23 +221,27 @@ def main(argv=None):
         raise SystemExit(f"no pair holds {', '.join(missing)}: add it to PAIRS")
     allrec = []
     for red, blue, keep in jobs:
-        print(
-            ex('EngineMode.set_enabled(true); setupVeteran(Player.getPlayers()[1], "", "startPrecon"); return "mode"')
-        )
+        print(ex(MODE_LUA))
         time.sleep(3)
-        print(ex(f"onSeekerRed_{red}(); onSeekerBlue_{blue}(); onConfirmSeekers(); return 'seekers'"))
-        for _ in range(60):
-            time.sleep(2)
-            st = ex(
-                "local d = State.pending_decision; local n = 0; for _, pk in ipairs({'player1','player2'}) do "
-                "for _ in pairs(State.terrain_trays[pk] or {}) do n = n + 1 end end; "
-                "return tostring(d and d.type) .. '|' .. n"
-            )
-            if st.startswith("setup_ready"):
-                break
+        print(ex(seekers_lua(red, blue)))
+        time.sleep(1)
+        stage = ex(DECKS_LUA)
+        print("decks", stage)
+        if stage not in DECKS_CONFIRMED:
+            raise SystemExit(f"{red} vs {blue}: the Decks screen did not confirm the decks (stage {stage!r})")
+        try:
+            wait_setup_ready(ex, time.sleep)
+        except RuntimeError as e:
+            raise SystemExit(f"{red} vs {blue}: {e}") from None
         time.sleep(4)  # let the smooth moves settle so probes hit the resting pieces
         raw = ex(DUMP)
+        if raw.startswith("ERR"):
+            raise SystemExit(f"{red} vs {blue}: the tray dump failed: {raw}")
         recs = [r for r in json.loads(raw) if r["seat"] in keep]
+        try:
+            check_pieces(red, blue, recs, keep)
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from None
         for r in recs:
             r["seeker"] = red if r["seat"] == "player1" else blue
         print(red, blue, len(recs), "pieces kept")

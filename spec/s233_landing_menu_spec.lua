@@ -54,7 +54,8 @@ describe("S233 landing menu", function()
             assert.is_true(known[name] == true, name)
             n = n + 1
         end
-        assert.are.equal(6, n)
+        -- AMENDED S353 (the owner's Deck Analyser card): 6 -> 7, the fourth home card's picture
+        assert.are.equal(7, n)
     end)
 
     it("L3. is up from the first frame, and the old vs-bot panel is not", function()

@@ -74,7 +74,8 @@ describe("S252 the picked Seeker's card in the picking panel", function()
         local xml = Setup.init_ui()
         local w = tonumber(xml:match('<Panel id="seekerPanel"%s+height="%d+" width="(%d+)"'))
         local tile = tonumber(xml:match('<Panel id="seekerRedTile_sigrith" preferredWidth="(%d+)"'))
-        local rows = 13 * tile + 12 * 6 + 32
+        -- S351: twelve tiles a row (the custom-deck tile moved into the Decks screen's Custom)
+        local rows = 12 * tile + 11 * 6 + 32
         -- two wings of 302 (card 270, frame 4 + 4, margin 12 + 12)
         assert.are.equal(rows + 604, w)
         -- a 16:10 screen is 1728 wide at the interface's height of 1080

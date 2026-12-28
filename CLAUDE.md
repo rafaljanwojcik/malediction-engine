@@ -79,17 +79,23 @@ python scripts/tts_test_bridge.py exec "<lua>"
 powershell -ExecutionPolicy Bypass -File scripts/screenshot_tts.ps1 -Scale 0.5 -Out board.png
 ```
 
-- **Start a game the way a player does.** Game mode, seekers, confirm, start: each step places objects no later
-  step will. Never call `Setup.commit_start_game()` directly; it produces a state no player can reach, and every
-  symptom of that state then looks like an engine defect.
+- **Start a game the way a player does.** Game mode, seekers, the Decks screen, start: each step places objects no
+  later step will. Never call `Setup.commit_start_game()` directly; it produces a state no player can reach, and
+  every symptom of that state then looks like an engine defect.
 
   ```lua
   EngineMode.set_enabled(true)
   setupVeteran(Player.getPlayers()[1], "", "startPrecon")   -- Clash (Standard Duel)
-  onSeekerRed_sigrith(); onSeekerBlue_thundersteps(); onConfirmSeekers()
-  -- in a later exec, once State.pending_decision.type == "setup_ready":
-  State.resolve_decision()
+  onSeekerRed_sigrith(); onSeekerBlue_thundersteps(); onConfirmSeekers()   -- opens the Decks screen
+  onConfirmDecks()   -- every human half Ready on its current pick (box decks unless an icon was clicked)
+  -- in a later exec, once State.pending_decision.type == "setup_ready" and DecksUI.stage == "start":
+  onDecksStart()     -- the big START THE GAME button (State.resolve_decision() also works)
   ```
+
+  With the engine on, `onConfirmSeekers()` unpacks nothing: the unpack, the pile labels and the HUD's values start
+  at the Decks screen's confirm (`Setup.confirm_decks`), and the HUD itself shows only at Start. A poll for
+  `setup_ready` without `onConfirmDecks()` (or the halves' READY buttons) never ends. Lessons, the tutorial and
+  a seat on `none` keep the old path (no Decks screen). Details: `docs/dev/driving_the_game.md` Step 0.
 
 - **Drive the real sequence to the phase you need; seed only the thing under test.** A test that builds its own
   starting state cannot validate how that state is normally produced.

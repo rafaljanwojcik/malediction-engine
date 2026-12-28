@@ -37,8 +37,10 @@ Master document defining every player interaction from game launch to game over.
 | Click "Standard Game" | `setupVeteran()` → `Setup.start_standard()` | Clones objects (trackers, relics, husks, faction boxes), creates deployment buttons | `seeker_selection = {red=nil, blue=nil}` |
 | Seeker panel appears | **Current**: XML panel `seekerPanel` built by `Setup.init_ui()` (`setup.lua:408`) | Panel set `active="true"` | None |
 | Player selects seeker | Click button in panel | `Setup.select_seeker(side, key)` (`setup.lua:541`) | `seeker_selection[side] = key` |
-| Click "START GAME" | `onConfirmSeekers()` | `Setup.confirm_seeker_selection()` (`setup.lua:675`) | `State.setup_started = true` |
-| Deck boxes unpack | Async via `Setup.unpack_deck_box()` (`setup.lua:591`) | Cards, models, terrain positioned | Physical objects created |
+| Click "START GAME" | `onConfirmSeekers()` | `Setup.open_decks()` → the Decks screen (`lua/decks_ui.lua`, 2026-12-27); the old `Setup.confirm_seeker_selection()` only for lessons, the tutorial or a `none` seat | none yet |
+| Each human half picks a deck and presses READY | `onDecksIcon_<Cap>_<n>`, `onDecksReadyRed` / `onDecksReadyBlue` | `Setup.confirm_decks(choices)` | `State.setup_started = true`, `deck_source` per seat, `State.decks_stage = "loading"` |
+| Deck boxes unpack | Async via `Setup.unpack_deck_box()` | Cards, models, terrain positioned; a non-box list replaces the box deck | Physical objects created |
+| Click "START THE GAME" (Decks panel) | `onDecksStart()` | `Setup.commit_start_game()` → `Setup.reveal_board()` | `State.decks_stage = "done"`, HUD shown |
 
 **New approach**: Replace the XML seeker panel with `createButton()` calls on the physical deck box objects. Each deck box (already cloned to table by `start_standard()`) gets a "Select for RED" / "Select for BLUE" button. Players click the physical object instead of an abstract panel.
 

@@ -35,6 +35,8 @@ effects/active_relics.lua
 terrain.lua
 placement.lua
 data/card_spawn_db.lua
+data/deck_lists.lua
+deck_build.lua
 debug_spawn.lua
 debug_overlay.lua
 hud_compat.lua
@@ -42,6 +44,8 @@ loading.lua
 ui.lua
 cues.lua
 setup.lua
+decks_ui.lua
+analyser_ui.lua
 setup_compat.lua
 test_harness.lua
 mod_integrity.lua
