@@ -228,7 +228,7 @@ local MENU_ART = {
     learn = "10324448137450370698/FAA026CDF818B41EDA0EF1039E20CCF67133E8D1/",
     normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
     -- the Deck Workshop card: a card in a flask, drawn for the engine (2026-12-28)
-    workshop = "16118021488478157063/BFF63C35D96A15BA6EBAB12D689C5F1566E9799F/",
+    workshop = "15276912005502047793/93C98DABC11803533BF6F32E436371DDDF8BF3C5/",
 }
 -- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
 -- at each side, red on the left and blue on the right; past each vortex its arms die out into one even colour
