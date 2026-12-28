@@ -156,3 +156,106 @@ Reading:
   fewer claims and attacks. It hurt most on Nar'Tak, whose round-1 deployment fell from 100% to 40%.
 - "Finish what you attack" was not followed in either run.
 - Steps 2 and 3 were not played: they stack on step 1 only when step 1 shows no drop.
+
+### Community deck lists with their advice (24 games, 2026-12-27)
+
+The treated seat played its Seeker's community deck list and got the general and per-Seeker community advice; the
+other seat was the released default on the box deck. Six pairings, two seeds, both seats. Run data is local
+(`scripts/cache/planeval13`). All 24 games finished.
+
+| Measure | Community deck seat minus the other seat |
+|---|---|
+| Mean mastery lead from round 2 | +3.98 (-4.05 to +12.00) |
+| Final margin | +7.46 (-4.94 to +19.85) |
+| Games won by the community deck seat | 16 of 24 |
+
+| Pairing | Lead | Won by the community deck seat |
+|---|---|---|
+| Thundersteps and Jonru | +15.6 | 3 of 4 |
+| Nar'Tak and Jonru | +12.8 | 2 of 4 |
+| Morrida and Nar'Tak | +10.7 | 4 of 4 |
+| Polinore and Jonru | +6.6 | 3 of 4 |
+| Griza and Polinore | -5.8 | 3 of 4 |
+| Polinore and Nar'Tak | -16.0 | 1 of 4 |
+
+| Seeker | Games on the community deck | Won | Mean lead | Same Seeker on the box deck |
+|---|---|---|---|---|
+| Thundersteps | 2 | 2 | +25.0 | won 1 of 2 |
+| Polinore | 6 | 5 | +7.3 | won 4 of 6 |
+| Morrida | 2 | 2 | +9.2 | won 0 of 2 |
+| Jonru | 6 | 2 | +3.9 | won 0 of 6 |
+| Nar'Tak | 6 | 4 | -0.4 | won 3 of 6 |
+| Griza | 2 | 1 | -18.7 | won 0 of 2 |
+
+Reading:
+
+- The best arm so far on these pairings, but not proven: every interval includes zero.
+- The deck and the advice changed together, so the games do not say which of the two gave the gain.
+- Morrida and Jonru won nothing on the box deck and some games on the community deck. Nar'Tak shows no clear
+  benefit (she lost both games against Polinore 0-54); Griza's lead was negative.
+- The delivery check was clean; no off-list card was drawn.
+- Some guide text named box cards the lists do not hold (Jonru, Polinore, Griza); pilots set it aside.
+- The pilots reported about 70 view and connector faults and one engine fault (Tempest Scepter path attacks after
+  a lethal main shot). A fix round followed (PR #183); six check games on the fixed version, one per pairing,
+  were started on 2026-12-28.
+
+### Where the community deck lists come from (state on 2026-12-28)
+
+Six of the twelve Seekers have a list (`scripts/agent_bridge/community_decks.json`). None was chosen by win rate:
+each is what an article or a meta report of Malediction Stats printed.
+
+| Seeker | List played by default | Source |
+|---|---|---|
+| Thundersteps | `veloma-oct-2026` | meta report Oct-Nov 2026, record 4-1 |
+| Polinore | `player4-oct-2026` | meta report Oct-Nov 2026, record 3-1 |
+| Griza | `pat-sept-2026` | meta report Sept 2026, record 3-0 |
+| Jonru | `guide` | the Mad Jonru guide, no record |
+| Morrida | `price-of-devotion-article` | an article reviewing that list, no record |
+| Nar'Tak | `guide-built` | assembled for the test games from the card choices the guide names (the guide prints no full list) |
+
+The file holds five more lists that were not played: two for Thundersteps, two for Polinore, one for Griza.
+Sigrith, Auric, In'Gor, Vorendal, Londriel and Kar-Mamok have no list.
+
+## Next: a base of best decks per Seeker (owner, 2026-12-28)
+
+Agreed order: build the base of best decks, add it as a deck option, measure it against what exists, then build
+the Deck Workshop's counter on it.
+
+1. **Gather the decks with the best record per Seeker, from every public source.** A survey of the public sources
+   (Malediction Stats' public pages, malediction.gg, tournament result pages, content creators) comes first: which
+   lists carry a record or a win rate, and how large the samples are. A Seeker with no public list is reported,
+   not filled in with a list built here. What "best" means when samples are small is decided with the owner.
+2. **A fourth deck option** on the Decks screen, beside the official box deck, the Malediction Stats list and the
+   custom deck: the best deck of the base. Where it is the same list as the Malediction Stats one, the two are
+   one option.
+3. **Measure.** Three comparisons on the same pairings and seeds, to separate the deck from the advice. The exact
+   Seekers, decks per seat and game counts are confirmed with the owner before any game is started.
+   - Deck alone: Hard without the advice on the best deck, against Hard without the advice on the box deck.
+   - Advice alone: Hard with the advice on the best deck, against Hard without the advice on the same deck.
+   - Both: Hard with the advice on the best deck, against Hard without the advice on the box deck (the 24 games
+     above, for the lists they used).
+4. **The counter in the Deck Workshop** is picked from two sources, the Malediction Stats lists and the base of
+   best decks; later the agent adapts the pick to the player's own list.
+5. **A deck building rules document** for that: detailed rules for building a deck, from the community's notes,
+   statistics and the guidelines of content creators. It also needs the deck size rule (30 to 50 cards) settled.
+
+### First survey of public sources (2026-12-28, not yet checked in a browser)
+
+A read of plain page text only (no browser, no login); every line below still needs a check in a real browser.
+
+- **malediction.gg deck builder, public listing** (`/play-network/decks`, `/play-network/deck-lists/`): the only
+  source found with a win rate per list. It has "Highest Ranked Deck Lists" with a win rate and a game count, a
+  Seeker filter for all twelve, an "Only Ranked Decks" switch and a sort by win rate. Ranked lists are named
+  "<Seeker> #<hash>". Samples seen are 6 to 15 games. No player, date or game version is shown, and how games
+  are recorded is not stated. The card lists themselves did not come back as text (probably loaded by script).
+  Only the first page of results was read.
+- **Seen on that first page**: Thundersteps 100% over 7 games; Vorendal 83.3% over 6 and 71.4% over 7;
+  Nar'Tak 75.0% over 12 (its own page said 60.0% over 15) and 71.4% over 7. Nothing ranked was seen for the
+  other Seekers on that page.
+- **malediction.gg news, Adepticon 2026 recap**: the top three with a description of each list (Sigrith first
+  and third, Londriel second); no records and no card lists.
+- **maledictionstats.app**: nothing but the page title came back as text; its public pages need a browser.
+- **Tournament result sites, Reddit, BoardGameGeek, content creators' channels**: not opened; unchecked.
+
+What follows from it: a win rate per list exists only with small samples, so "best" needs a rule (for example a
+minimum number of games) and stays provisional; some Seekers may have no ranked list at all.
