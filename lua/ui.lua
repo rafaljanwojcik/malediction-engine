@@ -1201,7 +1201,8 @@ local ENGINE_XML = [[
         <!-- S353: the Deck Analyser card. Its picture is the one place to drop the real art in: the image
              attribute of engineLandingAnalyserArt (a registered asset; for now the Hard level card's). -->
         <Panel id="engineLandingAnalyser" width="262" height="360" rectAlignment="MiddleCenter" offsetXY="420 -20">
-            <Panel color="#2A2416F2" outline="#F0C85A" outlineSize="2 2" raycastTarget="false" />
+            <Panel id="engineLandingAnalyserBg" color="#141012F2" outline="#F0C85A00" outlineSize="2 2"
+                raycastTarget="false" />
             <Image id="engineLandingAnalyserArt" image="engineMenu_workshop" width="210" height="210"
                 rectAlignment="UpperCenter" offsetXY="0 -22" preserveAspect="true" raycastTarget="false" />
             <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
@@ -1213,6 +1214,7 @@ local ENGINE_XML = [[
                     horizontalOverflow="Wrap" />
             </Panel>
             <Button id="engineLandingAnalyserBtn" onClick="onLandingAnalyser"
+                onMouseEnter="onLandingAnalyserEnter" onMouseExit="onLandingAnalyserExit"
                 tooltip="Build a deck, see it beside a counter deck, and test it (pairs the Claude desktop app first)"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
@@ -2322,6 +2324,18 @@ end
 
 ---S353, the Deck Analyser card: the connector pairing first (AgentLink purpose "analysis"), then the analyser
 ---(lua/analyser_ui.lua); already paired this session, the analyser at once. No colour gate, as every menu card.
+-- The Deck Workshop card has no full-card picture, so it is dark like the menu and glows (gold frame, warm
+-- ground) only under the pointer.
+_G.onLandingAnalyserEnter = function()
+    UI.setAttribute("engineLandingAnalyserBg", "color", "#2A2416F2")
+    UI.setAttribute("engineLandingAnalyserBg", "outline", "#F0C85A")
+end
+
+_G.onLandingAnalyserExit = function()
+    UI.setAttribute("engineLandingAnalyserBg", "color", "#141012F2")
+    UI.setAttribute("engineLandingAnalyserBg", "outline", "#F0C85A00")
+end
+
 _G.onLandingAnalyser = function(player)
     local analyser = rawget(_G, "AnalyserUI")
     if analyser and analyser.start then

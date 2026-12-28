@@ -902,3 +902,23 @@ describe("S353 P: a custom deck is its loader's own", function()
         assert.are.same({}, bot_calls)
     end)
 end)
+
+describe("S353 H: the menu card glows only under the pointer", function()
+    it("H1. dark and frameless at rest; gold frame and warm ground on enter; back on exit", function()
+        local src = io.open("lua/ui.lua", "r"):read("*a")
+        assert.is_truthy(src:find('id="engineLandingAnalyserBg" color="#141012F2" outline="#F0C85A00"', 1, true))
+        assert.is_truthy(src:find('onMouseEnter="onLandingAnalyserEnter" onMouseExit="onLandingAnalyserExit"', 1, true))
+        local set = {}
+        local old = UI.setAttribute
+        rawset(UI, "setAttribute", function(id, k, v)
+            set[id .. "." .. k] = v
+        end)
+        _G.onLandingAnalyserEnter()
+        assert.are.equal("#2A2416F2", set["engineLandingAnalyserBg.color"])
+        assert.are.equal("#F0C85A", set["engineLandingAnalyserBg.outline"])
+        _G.onLandingAnalyserExit()
+        assert.are.equal("#141012F2", set["engineLandingAnalyserBg.color"])
+        assert.are.equal("#F0C85A00", set["engineLandingAnalyserBg.outline"])
+        rawset(UI, "setAttribute", old)
+    end)
+end)
