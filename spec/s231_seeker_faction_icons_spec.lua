@@ -132,7 +132,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             assert.is_truthy(a.url:find("^https://steamusercontent%-a%.akamaihd%.net/ugc/%d+/%x+/$"), a.name)
         end
         -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images + the panel's background
-        assert.are.equal(32, count) -- AMENDED 2026-12-16: was 31
+        -- AMENDED 2026-12-28 (S387): + the Decks loading card's 24 matchup pictures (12 Seekers x red / blue): 56
+        assert.are.equal(56, count) -- AMENDED 2026-12-16: was 31
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
@@ -140,7 +141,12 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end
         for name in pairs(known) do
             -- the landing menu's images (engineMenu_*) are shown by lua/ui.lua; s233 checks them
-            assert.is_truthy(used[name] or name:find("^engineMenu_"), name .. " is registered and never shown")
+            -- AMENDED 2026-12-28 (S387): the matchup pictures (engineSeekerVs_*) are shown by lua/decks_ui.lua's
+            -- loading card; s387 checks them
+            assert.is_truthy(
+                used[name] or name:find("^engineMenu_") or name:find("^engineSeekerVs_"),
+                name .. " is registered and never shown"
+            )
         end
     end)
 
@@ -247,11 +253,12 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.is_true(Setup.ensure_faction_assets())
         assert.are.equal(1, sets)
         -- AMENDED 2026-12-16: 33, was 32 (one more: the panel's background, engineSeekerPanelArt)
-        assert.are.equal(33, #stored)
+        -- AMENDED 2026-12-28 (S387): 57, the 24 matchup pictures added
+        assert.are.equal(57, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 33 do
+        for i = 2, 57 do -- AMENDED 2026-12-28 (S387): was 33
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -285,7 +292,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             stored = list
         end)
         assert.is_true(Setup.ensure_faction_assets())
-        assert.are.equal(32, #stored) -- AMENDED 2026-12-16: was 31, as above
+        -- AMENDED 2026-12-28 (S387): 56, the 24 matchup pictures added
+        assert.are.equal(56, #stored) -- AMENDED 2026-12-16: was 31, as above
         assert.are.equal(first.url, stored[1].url)
     end)
 

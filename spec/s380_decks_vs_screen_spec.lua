@@ -65,6 +65,31 @@ local function vs_of(cap)
     return writes["engineDecksVsImg_" .. cap .. ".image"], writes["engineDecksVsImg_" .. cap .. ".active"]
 end
 
+-- AMENDED (S387's 24 wide pictures are uploaded, Setup.VS_ART filled): a side shows its Seeker's wide picture and
+-- hides the portrait; the portrait (this spec's subject) is the fallback, covered by taking a Seeker's entry out of
+-- Setup.VS_ART inside a test and putting it back after. `shown(cap)` is the picture a side shows, whichever kind.
+local function shown(cap)
+    if writes["engineDecksVsArt_" .. cap .. ".active"] == "true" then
+        return writes["engineDecksVsArt_" .. cap .. ".image"]
+    end
+    if writes["engineDecksVsImg_" .. cap .. ".active"] == "true" then
+        return writes["engineDecksVsImg_" .. cap .. ".image"]
+    end
+    return nil
+end
+
+local saved_art = {}
+local function without_art(key)
+    saved_art[key] = Setup.VS_ART[key]
+    Setup.VS_ART[key] = nil
+end
+after_each(function()
+    for key, v in pairs(saved_art) do
+        Setup.VS_ART[key] = v
+    end
+    saved_art = {}
+end)
+
 describe("S380 V: the VS matchup behind the loading bar", function()
     it("V1. the XML: inside the loading state, declared before the bar (so it draws under it), Red left", function()
         local xml = DecksUI.get_xml()
@@ -94,6 +119,14 @@ describe("S380 V: the VS matchup behind the loading bar", function()
 
     it("V2. show_loading paints Red's Seeker on the left, Blue's on the right", function()
         DecksUI.show_loading("sigrith", "thundersteps")
+        assert.are.equal("engineSeekerVs_sigrith_red", shown("Red"))
+        assert.are.equal("engineSeekerVs_thundersteps_blue", shown("Blue"))
+        assert.are.equal("false", select(2, vs_of("Red")))
+        -- the portrait fallback
+        without_art("sigrith")
+        without_art("thundersteps")
+        record()
+        DecksUI.show_loading("sigrith", "thundersteps")
         local img, on = vs_of("Red")
         assert.are.equal("engineSeekerPortrait_sigrith", img)
         assert.are.equal("true", on)
@@ -106,9 +139,11 @@ describe("S380 V: the VS matchup behind the loading bar", function()
         DecksUI.show_loading(nil, "auric")
         local _, on = vs_of("Red")
         assert.are.equal("false", on)
-        assert.are.equal("engineSeekerPortrait_auric", (vs_of("Blue")))
+        assert.is_nil(shown("Red"))
+        assert.are.equal("engineSeekerVs_auric_blue", shown("Blue"))
         DecksUI.show_loading("kar_mamok_not_a_key", "auric")
         assert.are.equal("false", select(2, vs_of("Red")))
+        assert.is_nil(shown("Red"))
     end)
 
     it("V4. every Seeker of the menu has a registered portrait the VS screen can name", function()
@@ -139,11 +174,11 @@ describe("S380 V: the VS matchup behind the loading bar", function()
             State.remote_players = r.remote
             DecksUI.open({ red = "griza", blue = "auric" })
             onConfirmDecks()
-            assert.are.equal("engineSeekerPortrait_griza", (vs_of("Red")), i)
-            assert.are.equal("engineSeekerPortrait_auric", (vs_of("Blue")), i)
+            assert.are.equal("engineSeekerVs_griza_red", shown("Red"), i)
+            assert.are.equal("engineSeekerVs_auric_blue", shown("Blue"), i)
             -- and on the Start state, still
             DecksUI.show_start()
-            assert.are.equal("true", select(2, vs_of("Red")), i)
+            assert.are.equal("engineSeekerVs_griza_red", shown("Red"), i)
         end
     end)
 
@@ -152,7 +187,7 @@ describe("S380 V: the VS matchup behind the loading bar", function()
         DecksUI.choose("red", "custom")
         assert.is_true(DecksUI.apply_import("red", import_of("griza")))
         onConfirmDecks()
-        assert.are.equal("engineSeekerPortrait_griza", (vs_of("Red")))
+        assert.are.equal("engineSeekerVs_griza_red", shown("Red"))
     end)
 
     it("V7. a reload between Ready and Start: the matchup comes back from the seats' deck sources", function()
@@ -160,8 +195,8 @@ describe("S380 V: the VS matchup behind the loading bar", function()
         State.players.player2.deck_source = { kind = "official", seeker = "londriel" }
         State.pending_decision = { type = "setup_ready" }
         DecksUI.reopen_at_start()
-        assert.are.equal("engineSeekerPortrait_morrida", (vs_of("Red")))
-        assert.are.equal("engineSeekerPortrait_londriel", (vs_of("Blue")))
+        assert.are.equal("engineSeekerVs_morrida_red", shown("Red"))
+        assert.are.equal("engineSeekerVs_londriel_blue", shown("Blue"))
         State.pending_decision = nil
     end)
 end)

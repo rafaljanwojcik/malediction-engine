@@ -58,7 +58,9 @@ do
     ---plate behind the bar.
     D.VS_ART_W = 900
     ---(third look) the matchup title's parts: each name's box and the "vs" box between them.
-    D.VS_NAME_W, D.VS_MID_W = 420, 60
+    ---(owner, fifth look: full names, "GRIZA, LINGERING WOUND") 620 px a name, was 420.
+    D.VS_NAME_W, D.VS_MID_W = 620, 60
+    D.VS_NAME_FONT, D.VS_NAME_FONT_MIN = 26, 18
     D.VS_PLATE = "#1410125F"
     ---(fourth look) the dark outline that keeps a text readable over the pictures without a plate.
     D.VS_OUTLINE = ' outline="#000000DD" outlineSize="2 -2"'
@@ -2236,6 +2238,23 @@ do
         return nil
     end
 
+    ---(fifth look) A Seeker's name on the loading card: its full menu name, upper case ("GRIZA, LINGERING WOUND").
+    ---@return string
+    function D.vs_name(key)
+        if key == nil then
+            return "?"
+        end
+        return D.seeker_name(key):upper()
+    end
+
+    ---The font size that keeps `name` on one line in its VS_NAME_W box (an upper-case bold character taken as 0.7
+    ---em wide): VS_NAME_FONT, smaller only when needed, never below VS_NAME_FONT_MIN.
+    ---@return integer
+    function D.vs_name_font(name)
+        local need = math.floor(D.VS_NAME_W / (math.max(1, #tostring(name)) * 0.7))
+        return math.max(D.VS_NAME_FONT_MIN, math.min(D.VS_NAME_FONT, need))
+    end
+
     ---S387: a Seeker's wide matchup picture for a side (its registered asset engineSeekerVs_<key>_<side>), or nil.
     ---@return string|nil
     function D.vs_art(key, side)
@@ -2260,8 +2279,12 @@ do
         D._set("engineDecksTitle", "text", D.short_upper(red_key or "?") .. "  vs  " .. D.short_upper(blue_key or "?"))
         -- (third look) the title over the pictures takes its place while loading
         D._set("engineDecksTitle", "active", "false")
-        D._set("engineDecksVsName_Red", "text", D.short_upper(red_key or "?"))
-        D._set("engineDecksVsName_Blue", "text", D.short_upper(blue_key or "?"))
+        -- (fifth look) the Seekers' full names, a smaller font only for a name that would not fit its box
+        for side, key in pairs({ red = red_key or false, blue = blue_key or false }) do
+            local name = D.vs_name(key or nil)
+            D._set("engineDecksVsName_" .. D.CAPS[side], "text", name)
+            D._set("engineDecksVsName_" .. D.CAPS[side], "fontSize", tostring(D.vs_name_font(name)))
+        end
         -- S380 / S387: the matchup: a side's wide picture when it has one, else its portrait (a Seeker with
         -- neither: that side stays empty)
         for side, key in pairs({ red = red_key or false, blue = blue_key or false }) do

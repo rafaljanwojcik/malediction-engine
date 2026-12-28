@@ -34,6 +34,15 @@ local function attr(tag, name)
     return tag and tag:match("%s" .. name .. '="([^"]*)"')
 end
 
+-- AMENDED (the 24 pictures are uploaded and Setup.VS_ART is filled): a test that takes an entry out to cover the
+-- portrait fallback puts the real one back afterwards (the values are never edited here)
+local saved_art = {}
+
+local function without_art(key)
+    saved_art[key] = Setup.VS_ART[key]
+    Setup.VS_ART[key] = nil
+end
+
 before_each(function()
     _tts_mock.snapshot()
     State.init()
@@ -42,7 +51,10 @@ before_each(function()
 end)
 
 after_each(function()
-    Setup.VS_ART.griza = nil
+    for key, v in pairs(saved_art) do
+        Setup.VS_ART[key] = v
+    end
+    saved_art = {}
     D.reset()
     _tts_mock.restore()
 end)
@@ -78,6 +90,23 @@ describe("S387 T: the matchup title over the pictures (owner, third look)", func
             assert.is_nil(xml:find('text="VS"', 1, true))
         end
     )
+
+    it("T3. the full Seeker names (owner): GRIZA, LINGERING WOUND; every name fits its box on one line", function()
+        D.show_loading("griza", "polinore")
+        assert.are.equal("GRIZA, LINGERING WOUND", writes["engineDecksVsName_Red.text"])
+        assert.are.equal("POLINORE, PRIME ARCHIVIST", writes["engineDecksVsName_Blue.text"])
+        -- the boxes stay inside the 1500 px card, either side of the centred vs
+        assert.is_true(D.VS_MID_W / 2 + D.VS_NAME_W <= D.PANEL_W / 2 - 10)
+        for _, key in ipairs(Setup.seeker_keys()) do
+            local name = D.vs_name(key)
+            assert.are.equal(Setup.seeker_name(key):upper(), name)
+            local font = D.vs_name_font(name)
+            -- an upper-case bold character is at most about 0.7 em wide
+            assert.is_true(#name * 0.7 * font <= D.VS_NAME_W, name .. " at " .. font)
+            assert.is_true(font >= 18 and font <= 26, name)
+        end
+        assert.are.equal(tostring(D.vs_name_font("GRIZA, LINGERING WOUND")), writes["engineDecksVsName_Red.fontSize"])
+    end)
 
     it(
         "T2. show_loading writes the names; the panel's own title steps aside while loading, back on the Decks",
@@ -137,21 +166,30 @@ describe("S387 V: the wide matchup pictures", function()
         end
     )
 
-    it("V3. the asset table: empty now; a Seeker's two URLs become two registered assets", function()
-        assert.are.same({}, Setup.VS_ART)
-        Setup.VS_ART.griza = { red = "111/AAA/", blue = "222/BBB/" }
+    -- AMENDED (VS_ART filled): every Seeker has both pictures; taking one out leaves no asset and no picture
+    it("V3. the asset table: every Seeker's two URLs are two registered assets; a missing one is none", function()
         local got = {}
         for _, a in ipairs(Setup.faction_assets()) do
             got[a.name] = a.url
         end
-        assert.are.equal("https://steamusercontent-a.akamaihd.net/ugc/111/AAA/", got.engineSeekerVs_griza_red)
-        assert.are.equal("https://steamusercontent-a.akamaihd.net/ugc/222/BBB/", got.engineSeekerVs_griza_blue)
-        assert.are.equal("engineSeekerVs_griza_red", D.vs_art("griza", "red"))
+        for _, key in ipairs(Setup.seeker_keys()) do
+            for _, side in ipairs({ "red", "blue" }) do
+                local url = Setup.VS_ART[key] and Setup.VS_ART[key][side]
+                assert.is_truthy(url, key .. " " .. side)
+                assert.are.equal(
+                    "https://steamusercontent-a.akamaihd.net/ugc/" .. url,
+                    got["engineSeekerVs_" .. key .. "_" .. side]
+                )
+                assert.are.equal("engineSeekerVs_" .. key .. "_" .. side, D.vs_art(key, side))
+            end
+        end
+        without_art("auric")
         assert.is_nil(D.vs_art("auric", "red"))
     end)
 
     it("V4. a side with its picture shows it (not the portrait); a side without keeps the portrait", function()
-        Setup.VS_ART.griza = { red = "111/AAA/", blue = "222/BBB/" }
+        -- AMENDED (VS_ART filled): Auric's entry taken out to cover the fallback
+        without_art("auric")
         D.show_loading("griza", "auric")
         assert.are.equal("engineSeekerVs_griza_red", writes["engineDecksVsArt_Red.image"])
         assert.are.equal("true", writes["engineDecksVsArt_Red.active"])
