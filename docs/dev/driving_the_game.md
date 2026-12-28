@@ -3847,6 +3847,24 @@ Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), 
 `role`, `choice`, `style`, `ready`, `status`), `DecksUI.choice_of(side)`, `State.players[pk].deck_source` (saved) and
 `State.decks_stage` (`"loading"` from the confirm to Start, then `"done"`; saved).
 
+**Driving the Decks screen with a real mouse (measured live on TTS 2.0, 2026-12-28).**
+
+- Hover needs relative mouse motion. `SetCursorPos` moves the pointer on screen, but the game's XmlUI does not see
+  it: `onMouseEnter` never fires and the enlarged card stays hidden, while a click at the new spot still works. Move
+  with relative `mouse_event(MOUSEEVENTF_MOVE, dx, dy)` steps toward the target.
+- With a 1920x1080 window the half's icons sit at y 273: x 416 / 586 / 756 on Red's half and 1164 / 1334 / 1504 on
+  Blue's; READY is at (858, 889) and (1606, 889); START THE GAME at (960, 573).
+- TTS 2.0 holds a mod's first request to a new destination until the host allows it in the game's Permissions panel
+  (shield icon, bottom left). That covers a Custom deck's LOAD (malediction.gg) and the connector pairing
+  (127.0.0.1). The callback does not run meanwhile. After `DecksUI.PERMISSION_HINT_S` (3 s) the Decks panel steps
+  aside for a small wait card (`engineDecksWait`, "Back to decks" = `onDecksWaitBack`), because TTS draws its own
+  panels under the mod's XmlUI and the Decks panel covers the Allow buttons. A reply or the 20 s timeout brings the
+  panel back. The Allow click is the host's: a driver must not press it.
+  The Deck Analyser's link row does the same with its own card (`engineAnalyserWait`, "Back to analyser" =
+  `onAnalyserWaitBack`).
+- The official deck builder page (malediction.gg/play-network/decks) lists public decks; their share ids work in
+  the JSON link `https://malediction.gg/wp-json/malediction/v1/deck/<id>/tts`.
+
 #### 8.2.4 The engine HUD — `lua/ui.lua`
 
 Every one of these is an XmlUI `onClick`, so TTS invokes them as `(player, value, id)` — **the

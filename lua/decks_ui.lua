@@ -345,8 +345,12 @@ do
     -- The XML (installed once by main.lua's onLoad)
     -- =================================================================
 
+    ---S355: the three icons' spacing, which is also each label's width. 170, not 140: at 12 px a character is about
+    ---6 px, and "plans ahead, uses lookups" (25 characters, 150 px) was cut in a 140 px box.
+    D.ICON_STEP = 170
+
     function D._icon_x(n)
-        return math.floor((D.HALF_W - 3 * 140) / 2) + (n - 1) * 140
+        return math.floor((D.HALF_W - 3 * D.ICON_STEP) / 2) + (n - 1) * D.ICON_STEP
     end
 
     function D._slot_xy(i)
@@ -699,13 +703,13 @@ do
                 prefix = "engineDecks",
                 cap = cap,
                 n = n,
-                x = bx + 40,
+                x = bx + math.floor((D.ICON_STEP - 60) / 2),
                 y = 78,
                 size = 60,
                 font = 22,
                 label_x = bx,
                 label_y = 142,
-                label_w = 140,
+                label_w = D.ICON_STEP,
                 label_h = 34,
                 label_font = 12,
                 handler = "onDecksIcon_" .. cap .. "_" .. n,
@@ -721,18 +725,17 @@ do
                 cap
             )
         )
-        add(
-            f(
-                '<InputField id="engineDecksUrl_%s" onValueChanged="onDecksUrl_%s" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="0 0" width="560" height="30" fontSize="13" characterLimit="400"'
-                    .. ' placeholder="paste the deck builder JSON URL, then LOAD"'
-                    .. ' colors="#1B1517|#241D20|#241D20|#1B1517"'
-                    .. ' textColor="%s" />',
-                cap,
-                cap,
-                C.text
-            )
-        )
+        add(f(
+            '<InputField id="engineDecksUrl_%s" onValueChanged="onDecksUrl_%s" rectAlignment="UpperLeft"'
+                .. ' offsetXY="0 0" width="560" height="30" fontSize="13" characterLimit="400"'
+                -- (S355: a capital first letter; TTS cuts an italic lower-case p at the left edge, trims spaces)
+                .. ' placeholder="Paste the deck builder JSON URL, then LOAD"'
+                .. ' colors="#1B1517|#241D20|#241D20|#1B1517"'
+                .. ' textColor="%s" />',
+            cap,
+            cap,
+            C.text
+        ))
         add(
             f(
                 '<Button id="engineDecksLoadUrl_%s" onClick="onDecksLoadUrl_%s" text="LOAD" rectAlignment="UpperLeft"'
@@ -893,7 +896,53 @@ do
         D._big_xml(xml, "Blue")
         D._big_xml(xml, "All")
         xml[#xml + 1] = "</Panel>"
+        D._wait_xml(xml)
         return table.concat(xml, "\n")
+    end
+
+    ---S355: the card a LOAD shows while TTS 2.0 holds its request for the Permissions prompt (D._show_wait). Beside
+    ---the Decks panel, not inside it (it shows while that panel is hidden); small and centred, so the bottom left of
+    ---the screen, where TTS draws its Permissions panel UNDER the mod's XmlUI, stays free. For everyone: the prompt
+    ---is on the host's screen whoever pressed LOAD.
+    function D._wait_xml(xml)
+        local C = D.COLOR
+        local f = string.format
+        xml[#xml + 1] = f(
+            '<Panel id="engineDecksWait" active="false" rectAlignment="MiddleCenter" width="560" height="220"'
+                .. ' color="%s">',
+            C.frame
+        )
+        xml[#xml + 1] = f(
+            '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="556" height="216" color="%s" />',
+            C.panel
+        )
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksWaitTitle" raycastTarget="false" text="Reading the deck..."'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -16" width="520" height="34" fontSize="22"'
+                .. ' fontStyle="Bold" color="%s" alignment="MiddleCenter" />',
+            C.gold
+        )
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksWaitLine" raycastTarget="false"'
+                .. ' text="The host: open Permissions (bottom left) and click Allow for This Mod."'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -58" width="520" height="48" fontSize="16" color="%s"'
+                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
+            C.text
+        )
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksWaitNote" raycastTarget="false"'
+                .. ' text="Tabletop Simulator asks once before a mod may reach the deck builder (malediction.gg)."'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -110" width="520" height="36" fontSize="13" color="%s"'
+                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
+            C.muted
+        )
+        xml[#xml + 1] = f(
+            '<Button id="engineDecksWaitBack" onClick="onDecksWaitBack" text="Back to decks"'
+                .. ' rectAlignment="LowerCenter" offsetXY="0 18" width="200" height="40" fontSize="16"'
+                .. ' fontStyle="Bold" textColor="#1A1410" colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
+            C.gold
+        )
+        xml[#xml + 1] = "</Panel>"
     end
 
     -- =================================================================
@@ -1098,6 +1147,65 @@ do
 
     ---Seconds a LOAD waits for the deck builder before it says the deck could not be read (U23).
     D.FETCH_TIMEOUT_S = 20
+    ---S355: Tabletop Simulator 2.0 holds a mod's first request to a new destination (malediction.gg) until the HOST
+    ---allows it in the game's own Permissions panel (bottom left), and the request's callback does not run meanwhile.
+    ---TTS draws that panel UNDER the mod's XmlUI, so the Decks panel covers its Allow buttons: a LOAD with no reply
+    ---after PERMISSION_HINT_S seconds takes the panel down and shows the small wait card (engineDecksWait) instead.
+    ---(The pairing panel's AgentLink.PERMISSION_HINT_S handles the same TTS behaviour.)
+    D.PERMISSION_HINT_S = 3
+    ---The timeout's status line. (Shorter than one line more of text: it must fit the status line's D.STATUS_MAX.)
+    D.TIMEOUT_LINE = "The deck builder did not answer in "
+        .. D.FETCH_TIMEOUT_S
+        .. " s. If Tabletop Simulator asked for network access, allow it in Permissions (bottom left), then press"
+        .. " LOAD again."
+    ---The LOAD whose wait card is up (its token), or nil.
+    D._wait_for = nil
+
+    ---Show the wait card for a LOAD (token): the Decks panel and the enlarged card go. For everyone.
+    function D._show_wait(token)
+        D._hide_big()
+        D._wait_for = token
+        D._set("engineDecksPanel", "active", "false")
+        D._set("engineDecksWait", "active", "true")
+    end
+
+    ---Take the wait card down (the caller shows or hides the Decks panel). Nothing to do when it is not up.
+    ---@return boolean was_up
+    function D._clear_wait()
+        if D._wait_for == nil then
+            return false
+        end
+        D._wait_for = nil
+        D._set("engineDecksWait", "active", "false")
+        return true
+    end
+
+    ---A LOAD ended (its reply, its timeout, a new LOAD): its wait card, if up, goes and the Decks panel is back.
+    ---A card another LOAD put up stays.
+    function D._end_wait(token)
+        if token ~= nil and D._wait_for ~= token then
+            return
+        end
+        if D._clear_wait() then
+            D._set("engineDecksPanel", "active", "true")
+        end
+    end
+
+    ---"Back to decks": the card goes and the panel is back at once; the request keeps waiting and may still answer.
+    ---Online only a seat's colour may (a spectator may not); a scripted call (no colour) and hot seat always may.
+    ---@return boolean back
+    function D.wait_back(color)
+        if color ~= nil and State and State.hot_seat == false then
+            if color ~= D.color_of("red") and color ~= D.color_of("blue") then
+                return false
+            end
+        end
+        if D._wait_for == nil then
+            return false
+        end
+        D._end_wait(nil)
+        return true
+    end
     ---Seconds Start waits for the connector to take the Hard opponent's style before it is offered anyway (U8).
     D.STYLE_WAIT_S = 20
 
@@ -1108,6 +1216,7 @@ do
     function D.open(selection)
         selection = selection or {}
         D._forget()
+        D._clear_wait()
         D.sides = {}
         D.big_shown = {}
         D._load = {}
@@ -1270,6 +1379,8 @@ do
         if not (DeckBuild and DeckBuild.fetch_import) then
             return false
         end
+        -- (S355) a new LOAD takes down a wait card still up
+        D._end_wait(nil)
         D.say_status(side, "Reading the deck...")
         D._load = D._load or {}
         local token = { side = s, owner = color }
@@ -1283,10 +1394,19 @@ do
                 return
             end
             D._load[side] = nil
+            D._end_wait(token)
             D.apply_import(side, res, why)
         end)
         if ok == true and D._load[side] == token then
             local wait = rawget(_G, "Wait")
+            if wait and wait.time then
+                -- (S355) no reply yet: TTS 2.0 may be holding it for the host's Permissions prompt
+                wait.time(function()
+                    if current() then
+                        D._show_wait(token)
+                    end
+                end, D.PERMISSION_HINT_S)
+            end
             if wait and wait.condition then
                 wait.condition(
                     function() end,
@@ -1297,12 +1417,8 @@ do
                     function()
                         if current() then
                             D._load[side] = nil
-                            D.say_status(
-                                side,
-                                "The deck could not be read: the deck builder did not answer in "
-                                    .. D.FETCH_TIMEOUT_S
-                                    .. " s. Press LOAD to try again."
-                            )
+                            D._end_wait(token)
+                            D.say_status(side, D.TIMEOUT_LINE)
                         end
                     end
                 )
@@ -1473,6 +1589,7 @@ do
     ---The panel's loading state: "<Seeker> vs <Seeker>", the bar at 0, Start hidden.
     function D.show_loading(red_key, blue_key)
         D._hide_big()
+        D._clear_wait()
         D._set("engineDecksHalves", "active", "false")
         D._set("engineDecksTitle", "text", D.short_upper(red_key or "?") .. "  vs  " .. D.short_upper(blue_key or "?"))
         D._set("engineDecksLoadBar", "percentage", "0")
@@ -1660,6 +1777,7 @@ do
     ---Take the panel down (Start, a new game).
     function D.close()
         D._hide_big()
+        D._clear_wait()
         D.stage = nil
         D._set(D.PANEL_ID, "active", "false")
     end
@@ -1707,7 +1825,8 @@ do
         local big = "engineDecksBig_" .. viewer
         local i = tonumber(tostring(id or ""):match("^engineDecksCard_%a+_(%d+)$"))
         local e = s and i and s.entries and s.entries[i]
-        if not entered or not e or not e.face or D.stage ~= "choose" then
+        -- (S355: none while the wait card is up)
+        if not entered or not e or not e.face or D.stage ~= "choose" or D._wait_for ~= nil then
             if D.big_shown[viewer] then
                 D._set(big, "active", "false")
                 D.big_shown[viewer] = nil
@@ -1757,6 +1876,12 @@ end
 
 function onDecksStart(player)
     DecksUI.click_start(player and player.color or nil)
+end
+
+---S355: the wait card's "Back to decks". (Set through _G, as the per-half handlers above are, so it needs no
+---.luacheckrc entry.)
+_G.onDecksWaitBack = function(player)
+    DecksUI.wait_back(player and player.color or nil)
 end
 
 ---The programmatic driver for test drivers and the bot harness: every human half Ready with its current choice.

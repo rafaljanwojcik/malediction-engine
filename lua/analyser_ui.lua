@@ -97,6 +97,13 @@ do
 
     ---Seconds a LOAD waits for the deck builder (DecksUI's).
     A.FETCH_TIMEOUT_S = DecksUI.FETCH_TIMEOUT_S or 20
+    ---S356: seconds a LOAD waits for a reply before the analyser panel goes and the wait card shows (DecksUI's: TTS
+    ---2.0 holds a mod's first request to malediction.gg for the host's Permissions prompt, drawn UNDER the XmlUI).
+    A.PERMISSION_HINT_S = DecksUI.PERMISSION_HINT_S or 3
+    ---The id of the wait card (declared by A._wait_xml from DecksUI's card).
+    A.WAIT_ID = "engineAnalyserWait"
+    ---The LOAD whose wait card is up (its token), or nil. Session memory: a reload starts with the card hidden.
+    A._wait_for = nil
 
     function A._say(msg)
         local p = rawget(_G, "printToAll")
@@ -405,7 +412,7 @@ do
             xml[#xml + 1] = f(
                 '<InputField id="engineAnalyserUrl" onValueChanged="onAnalyserUrl" rectAlignment="UpperLeft"'
                     .. ' offsetXY="0 0" width="330" height="28" fontSize="12" characterLimit="400"'
-                    .. ' placeholder="paste the deck builder JSON URL, then LOAD"'
+                    .. ' placeholder="Paste the deck builder JSON URL, then LOAD"'
                     .. ' colors="#1B1517|#241D20|#241D20|#1B1517" textColor="%s" />',
                 C.text
             )
@@ -459,12 +466,13 @@ do
             )
             xml[#xml + 1] = "</Panel>"
         end
+        -- (S356: 56 high, three lines, so the Decks screen's timeout line, DecksUI.TIMEOUT_LINE, fits the 432 width)
         A._text(xml, {
             id = "engineAnalyserStatus_" .. cap,
             x = 14,
             y = 692,
             w = 432,
-            h = 40,
+            h = 56,
             color = C.muted,
             wrap = true,
         })
@@ -696,7 +704,25 @@ do
             DecksUI.big_panel_xml(xml, A.PREFIX, viewer, DecksUI.BIG_W, DecksUI.BIG_H)
         end
         xml[#xml + 1] = "</Panel>"
+        A._wait_xml(xml)
         return table.concat(xml, "\n")
+    end
+
+    ---S356: the card a LOAD shows while TTS 2.0 holds its request for the Permissions prompt (A._show_wait): the
+    ---Decks screen's card (DecksUI._wait_xml: the same size, texts and look), under the ids engineAnalyserWait*,
+    ---its button "Back to analyser" (onAnalyserWaitBack). Beside the analyser panel, not inside it (it shows while
+    ---that panel is hidden; main.lua adds A.get_xml() at the engine document's top level). For everyone.
+    function A._wait_xml(xml)
+        if not DecksUI._wait_xml then
+            return
+        end
+        local card = {}
+        DecksUI._wait_xml(card)
+        local out = table.concat(card, "\n")
+        out = out:gsub("engineDecksWait", "engineAnalyserWait")
+        out = out:gsub("onDecksWaitBack", "onAnalyserWaitBack")
+        out = out:gsub('text="Back to decks"', 'text="Back to analyser"')
+        xml[#xml + 1] = out
     end
 
     -- =================================================================
@@ -865,6 +891,8 @@ do
         end
         A.is_open = true
         A.big_shown = {}
+        -- (S356) a wait card still up goes; the panel is shown below
+        A._clear_wait()
         DecksUI._forget()
         A._set("engineAnalyserStatus", "text", "")
         A.paint()
@@ -879,6 +907,7 @@ do
     ---UI_Engine.set_vs_bot_menu, is under way); else it comes back on its home page.
     function A.close(keep_menu)
         A._hide_big()
+        A._clear_wait()
         A.is_open = false
         A._set(A.PANEL_ID, "active", "false")
         if not keep_menu and UI_Engine and UI_Engine.landing_open then
@@ -987,6 +1016,8 @@ do
         if url ~= nil then
             s.url = tostring(url)
         end
+        -- (S356) a new LOAD takes down a wait card still up
+        A._end_wait(nil)
         A.say_status("mine", "Reading the deck...")
         local token = { side = s, owner = color }
         A._load = token
@@ -994,6 +1025,8 @@ do
             return A._load == token and A.sides.mine == s and A.is_open
         end
         local ok = DeckBuild.fetch_import(s.url, function(res, why)
+            -- (S356) this LOAD's card goes in every case (a no-op when the card is another LOAD's or down)
+            A._end_wait(token)
             -- a reply after another LOAD, after another Seeker was picked (or the screen closed) changes nothing
             if not current() then
                 return
@@ -1003,6 +1036,14 @@ do
         end)
         if ok == true and A._load == token then
             local wait = rawget(_G, "Wait")
+            if wait and wait.time then
+                -- (S356) no reply yet: TTS 2.0 may be holding it for the host's Permissions prompt
+                wait.time(function()
+                    if current() then
+                        A._show_wait(token)
+                    end
+                end, A.PERMISSION_HINT_S)
+            end
             if wait and wait.condition then
                 wait.condition(
                     function() end,
@@ -1011,20 +1052,68 @@ do
                     end,
                     A.FETCH_TIMEOUT_S,
                     function()
+                        A._end_wait(token)
                         if current() then
                             A._load = nil
-                            A.say_status(
-                                "mine",
-                                "The deck could not be read: the deck builder did not answer in "
-                                    .. A.FETCH_TIMEOUT_S
-                                    .. " s. Press LOAD to try again."
-                            )
+                            A.say_status("mine", DecksUI.TIMEOUT_LINE)
                         end
                     end
                 )
             end
         end
         return ok == true
+    end
+
+    -- =================================================================
+    -- S356: the wait card (the Decks screen's, DecksUI._show_wait and its kin)
+    -- =================================================================
+
+    ---Show the wait card for a LOAD (token): the analyser panel and the enlarged card go. For everyone.
+    function A._show_wait(token)
+        A._hide_big()
+        A._wait_for = token
+        A._set(A.PANEL_ID, "active", "false")
+        A._set(A.WAIT_ID, "active", "true")
+    end
+
+    ---Take the wait card down (the caller shows or hides the analyser panel). Nothing to do when it is not up.
+    ---@return boolean was_up
+    function A._clear_wait()
+        if A._wait_for == nil then
+            return false
+        end
+        A._wait_for = nil
+        A._set(A.WAIT_ID, "active", "false")
+        return true
+    end
+
+    ---A LOAD ended (its reply, its timeout, a new LOAD; token nil: whichever is up): its card, if up, goes and the
+    ---analyser panel is back. A card another LOAD put up stays.
+    function A._end_wait(token)
+        if token ~= nil and A._wait_for ~= token then
+            return
+        end
+        if A._clear_wait() then
+            A._set(A.PANEL_ID, "active", "true")
+        end
+    end
+
+    ---"Back to analyser": the card goes and the analyser is back at once; the request keeps waiting and may still
+    ---answer. Online only a seat's colour may (a spectator may not), and while your column holds a custom deck private
+    ---to a colour only that colour (A.may_change, as the column's other handlers); a scripted call (no colour) and hot
+    ---seat (bar the private rule, which is online only) always may.
+    ---@return boolean back
+    function A.wait_back(color)
+        if color ~= nil and State and State.hot_seat == false then
+            if color ~= DecksUI.color_of("red") and color ~= DecksUI.color_of("blue") then
+                return false
+            end
+        end
+        if A._wait_for == nil or not A.may_change(color) then
+            return false
+        end
+        A._end_wait(nil)
+        return true
     end
 
     ---Use an imported deck as yours (DecksUI.import_refusal decides), or say why not. A deck of another Seeker
@@ -1103,7 +1192,8 @@ do
         local e = s and i and s.entries and s.entries[i]
         -- a private custom deck's cards enlarge for its owner only
         local hidden = side == "mine" and A.private_owner() ~= nil and color ~= A.private_owner()
-        if not entered or not e or not e.face or not A.is_open or hidden then
+        -- (S356: none while the wait card is up)
+        if not entered or not e or not e.face or not A.is_open or hidden or A._wait_for ~= nil then
             if A.big_shown[viewer] then
                 A._set("engineAnalyserBig_" .. viewer, "active", "false")
                 A.big_shown[viewer] = nil
@@ -1124,7 +1214,8 @@ do
 end
 
 -- =================================================================
--- XmlUI handlers (TTS calls an onClick as (player, value, id)). No colour gate: a menu-time screen.
+-- XmlUI handlers (TTS calls an onClick as (player, value, id)). No colour gate: a menu-time screen
+-- (bar a private custom deck's owner rule, and the wait card's seat rule: AnalyserUI.wait_back).
 -- =================================================================
 
 for side, cap in pairs(AnalyserUI.CAPS) do
@@ -1163,4 +1254,9 @@ end
 
 _G.onAnalyserBack = function()
     AnalyserUI.back()
+end
+
+---S356: the wait card's "Back to analyser" (a seat's colour online; AnalyserUI.wait_back).
+_G.onAnalyserWaitBack = function(player)
+    AnalyserUI.wait_back(player and player.color or nil)
 end
