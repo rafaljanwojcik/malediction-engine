@@ -3862,6 +3862,14 @@ Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), 
   panel back. The Allow click is the host's: a driver must not press it.
   The Deck Analyser's link row does the same with its own card (`engineAnalyserWait`, "Back to analyser" =
   `onAnalyserWaitBack`).
+  Measured 2026-12-28 with the owner's yes for that session: "Allow for This Mod" is asked once per destination and
+  is kept across reloads of the same save. After it, a real pairing completes (code typed into the panel), the
+  connector takes the Hard style (`DecksUI.style_state()` = `"ok"`), Start raises `agent_plan` with the "preparing
+  its setup plan" banner and no terrain prompt, a Custom LOAD imports 30 cards and switches the Seeker, and the
+  Deck Analyser opens after one pairing and again without the panel for the rest of the session.
+- Driving the game's own panels with the CLI: `tts menu inspect --query "<label>"` then `menu act <id> activate`
+  with that snapshot and revision. The Permissions panel collapses by itself after a few seconds, so open it and
+  press the button in one go; a plain `menu inspect --limit 200` can miss its buttons.
 - The official deck builder page (malediction.gg/play-network/decks) lists public decks; their share ids work in
   the JSON link `https://malediction.gg/wp-json/malediction/v1/deck/<id>/tts`.
 
