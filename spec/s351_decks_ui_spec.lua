@@ -172,7 +172,8 @@ describe("S351 B: a half painted from the real lists", function()
         assert.are.equal("engineSeekerPortrait_sigrith", writes["engineDecksPortrait_Red.image"])
         -- Sigrith has no community list: greyed, "no list yet"; Thundersteps has
         assert.are.equal("Malediction Stats\nno list yet", writes["engineDecksIconLabel_Red_2.text"])
-        assert.are.equal(DecksUI.COLOR.dim, writes["engineDecksIconGlyph_Red_2.color"])
+        -- AMENDED 2026-12-28: Malediction Stats shows its logo, faded when there is no list
+        assert.are.equal("#FFFFFF55", writes["engineDecksIconImg_Red_2.color"])
         assert.are.equal("Malediction Stats\ncommunity list", writes["engineDecksIconLabel_Blue_2.text"])
         assert.are.equal(DecksUI.COLOR.gold, writes["engineDecksIconRing_Red_1.color"])
         local lists = DeckBuild.lists_for("sigrith")
@@ -528,6 +529,10 @@ describe("S351 G: the enlarged card", function()
         local x = tonumber(writes["engineDecksBig_All.offsetXY"]:match("^(%-?%d+)"))
         assert.is_true(x >= DecksUI.HALF_X.red and x + DecksUI.BIG_W + 6 <= DecksUI.HALF_X.red + DecksUI.HALF_W)
         _G.onDecksCardHoverEnd_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
+        -- AMENDED 2026-12-28 (owner): the full-size card stays when the pointer leaves (S390: its arrows step
+        -- through the wall); a click on it closes it
+        assert.are.equal("true", writes["engineDecksBig_All.active"])
+        _G.onDecksBigClose({ color = "Red" })
         assert.are.equal("false", writes["engineDecksBig_All.active"])
         assert.is_nil(writes["engineDecksBig_Red.active"])
     end)

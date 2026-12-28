@@ -119,8 +119,10 @@ describe("S386 G: the geometry", function()
                     assert.is_true(inside(card, lift.x, lift.x + lift.w, lift.y, lift.y + lift.h), side .. i)
                     local mx, my = D.mag_xy(side, i)
                     local mag = { x = mx, y = my, w = D.MAG, h = D.MAG }
-                    -- on the card (a click there is the card's) and on the lift (seen)
-                    assert.is_true(inside(mag, card.x, card.x + card.w, card.y, card.y + card.h), side .. i)
+                    -- AMENDED 2026-12-28 (owner): in the lifted card's top-right corner
+                    assert.is_true(inside(mag, lift.x, lift.x + lift.w, lift.y, lift.y + lift.h), side .. i)
+                    assert.are.equal(lift.x + lift.w - D.MAG - 7, mx)
+                    assert.are.equal(lift.y + 7, my)
                 end
             end
             -- a middle card is centred
@@ -173,18 +175,23 @@ describe("S386 D: the Decks screen", function()
         assert.is_true(lift_on("All"))
     end)
 
-    it("D3. leaving the card closes both; a late leave of another card closes nothing", function()
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
-        _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_4")
-        _G.onDecksCardHoverEnd_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
-        assert.is_true(lift_on("All"))
-        _G.onDecksCardClick_Red({ color = "Red" }, "-1", "engineDecksCard_Red_4")
-        _G.onDecksCardHoverEnd_Red({ color = "Red" }, nil, "engineDecksCard_Red_4")
-        assert.are.equal("false", writes["engineDecksLift_All.active"])
-        assert.are.equal("false", writes["engineDecksMag_All.active"])
-        assert.are.equal("false", writes["engineDecksBig_All.active"])
-    end)
+    -- AMENDED 2026-12-28 (owner): leaving the card drops its lift only; the full-size card stays (S390)
+    it(
+        "D3. leaving the card drops its lift (the full-size card stays); a late leave of another changes nothing",
+        function()
+            D.open({ red = "sigrith", blue = "thundersteps" })
+            _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
+            _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_4")
+            _G.onDecksCardHoverEnd_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
+            assert.is_true(lift_on("All"))
+            _G.onDecksCardClick_Red({ color = "Red" }, "-1", "engineDecksCard_Red_4")
+            _G.onDecksCardHoverEnd_Red({ color = "Red" }, nil, "engineDecksCard_Red_4")
+            assert.are.equal("false", writes["engineDecksLift_All.active"])
+            assert.are.equal("false", writes["engineDecksMag_All.active"])
+            -- AMENDED 2026-12-28 (owner): the full-size card stays open after the leave (S390)
+            assert.are.equal("true", writes["engineDecksBig_All.active"])
+        end
+    )
 
     it("D4. online: each colour's own zoom; a spectator gets none", function()
         State.hot_seat = false
@@ -221,6 +228,14 @@ end)
 describe("S386 W: the Deck Workshop", function()
     it("W1. hover lifts, a click shows the full card beside it, leaving closes; refused under the wait card", function()
         A.open("Red")
+        -- AMENDED 2026-12-28 (owner): your column holds only your own deck, loaded by its link (S391)
+        A.apply_import({
+            seeker_name = DECK_LISTS.griza.seeker,
+            seeker_key = "griza",
+            cards = DeckBuild.copy_cards(DeckBuild.lists_for("griza").community[1].cards),
+            unknown = {},
+            faces = {},
+        })
         _G.onAnalyserCardHover_Mine({ color = "Red" }, nil, "engineAnalyserCard_Mine_3")
         assert.are.equal("true", writes["engineAnalyserLift_All.active"])
         assert.are.equal("true", writes["engineAnalyserMag_All.active"])
@@ -230,8 +245,11 @@ describe("S386 W: the Deck Workshop", function()
         assert.are.equal(string.format("%d -%d", bx, by), writes["engineAnalyserBig_All.offsetXY"])
         assert.are.equal("true", writes["engineAnalyserBig_All.active"])
         _G.onAnalyserCardHoverEnd_Mine({ color = "Red" }, nil, "engineAnalyserCard_Mine_3")
-        assert.are.equal("false", writes["engineAnalyserBig_All.active"])
+        -- AMENDED 2026-12-28 (owner): leaving drops the lift only; the full-size card closes on a click on it (S390)
+        assert.are.equal("true", writes["engineAnalyserBig_All.active"])
         assert.are.equal("false", writes["engineAnalyserLift_All.active"])
+        _G.onAnalyserBigClose({ color = "Red" })
+        assert.are.equal("false", writes["engineAnalyserBig_All.active"])
         A._show_wait({})
         assert.is_false(A.hover("mine", "engineAnalyserCard_Mine_1", true, "Red"))
         assert.is_false(A.click_card("mine", "engineAnalyserCard_Mine_1", "Red"))

@@ -386,6 +386,13 @@ def faction_assets(setup_lua=None):
     if not panel:
         raise RuntimeError(f"no PANEL_ART found in {path}")
     out.append(("engineSeekerPanelArt", base.group(1) + panel.group(1)))
+    # the Decks loading card's matchup pictures: one per Seeker per side (VS_ART), keys sorted like the portraits
+    block = re.search(r"local VS_ART = \{(.*?)\n\}", text, re.S)
+    for key, body in sorted(re.findall(r"(\w+) = \{(.*?)\}", block.group(1), re.S)) if block else []:
+        sides = dict(re.findall(r'(red|blue) = "([^"]+)"', body))
+        out += [
+            (f"engineSeekerVs_{key}_{side}", base.group(1) + sides[side]) for side in ("red", "blue") if side in sides
+        ]
     return out
 
 

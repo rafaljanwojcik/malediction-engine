@@ -5,12 +5,16 @@
 -- (AgentLink.open_panel("analysis"); paired, AgentLink opens this screen and starts no game; already paired this
 -- session, the panel is skipped) -> this screen. BACK returns to the main menu.
 --
--- One panel, three columns in the Decks screen's look: YOUR DECK (a row of the twelve Seeker portraits to choose
--- from, the three deck icons Official / Malediction Stats / Custom, the count line, the card wall), ANALYSIS (what can
--- honestly be read from the chosen list now: cards by type and the echo curve; then placeholder sections and three
--- buttons that only say "not built yet"), COUNTER DECK (a Seeker chosen by AnalyserUI.counter_for, its icons Built
--- counter (greyed, inert) / Malediction Stats / Official, its wall). Hovering a wall card enlarges it over the middle
--- column. No connector route for the analysis yet.
+-- One panel, three columns in the Decks screen's look: YOUR DECK (S391, owner 2026-12-28: only your own deck, loaded
+-- from its malediction.gg link; the Seeker is the loaded deck's. Two ways side by side: "Import by link", the real
+-- link row, and "Build here", a MOCK of building a deck in the Workshop -- a Seeker row that only marks a pick and one
+-- row of empty card outlines per card rank -- that changes nothing; then the count line and the card wall),
+-- ANALYSIS (what can honestly be read from your list now: cards by type and the echo curve; then placeholder sections
+-- and three buttons that only say "not built yet"), COUNTER DECK (a Seeker chosen by AnalyserUI.counter_for, its
+-- icons Built counter (greyed, inert) / Malediction Stats / Official, its wall). Before a deck is loaded each column
+-- shows one line saying so, and the counter's icons and the three buttons are inert. A wall card lifts on hover and
+-- shows full size on a click (DecksUI.zoom_step; S390: with arrows to step through its wall). No connector route for
+-- the analysis yet.
 --
 -- The walls, icons, enlarged card and the custom import check are DecksUI's (lua/decks_ui.lua "Shared parts"),
 -- drawn here under the id prefix "engineAnalyser". Never setXml or setCustomAssets at runtime: the panel is declared
@@ -47,11 +51,13 @@ do
             "griza",
             "liena",
         }
-    ---The three icons of each column (DecksUI.ICONS keys).
+    ---The counter column's three icons (DecksUI.ICONS keys). (S391: your column has none: only your own deck.)
     A.ICONS = {
-        mine = { "official", "mstats", "custom" },
         counter = { "counter_built", "mstats", "official" },
     }
+    ---S391: your column's two ways to a deck, side by side (A.set_mode): the real link import and the build mock.
+    A.MODES = { "link", "build" }
+    A.MODE_TEXT = { link = "Import by link", build = "Build here (preview)" }
     A.TYPES = {
         { key = "unit", label = "Units" },
         { key = "attachment", label = "Items" },
@@ -71,6 +77,12 @@ do
     A.CARD_W, A.CARD_H, A.CARD_GAP = 56, 78, 5
     A.WALL_X, A.WALL_Y = 19, 264
     A.TILE, A.TILE_GAP, A.TILE_Y = 33, 3, 74
+    ---S391: your column's rows under the head: the two ways (MODE_Y), the link row (LINK_Y, where the icons were) and
+    ---its status line (STATUS_Y), above the count line (238) and the wall (WALL_Y). The mock's Seeker row is at
+    ---LINK_Y too, its preview line, heading and count under it, then a row of outlines per card rank from BUILD_Y.
+    A.MODE_Y, A.MODE_W, A.MODE_H = 74, 212, 32
+    A.LINK_Y, A.STATUS_Y = 118, 152
+    A.BUILD_Y, A.BUILD_ROW = 252, 112
     A.TRACK_W = 300
     A.BAR_W, A.BAR_STEP, A.BAR_MAX = 50, 64, 80
     ---S381: the enlarged card goes beside the hovered card on its column's half of the panel (A.big_xy).
@@ -79,7 +91,9 @@ do
     A.is_open = false
     A.sides = {}
     A.big_shown = {}
-    A.zoom = {} -- S386: viewer -> { side, i, big } (DecksUI.zoom_step)
+    A.zoom = {} -- S386: viewer -> { lift, big } (DecksUI.zoom_step)
+    A.mode = "link" -- S391: "link" | "build" (your column's way to a deck; a new open starts on "link")
+    A.build_pick = nil -- S391: the mock's marked Seeker (a key), or nil; nothing reads it but the mock's paint
 
     -- =================================================================
     -- Small helpers
@@ -164,12 +178,18 @@ do
         return { seeker = key, lists = A._lists(key), choice = choice or "official", url = "", status = nil }
     end
 
-    ---Your deck becomes `key`'s box deck; the counter deck follows the rule, on its Malediction Stats list when it
-    ---has one.
-    function A._set_seeker(key)
-        local url = A.sides.mine and A.sides.mine.url or ""
-        A.sides.mine = A._new_side(key, "official")
-        A.sides.mine.url = url
+    ---S391: your column before a deck is loaded: no Seeker, no deck, only the link (and its status line).
+    function A._empty_mine()
+        return { seeker = nil, lists = nil, choice = "custom", url = "", status = nil, custom = nil }
+    end
+
+    ---S391: is your deck loaded? Until it is, the screen shows its empty state (no counter deck either).
+    function A.loaded()
+        return A.sides.mine ~= nil and A.sides.mine.custom ~= nil
+    end
+
+    ---The counter deck follows the rule for your Seeker `key`, on its Malediction Stats list when it has one.
+    function A._set_counter(key)
         local ck = A.counter_for(key)
         A.sides.counter = A._new_side(ck, "official")
         if A.community_view(A.sides.counter) then
@@ -177,11 +197,15 @@ do
         end
     end
 
-    ---What a column shows now: { seeker, kind, name, source, cards, entries }.
+    ---What a column shows now: { seeker, kind, name, source, cards, entries }. S391: your column before a load is
+    ---kind "none" (no entries); the counter column before a load is nil.
     function A.choice_of(side)
         local s = A.sides[side]
         if not s then
             return nil
+        end
+        if side == "mine" and not s.custom then
+            return { seeker = nil, kind = "none", name = "", entries = {} }
         end
         local cv = A.community_view(s)
         if s.choice == "community" and cv then
@@ -200,7 +224,8 @@ do
                 kind = "custom",
                 name = "Custom",
                 cards = s.custom.cards,
-                entries = (DeckBuild and DeckBuild.entries) and DeckBuild.entries(s.custom.cards, s.custom.faces) or {},
+                -- (S390: built once at the import, so a repaint keeps the same rows and an open zoom stays)
+                entries = s.custom.entries or {},
             }
         end
         local ov = s.lists and s.lists.official
@@ -213,14 +238,15 @@ do
         }
     end
 
-    ---Is an icon available in a column (a greyed icon is inert)? The built counter is not built yet.
+    ---Is an icon available in a column (a greyed icon is inert)? The built counter is not built yet. S391: only the
+    ---counter column has icons, and they are inert until your deck is loaded.
     function A.icon_available(side, key)
         local s = A.sides[side]
+        if side ~= "counter" or not s or not A.loaded() then
+            return false
+        end
         if key == "mstats" then
             return A.community_view(s) ~= nil
-        end
-        if key == "custom" then
-            return side == "mine"
         end
         if key == "counter_built" then
             return false
@@ -345,38 +371,57 @@ do
             color = stripe,
         })
         A._text(xml, { id = "engineAnalyserHint_" .. cap, x = 78, y = 40, w = 370, h = 22, color = C.muted })
-        -- the Seeker row (yours) or the rule line (the counter's)
+        local wall_w = A.COLS * A.CARD_W + (A.COLS - 1) * A.CARD_GAP
+        local wall_h = math.ceil(A.SLOTS / A.COLS) * A.CARD_H + (math.ceil(A.SLOTS / A.COLS) - 1) * A.CARD_GAP
         if side == "mine" then
-            local x0 = math.floor((A.COL_W.mine - (12 * A.TILE + 11 * A.TILE_GAP)) / 2)
-            for i, key in ipairs(A.SEEKERS) do
-                local x = x0 + (i - 1) * (A.TILE + A.TILE_GAP)
-                local name = (Setup and Setup.seeker_name and Setup.seeker_name(key)) or key
+            -- S391: the two ways to your deck, side by side (painted by A._paint_mode)
+            for n, mode in ipairs(A.MODES) do
                 xml[#xml + 1] = f(
-                    '<Panel id="engineAnalyserSeekerRing_%d" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d"'
-                        .. ' height="%d" color="%s">',
-                    i,
-                    x,
-                    A.TILE_Y,
-                    A.TILE,
-                    A.TILE,
-                    C.frame
+                    '<Button id="engineAnalyserMode_%d" onClick="onAnalyserMode_%d" text="%s" rectAlignment="UpperLeft"'
+                        .. ' offsetXY="%d -%d" width="%d" height="%d" fontSize="14" fontStyle="Bold" textColor="%s"'
+                        .. ' colors="#2A2224|#3A3034|#1E1A1C|#2A2224" />',
+                    n,
+                    n,
+                    A.MODE_TEXT[mode],
+                    14 + (n - 1) * (A.MODE_W + 8),
+                    A.MODE_Y,
+                    A.MODE_W,
+                    A.MODE_H,
+                    C.text
                 )
-                xml[#xml + 1] = f(
-                    '<Image raycastTarget="false" image="engineSeekerPortrait_%s" rectAlignment="MiddleCenter"'
-                        .. ' width="%d" height="%d" />',
-                    key,
-                    A.TILE - 4,
-                    A.TILE - 4
-                )
-                xml[#xml + 1] = f(
-                    '<Button id="engineAnalyserSeekerBtn_%d" onClick="onAnalyserSeeker_%d" text="" tooltip="%s"'
-                        .. ' colors="#00000000|#FFFFFF22|#FFFFFF44|#00000000" />',
-                    i,
-                    i,
-                    name
-                )
-                xml[#xml + 1] = "</Panel>"
             end
+            -- the link row, where the icons were (S391: the one way your deck comes in)
+            xml[#xml + 1] = f(
+                '<Panel id="engineAnalyserCustom" active="true" rectAlignment="UpperLeft" offsetXY="14 -%d" width="432"'
+                    .. ' height="28" color="#00000000">',
+                A.LINK_Y
+            )
+            xml[#xml + 1] = f(
+                '<InputField id="engineAnalyserUrl" onValueChanged="onAnalyserUrl" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="0 0" width="330" height="28" fontSize="12" characterLimit="400"'
+                    .. ' placeholder="Paste your malediction.gg deck link"'
+                    .. ' colors="#1B1517|#241D20|#241D20|#1B1517" textColor="%s" />',
+                C.text
+            )
+            xml[#xml + 1] = f(
+                '<Button id="engineAnalyserLoadUrl" onClick="onAnalyserLoadUrl" text="LOAD" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="340 0" width="92" height="28" fontSize="13" fontStyle="Bold" textColor="#1A1410"'
+                    .. ' colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
+                C.gold
+            )
+            xml[#xml + 1] = "</Panel>"
+            -- (S356: 56 high, three lines, so the Decks screen's timeout line, DecksUI.TIMEOUT_LINE, fits the 432
+            -- width; S391: right under the link row it answers)
+            A._text(xml, {
+                id = "engineAnalyserStatus_" .. cap,
+                x = 14,
+                y = A.STATUS_Y,
+                w = 432,
+                h = 56,
+                color = C.muted,
+                wrap = true,
+            })
+            A._build_xml(xml)
         else
             A._text(xml, {
                 id = "engineAnalyserRule",
@@ -388,50 +433,29 @@ do
                 color = C.muted,
                 wrap = true,
             })
-        end
-        -- the three icons
-        for n = 1, 3 do
-            local ix = 20 + (n - 1) * 140
-            DecksUI.icon_xml(xml, {
-                prefix = A.PREFIX,
-                cap = cap,
-                n = n,
-                x = ix + 44,
-                y = 116,
-                size = 52,
-                font = 19,
-                label_x = ix,
-                label_y = 172,
-                label_w = 140,
-                label_h = 30,
-                label_font = 11,
-                handler = "onAnalyserIcon_" .. cap .. "_" .. n,
-                icon = A.ICONS[side][n],
-                picked = n == ((side == "mine") and 1 or 2),
-            })
-        end
-        -- the custom deck's link row (yours only)
-        if side == "mine" then
-            xml[#xml + 1] = '<Panel id="engineAnalyserCustom" active="false" rectAlignment="UpperLeft"'
-                .. ' offsetXY="14 -206" width="432" height="28" color="#00000000">'
-            xml[#xml + 1] = f(
-                '<InputField id="engineAnalyserUrl" onValueChanged="onAnalyserUrl" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="0 0" width="330" height="28" fontSize="12" characterLimit="400"'
-                    .. ' placeholder="Paste the deck builder JSON URL, then LOAD"'
-                    .. ' colors="#1B1517|#241D20|#241D20|#1B1517" textColor="%s" />',
-                C.text
-            )
-            xml[#xml + 1] = f(
-                '<Button id="engineAnalyserLoadUrl" onClick="onAnalyserLoadUrl" text="LOAD" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="340 0" width="92" height="28" fontSize="13" fontStyle="Bold" textColor="#1A1410"'
-                    .. ' colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
-                C.gold
-            )
-            xml[#xml + 1] = "</Panel>"
+            -- the three icons
+            for n = 1, 3 do
+                local ix = 20 + (n - 1) * 140
+                DecksUI.icon_xml(xml, {
+                    prefix = A.PREFIX,
+                    cap = cap,
+                    n = n,
+                    x = ix + 44,
+                    y = 116,
+                    size = 52,
+                    font = 19,
+                    label_x = ix,
+                    label_y = 172,
+                    label_w = 140,
+                    label_h = 30,
+                    label_font = 11,
+                    handler = "onAnalyserIcon_" .. cap .. "_" .. n,
+                    icon = A.ICONS[side][n],
+                    picked = n == 2,
+                })
+            end
         end
         A._text(xml, { id = "engineAnalyserCount_" .. cap, x = 14, y = 238, w = 432, h = 20, color = C.muted })
-        local wall_w = A.COLS * A.CARD_W + (A.COLS - 1) * A.CARD_GAP
-        local wall_h = math.ceil(A.SLOTS / A.COLS) * A.CARD_H + (math.ceil(A.SLOTS / A.COLS) - 1) * A.CARD_GAP
         -- the wall
         xml[#xml + 1] = f(
             '<Panel id="engineAnalyserWall_%s" rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d"'
@@ -455,6 +479,24 @@ do
             click = "onAnalyserCardClick_" .. cap,
         })
         xml[#xml + 1] = "</Panel>"
+        -- S391: the line where the wall would be before your deck is loaded
+        xml[#xml + 1] = f(
+            '%s active="false" raycastTarget="false" rectAlignment="UpperLeft"'
+                .. ' offsetXY="%d -%d" width="%d" height="%d" color="#1B151799">',
+            (side == "mine") and '<Panel id="engineAnalyserEmpty_Mine"' or '<Panel id="engineAnalyserEmpty_Counter"',
+            A.WALL_X,
+            A.WALL_Y,
+            wall_w,
+            wall_h
+        )
+        xml[#xml + 1] = f(
+            '<Text raycastTarget="false" text="%s" fontSize="16" color="%s" alignment="MiddleCenter"'
+                .. ' horizontalOverflow="Wrap" />',
+            (side == "mine") and "Paste your malediction.gg deck link and press LOAD"
+                or "Load your deck to see counter decks",
+            C.text
+        )
+        xml[#xml + 1] = "</Panel>"
         if side == "mine" then
             -- the cover the other colours see over a private custom deck's wall (online)
             xml[#xml + 1] = f(
@@ -471,17 +513,139 @@ do
                 C.muted
             )
             xml[#xml + 1] = "</Panel>"
+        else
+            -- (S356: 56 high, three lines, so the Decks screen's timeout line fits the 432 width)
+            A._text(xml, {
+                id = "engineAnalyserStatus_" .. cap,
+                x = 14,
+                y = 692,
+                w = 432,
+                h = 56,
+                color = C.muted,
+                wrap = true,
+            })
         end
-        -- (S356: 56 high, three lines, so the Decks screen's timeout line, DecksUI.TIMEOUT_LINE, fits the 432 width)
+        xml[#xml + 1] = "</Panel>"
+    end
+
+    ---S391: the card ranks a deck is assembled from, with their copy limits (DeckBuild.COPY_LIMIT, the rules' 2.6),
+    ---for the build mock's rows: { { key, label } } in the order basic, elite, unique.
+    function A.build_ranks()
+        local lim = (rawget(_G, "DeckBuild") and DeckBuild.COPY_LIMIT) or { basic = 3, elite = 2, unique = 1 }
+        local out = {}
+        for _, key in ipairs({ "basic", "elite", "unique" }) do
+            local n = lim[key]
+            if n then
+                local word = key:sub(1, 1):upper() .. key:sub(2)
+                out[#out + 1] = {
+                    key = key,
+                    label = word .. " cards (max " .. n .. ((n == 1) and " copy" or " copies") .. " each)",
+                }
+            end
+        end
+        return out
+    end
+
+    ---S391 (owner, 2026-12-28): the "Build here" MOCK, declared hidden: the Seeker row (a click only marks a pick:
+    ---A.pick_build_seeker), the preview line, the heading and the count line, then one row of empty card outlines
+    ---with a "+" per card rank. Nothing in it but the Seeker buttons takes the pointer, and those start nothing.
+    function A._build_xml(xml)
+        local C = DecksUI.COLOR
+        local f = string.format
+        xml[#xml + 1] = f(
+            '<Panel id="engineAnalyserBuild" active="false" raycastTarget="false" rectAlignment="UpperLeft"'
+                .. ' offsetXY="0 0" width="%d" height="%d" color="#00000000">',
+            A.COL_W.mine,
+            A.COL_H
+        )
+        local x0 = math.floor((A.COL_W.mine - (12 * A.TILE + 11 * A.TILE_GAP)) / 2)
+        for i, key in ipairs(A.SEEKERS) do
+            local x = x0 + (i - 1) * (A.TILE + A.TILE_GAP)
+            local name = (Setup and Setup.seeker_name and Setup.seeker_name(key)) or key
+            xml[#xml + 1] = f(
+                '<Panel id="engineAnalyserSeekerRing_%d" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d"'
+                    .. ' height="%d" color="%s">',
+                i,
+                x,
+                A.LINK_Y,
+                A.TILE,
+                A.TILE,
+                C.frame
+            )
+            xml[#xml + 1] = f(
+                '<Image raycastTarget="false" image="engineSeekerPortrait_%s" rectAlignment="MiddleCenter"'
+                    .. ' width="%d" height="%d" />',
+                key,
+                A.TILE - 4,
+                A.TILE - 4
+            )
+            xml[#xml + 1] = f(
+                '<Button id="engineAnalyserSeekerBtn_%d" onClick="onAnalyserSeeker_%d" text="" tooltip="%s"'
+                    .. ' colors="#00000000|#FFFFFF22|#FFFFFF44|#00000000" />',
+                i,
+                i,
+                name
+            )
+            xml[#xml + 1] = "</Panel>"
+        end
         A._text(xml, {
-            id = "engineAnalyserStatus_" .. cap,
+            text = "Preview: building a deck here comes in a later version",
             x = 14,
-            y = 692,
+            y = A.LINK_Y + A.TILE + 6,
             w = 432,
-            h = 56,
-            color = C.muted,
-            wrap = true,
+            h = 22,
+            size = 13,
+            bold = true,
+            color = C.gold,
         })
+        A._text(xml, {
+            id = "engineAnalyserBuildHead",
+            text = "Cards this Seeker may use",
+            x = 14,
+            y = A.LINK_Y + A.TILE + 32,
+            w = 300,
+            h = 20,
+            size = 12,
+            bold = true,
+            color = C.text,
+        })
+        A._text(xml, {
+            id = "engineAnalyserBuildCount",
+            text = "0 / " .. ((DeckBuild and DeckBuild.DECK_SIZE_MIN) or 30) .. " cards",
+            x = 316,
+            y = A.LINK_Y + A.TILE + 32,
+            w = 130,
+            h = 20,
+            size = 12,
+            color = C.muted,
+            align = "MiddleRight",
+        })
+        -- one row per rank: its label, then ONE empty outline at the wall's card size, in the place right after the
+        -- row's cards (owner, 2026-12-28: it moves right as the row fills); the mock holds no card, so it is first
+        for k, r in ipairs(A.build_ranks()) do
+            local y = A.BUILD_Y + (k - 1) * A.BUILD_ROW
+            A._text(
+                xml,
+                { text = r.label, x = A.WALL_X, y = y, w = 420, h = 18, size = 12, bold = true, color = C.gold }
+            )
+            for c = 1, 1 do
+                xml[#xml + 1] = f(
+                    '<Panel raycastTarget="false" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d"'
+                        .. ' color="#1B151799" outline="%s" outlineSize="2 2">',
+                    A.WALL_X + (c - 1) * (A.CARD_W + A.CARD_GAP),
+                    y + 22,
+                    A.CARD_W,
+                    A.CARD_H,
+                    C.frame
+                )
+                xml[#xml + 1] = f(
+                    '<Text raycastTarget="false" text="+" fontSize="30" fontStyle="Bold" color="%s"'
+                        .. ' alignment="MiddleCenter" />',
+                    C.muted
+                )
+                xml[#xml + 1] = "</Panel>"
+            end
+        end
         xml[#xml + 1] = "</Panel>"
     end
 
@@ -500,6 +664,7 @@ do
         A._column_open(xml, "engineAnalyserCol_Mid", "mid", C.gold)
         A._text(xml, { text = "ANALYSIS", x = 16, y = 12, w = 488, h = 26, size = 17, bold = true, color = C.gold })
         A._text(xml, {
+            id = "engineAnalyserMidSub",
             text = "written by the agent through the connector: not built yet; the numbers below are your list's",
             x = 16,
             y = 38,
@@ -602,7 +767,22 @@ do
             wrap = true,
         })
         xml[#xml + 1] = "</Panel>"
-        -- placeholder sections (the agent's analysis, not built yet)
+        -- S391: the one line before your deck is loaded (instead of the numbers and the placeholders)
+        xml[#xml + 1] = '<Panel id="engineAnalyserMidEmpty" active="false" raycastTarget="false"'
+            .. ' rectAlignment="UpperLeft" offsetXY="16 -62" width="488" height="540" color="#00000000">'
+        xml[#xml + 1] = f(
+            '<Text raycastTarget="false" text="Load your deck to see its analysis" fontSize="16" color="%s"'
+                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
+            C.text
+        )
+        xml[#xml + 1] = "</Panel>"
+        -- placeholder sections (the agent's analysis, not built yet; S391: one panel, hidden before a load)
+        xml[#xml + 1] = f(
+            '<Panel id="engineAnalyserNotes" rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d"'
+                .. ' color="#00000000" raycastTarget="false">',
+            A.COL_W.mid,
+            A.COL_H
+        )
         local sections = {
             {
                 "WHAT IT DOES WELL",
@@ -643,7 +823,8 @@ do
             color = C.muted,
             wrap = true,
         })
-        -- the three buttons (not built yet)
+        xml[#xml + 1] = "</Panel>"
+        -- the three buttons (not built yet; S391: inert until your deck is loaded, A._paint_actions)
         local buttons = { { 16, 184, true }, { 210, 140, false }, { 360, 144, false } }
         for n, b in ipairs(buttons) do
             xml[#xml + 1] = f(
@@ -750,6 +931,9 @@ do
 
     function A._hint_of(side)
         local c = A.choice_of(side)
+        if c.kind == "none" then
+            return "your own deck, by its malediction.gg link"
+        end
         if c.kind == "community" and c.source then
             local src = tostring(c.source)
             if #src > 70 then
@@ -763,13 +947,72 @@ do
         return "box deck"
     end
 
+    ---S390: a column's new deck closes its open zooms (a full-size card stays open after its card is left).
+    function A._set_entries(side, s, entries)
+        if not DecksUI.same_entries(s.entries, entries) then
+            DecksUI.zoom_drop_side(A, A.PREFIX, side)
+        end
+        s.entries = entries
+    end
+
+    ---S391: a column before your deck is loaded: a neutral head, no wall, the one line where the wall would be;
+    ---the counter's icons greyed and inert.
+    function A._paint_empty(side)
+        local cap = A.CAPS[side]
+        A._paint("engineAnalyserPortrait_" .. cap, "image", "engineSeekerTile_custom")
+        A._paint("engineAnalyserName_" .. cap, "text", (side == "mine") and "YOUR DECK" or "COUNTER DECK")
+        A._paint("engineAnalyserHint_" .. cap, "text", (side == "mine") and A._hint_of("mine") or "")
+        if side == "counter" then
+            A._paint("engineAnalyserRule", "active", "false")
+            for n = 1, 3 do
+                DecksUI.paint_icon_slot(A.PREFIX, cap, n, A.ICONS.counter[n], false, false)
+            end
+            A._paint("engineAnalyserStatus_" .. cap, "text", "")
+        end
+        DecksUI.paint_wall_slots(A.PREFIX, cap, {}, A.SLOTS, A.CARD_W, A.CARD_H)
+        A._paint("engineAnalyserCount_" .. cap, "text", "")
+    end
+
     function A._paint_side(side)
         local s = A.sides[side]
+        local cap = A.CAPS[side]
+        if side == "counter" and (not s or not A.loaded()) then
+            A._paint_empty("counter")
+            A._paint("engineAnalyserEmpty_Counter", "active", "true")
+            return
+        end
         if not s then
             return
         end
-        local cap = A.CAPS[side]
         local c = A.choice_of(side)
+        local owner = (side == "mine") and A.private_owner() or nil
+        if side == "mine" then
+            A._paint_mode()
+            A._paint("engineAnalyserCustom", "visibility", owner or "")
+            A._paint("engineAnalyserStatus_" .. cap, "text", DecksUI.plain(s.status or ""))
+            if A.mode == "build" then
+                -- (the mock is painted by A._paint_mode; the real column's parts are only hidden, never changed)
+                A._paint("engineAnalyserEmpty_Mine", "active", "false")
+                A._paint("engineAnalyserHidden_Mine", "active", "false")
+                return
+            end
+            A._paint("engineAnalyserEmpty_Mine", "active", c.kind == "none" and "true" or "false")
+            if c.kind == "none" then
+                A._set_entries(side, s, {})
+                A._paint_empty("mine")
+                A._paint("engineAnalyserWall_" .. cap, "visibility", "")
+                A._paint("engineAnalyserHidden_Mine", "active", "false")
+                return
+            end
+        else
+            A._paint("engineAnalyserEmpty_Counter", "active", "false")
+            A._paint("engineAnalyserRule", "active", "true")
+            local picked = A.picked_icon(side)
+            for n = 1, 3 do
+                local key = A.ICONS[side][n]
+                DecksUI.paint_icon_slot(A.PREFIX, cap, n, key, A.icon_available(side, key), picked == key)
+            end
+        end
         A._paint("engineAnalyserPortrait_" .. cap, "image", "engineSeekerPortrait_" .. tostring(s.seeker))
         A._paint(
             "engineAnalyserName_" .. cap,
@@ -777,24 +1020,7 @@ do
             ((side == "mine") and "YOUR DECK - " or "COUNTER DECK - ") .. DecksUI.short_upper(s.seeker)
         )
         A._paint("engineAnalyserHint_" .. cap, "text", A._hint_of(side))
-        local picked = A.picked_icon(side)
-        for n = 1, 3 do
-            local key = A.ICONS[side][n]
-            DecksUI.paint_icon_slot(A.PREFIX, cap, n, key, A.icon_available(side, key), picked == key)
-        end
-        local owner = (side == "mine") and A.private_owner() or nil
-        if side == "mine" then
-            A._paint("engineAnalyserCustom", "visibility", owner or "")
-            A._paint("engineAnalyserCustom", "active", (s.choice == "custom") and "true" or "false")
-            for i, key in ipairs(A.SEEKERS) do
-                A._paint(
-                    "engineAnalyserSeekerRing_" .. i,
-                    "color",
-                    (key == s.seeker) and DecksUI.COLOR.gold or DecksUI.COLOR.frame
-                )
-            end
-        end
-        s.entries = c.entries
+        A._set_entries(side, s, c.entries)
         DecksUI.paint_wall_slots(A.PREFIX, cap, c.entries, A.SLOTS, A.CARD_W, A.CARD_H)
         if side == "mine" then
             A._paint("engineAnalyserWall_" .. cap, "visibility", owner or "")
@@ -807,7 +1033,49 @@ do
             end
         end
         A._paint("engineAnalyserCount_" .. cap, "text", DecksUI.count_line(c.entries, owner ~= nil, A.SLOTS))
-        A._paint("engineAnalyserStatus_" .. cap, "text", DecksUI.plain(s.status or ""))
+        if side ~= "mine" then
+            A._paint("engineAnalyserStatus_" .. cap, "text", DecksUI.plain(s.status or ""))
+        end
+    end
+
+    ---S391: your column's way (A.mode): the two buttons, and the real parts or the mock shown.
+    function A._paint_mode()
+        local C = DecksUI.COLOR
+        local build = A.mode == "build"
+        for n, mode in ipairs(A.MODES) do
+            local on = A.mode == mode
+            A._paint(
+                "engineAnalyserMode_" .. n,
+                "colors",
+                on and (C.gold .. "|#FFD97A|#C9A23A|#F0C85A66") or "#2A2224|#3A3034|#1E1A1C|#2A2224"
+            )
+            A._paint("engineAnalyserMode_" .. n, "textColor", on and "#1A1410" or C.text)
+        end
+        local real = build and "false" or "true"
+        A._paint("engineAnalyserCustom", "active", real)
+        -- (built from the column's cap, as these ids are declared)
+        local cap = A.CAPS.mine
+        A._paint("engineAnalyserStatus_" .. cap, "active", real)
+        A._paint("engineAnalyserCount_" .. cap, "active", real)
+        A._paint("engineAnalyserWall_" .. cap, "active", real)
+        A._paint("engineAnalyserBuild", "active", build and "true" or "false")
+        if build then
+            -- (a mock: nothing is ever added, so the count stays at nought)
+            A._paint(
+                "engineAnalyserBuildCount",
+                "text",
+                "0 / " .. ((DeckBuild and DeckBuild.DECK_SIZE_MIN) or 30) .. " cards"
+            )
+            for i, key in ipairs(A.SEEKERS) do
+                A._paint("engineAnalyserSeekerRing_" .. i, "color", (key == A.build_pick) and C.gold or C.frame)
+            end
+            A._paint(
+                "engineAnalyserBuildHead",
+                "text",
+                A.build_pick and ("Cards " .. DecksUI.seeker_name(A.build_pick) .. " may use")
+                    or "Cards this Seeker may use"
+            )
+        end
     end
 
     ---Every seat colour but `owner`, "|"-joined (an XmlUI visibility list).
@@ -821,11 +1089,41 @@ do
         return table.concat(out, "|")
     end
 
-    ---The analysis column from your deck's list.
+    ---S391: the three buttons: as before once your deck is loaded, greyed and inert until then.
+    function A._paint_actions()
+        local C = DecksUI.COLOR
+        local on = A.loaded()
+        for n = 1, #A.ACTIONS do
+            local id = "engineAnalyserAction_" .. n
+            local colors, text
+            if not on then
+                colors, text = "#2A2426|#2A2426|#2A2426|#2A2426", C.dim
+            elseif n == 1 then
+                colors, text = C.gold .. "|#FFD97A|#C9A23A|#F0C85A66", "#1A1410"
+            else
+                colors, text = "#4A4446|#5A5456|#3A3436|#4A444666", C.text
+            end
+            A._paint(id, "colors", colors)
+            A._paint(id, "textColor", text)
+            A._paint(id, "interactable", on and "true" or "false")
+        end
+    end
+
+    ---The analysis column from your deck's list (S391: one line until your deck is loaded).
     function A._paint_analysis()
         local c = A.choice_of("mine")
         if not c then
             return
+        end
+        A._paint_actions()
+        local on = A.loaded()
+        A._paint("engineAnalyserMidEmpty", "active", on and "false" or "true")
+        A._paint("engineAnalyserMidSub", "active", on and "true" or "false")
+        A._paint("engineAnalyserNotes", "active", on and "true" or "false")
+        A._paint("engineAnalyserNumbers", "active", on and "true" or "false")
+        if not on then
+            A._paint("engineAnalyserNumbersHidden", "active", "false")
+            return nil
         end
         local owner = A.private_owner()
         A._paint("engineAnalyserNumbers", "visibility", owner or "")
@@ -903,11 +1201,13 @@ do
         return "open"
     end
 
-    ---Show the analyser over the main menu (which steps aside). The session's last choice is kept.
+    ---Show the analyser over the main menu (which steps aside). The session's last deck is kept (S391: none loaded
+    ---yet, the empty state); it opens on the link import.
     function A.open(_color)
         if not A.sides.mine then
-            A._set_seeker(A.SEEKERS[1])
+            A.sides.mine = A._empty_mine()
         end
+        A.mode = "link"
         A.is_open = true
         A.big_shown = {}
         A.zoom = {}
@@ -953,29 +1253,43 @@ do
     -- Choices
     -- =================================================================
 
-    ---Your Seeker, by key or by its place in A.SEEKERS: your deck goes to its box deck and the counter follows.
-    ---@param color string|nil the clicking colour (A.may_change)
+    ---S391: your column's way to a deck: "link" (the real link import) or "build" (the mock). The mock only hides
+    ---the real parts while it shows; switching back shows them as they were. Another colour may not switch while your
+    ---deck is private to you (A.may_change).
     ---@return boolean changed
-    function A.choose_seeker(which, color)
-        local key = (type(which) == "number") and A.SEEKERS[which] or which
-        local known = false
-        for _, k in ipairs(A.SEEKERS) do
-            known = known or k == key
-        end
-        if not A.is_open or not known or not A.may_change(color) then
+    function A.set_mode(mode, color)
+        if not A.is_open or not A.MODE_TEXT[mode] or not A.may_change(color) then
             return false
         end
-        A._set_seeker(key)
-        A.paint()
+        if mode == "build" then
+            -- (your wall goes: its zooms with it)
+            DecksUI.zoom_drop_side(A, A.PREFIX, "mine")
+        end
+        A.mode = mode
+        A._paint_side("mine")
         return true
     end
 
-    ---Pick an icon by its key in a column. An unavailable or foreign icon changes nothing; nor does another colour's
-    ---click on your column while it holds a private custom deck.
+    ---S391: the mock's Seeker row: a click only marks the Seeker picked (nothing else reads it).
+    ---@return boolean marked
+    function A.pick_build_seeker(i, color)
+        local key = A.SEEKERS[i]
+        if not A.is_open or A.mode ~= "build" or not key or not A.may_change(color) then
+            return false
+        end
+        A.build_pick = key
+        A._paint_mode()
+        return true
+    end
+
+    ---Pick an icon by its key in the counter column (S391: your column has none). An unavailable or foreign icon
+    ---changes nothing, nor does any icon before your deck is loaded. (`_color`: the clicking colour; the counter
+    ---column is everyone's.)
     ---@return boolean changed
-    function A.choose(side, key, color)
+    function A.choose(side, key, _color)
         local s = A.sides[side]
-        if not A.is_open or not s or (side == "mine" and not A.may_change(color)) then
+        -- (S391: your column has no icons: only your own deck, by its link)
+        if not A.is_open or not s or side ~= "counter" or not A.loaded() then
             return false
         end
         local allowed = false
@@ -988,16 +1302,14 @@ do
         s.choice = (key == "mstats") and "community" or key
         s.status = nil
         A._paint_side(side)
-        if side == "mine" then
-            A._paint_analysis()
-        end
         return true
     end
 
     ---An icon click: slot n of a column. The built counter only says it is not built yet.
     function A.click_icon(side, n, color)
         local key = A.ICONS[side] and A.ICONS[side][n]
-        if not A.is_open or not key then
+        -- (S391: inert until your deck is loaded)
+        if not A.is_open or not key or not A.loaded() then
             return false
         end
         if key == "counter_built" then
@@ -1136,10 +1448,10 @@ do
         return true
     end
 
-    ---Use an imported deck as yours (DecksUI.import_refusal decides), or say why not. A deck of another Seeker
-    ---switches your Seeker, and the counter follows. `owner`: the colour that loaded it (online the deck is private
-    ---to it; nil for a scripted load). Online a refusal's reason, which names the deck's cards, goes to the owner's
-    ---chat and the status line only says it was refused.
+    ---Use an imported deck as yours (DecksUI.import_refusal decides), or say why not. The Seeker is the deck's: a
+    ---deck of another Seeker switches it (and says so), and the counter follows. `owner`: the colour that loaded it
+    ---(online the deck is private to it; nil for a scripted load). Online a refusal's reason, which names the deck's
+    ---cards, goes to the owner's chat and the status line only says it was refused.
     ---@return boolean used
     function A.apply_import(res, why, owner)
         local s = A.sides.mine
@@ -1159,14 +1471,23 @@ do
             end
             return false
         end
-        local switched = res.seeker_key ~= s.seeker
-        if switched then
-            A._set_seeker(res.seeker_key)
-            A.sides.mine.url = s.url
-            s = A.sides.mine
-        end
-        s.custom = { cards = DeckBuild.copy_cards(res.cards), faces = res.faces or {}, owner = owner }
+        -- (S391: the first deck switches nothing: there was no Seeker before it)
+        local switched = s.seeker ~= nil and res.seeker_key ~= s.seeker
+        local new_seeker = res.seeker_key ~= s.seeker
+        s.seeker = res.seeker_key
+        s.lists = A._lists(res.seeker_key)
+        local cards = DeckBuild.copy_cards(res.cards)
+        local faces = res.faces or {}
+        s.custom = {
+            cards = cards,
+            faces = faces,
+            owner = owner,
+            entries = (DeckBuild and DeckBuild.entries) and DeckBuild.entries(cards, faces) or {},
+        }
         s.choice = "custom"
+        if new_seeker or not A.sides.counter then
+            A._set_counter(res.seeker_key)
+        end
         A.paint()
         A.say_status(
             "mine",
@@ -1181,7 +1502,8 @@ do
     ---One of the three analysis buttons: not built yet, says so.
     function A.action(n)
         local label = A.ACTIONS[n]
-        if not A.is_open or not label then
+        -- (S391: inert until your deck is loaded)
+        if not A.is_open or not label or not A.loaded() then
             return false
         end
         local text = label .. ": not built yet."
@@ -1210,12 +1532,57 @@ do
             return A.lift_rect(side, i)
         end,
         mag = function(side, i)
-            return DecksUI.mag_of(A.card_rect(side, i))
+            return DecksUI.mag_of(A.lift_rect(side, i))
         end,
         big = function(side, i)
             return A.big_xy(side, i)
         end,
+        -- (S390) the cards the arrows step through: the wall's painted slots
+        count = function(side)
+            local s = A.sides[side]
+            return math.min(#((s and s.entries) or {}), A.SLOTS)
+        end,
+        entry = function(side, j)
+            local s = A.sides[side]
+            return s and s.entries and s.entries[j]
+        end,
     }
+
+    ---May `color` zoom a card of `side` now? Not under the wait card, not a private deck's cards for another colour,
+    ---not your wall while the build mock hides it (S391).
+    function A._zoom_ok(side, color)
+        local hidden = side == "mine" and A.private_owner() ~= nil and color ~= A.private_owner()
+        -- (S356: none while the wait card is up)
+        return A.is_open and not hidden and A._wait_for == nil and not (side == "mine" and A.mode == "build")
+    end
+
+    ---S390: an event on a viewer's full-size card: "prev" / "next" (its arrows) or "big_close" (a click on it).
+    function A._big(step, color)
+        local viewer = DecksUI.viewer_of(color)
+        local cur = viewer and A.zoom[viewer]
+        if not (cur and cur.big) then
+            return false
+        end
+        local done =
+            DecksUI.zoom_step(A, A.ZOOM_AT, viewer, cur.big.side, nil, nil, step, A._zoom_ok(cur.big.side, color))
+        A.big_shown[viewer] = (A.zoom[viewer] ~= nil) or nil
+        return done
+    end
+
+    ---S390: the full-size card's "<": the previous card of its wall (the last from the first).
+    function A.big_prev(color)
+        return A._big("prev", color)
+    end
+
+    ---S390: the full-size card's ">": the next card of its wall (the first from the last).
+    function A.big_next(color)
+        return A._big("next", color)
+    end
+
+    ---S390: a click on the full-size card closes it.
+    function A.big_close(color)
+        return A._big("big_close", color)
+    end
 
     ---One zoom event on a wall card (DecksUI.zoom_step). id: "engineAnalyserCard_<Cap>_<i>". To the hovering
     ---colour only online (DecksUI.viewer_of); a private custom deck's cards zoom for its owner only.
@@ -1227,15 +1594,12 @@ do
         local s = A.sides[side]
         local i = tonumber(tostring(id or ""):match("^engineAnalyserCard_%a+_(%d+)$"))
         local e = s and i and s.entries and s.entries[i]
-        local hidden = side == "mine" and A.private_owner() ~= nil and color ~= A.private_owner()
-        -- (S356: none while the wait card is up)
-        local ok = A.is_open and not hidden and A._wait_for == nil
-        local shown = DecksUI.zoom_step(A, A.ZOOM_AT, viewer, side, i, e, step, ok)
+        local shown = DecksUI.zoom_step(A, A.ZOOM_AT, viewer, side, i, e, step, A._zoom_ok(side, color))
         A.big_shown[viewer] = (A.zoom[viewer] ~= nil) or nil
         return shown
     end
 
-    ---The pointer entered or left a wall card (S386: entering lifts it a little; leaving closes its zoom).
+    ---The pointer entered or left a wall card (S386: entering lifts it a little; S390: leaving drops the lift only).
     function A.hover(side, id, entered, color)
         return A._zoom(side, id, color, entered and "enter" or "leave")
     end
@@ -1279,12 +1643,13 @@ end
 -- (bar a private custom deck's owner rule, and the wait card's seat rule: AnalyserUI.wait_back).
 -- =================================================================
 
-for side, cap in pairs(AnalyserUI.CAPS) do
-    for n = 1, 3 do
-        _G["onAnalyserIcon_" .. cap .. "_" .. n] = function(player)
-            AnalyserUI.click_icon(side, n, player and player.color or nil)
-        end
+for n = 1, 3 do
+    _G["onAnalyserIcon_Counter_" .. n] = function(player)
+        AnalyserUI.click_icon("counter", n, player and player.color or nil)
     end
+end
+
+for side, cap in pairs(AnalyserUI.CAPS) do
     _G["onAnalyserCardHover_" .. cap] = function(player, _, id)
         AnalyserUI.hover(side, id, true, player and player.color or nil)
     end
@@ -1296,10 +1661,30 @@ for side, cap in pairs(AnalyserUI.CAPS) do
     end
 end
 
+---S391: the build mock's Seeker row (a click only marks the pick) and the two ways to your deck.
 for i = 1, #AnalyserUI.SEEKERS do
     _G["onAnalyserSeeker_" .. i] = function(player)
-        AnalyserUI.choose_seeker(i, player and player.color or nil)
+        AnalyserUI.pick_build_seeker(i, player and player.color or nil)
     end
+end
+
+for n, mode in ipairs(AnalyserUI.MODES) do
+    _G["onAnalyserMode_" .. n] = function(player)
+        AnalyserUI.set_mode(mode, player and player.color or nil)
+    end
+end
+
+---S390: the full-size card's arrows and the click on it (each colour's own card: DecksUI.viewer_of).
+_G.onAnalyserBigPrev = function(player)
+    AnalyserUI.big_prev(player and player.color or nil)
+end
+
+_G.onAnalyserBigNext = function(player)
+    AnalyserUI.big_next(player and player.color or nil)
+end
+
+_G.onAnalyserBigClose = function(player)
+    AnalyserUI.big_close(player and player.color or nil)
 end
 
 for n = 1, #AnalyserUI.ACTIONS do

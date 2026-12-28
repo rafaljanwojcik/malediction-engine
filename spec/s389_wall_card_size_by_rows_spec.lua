@@ -187,7 +187,9 @@ describe("S389 Z: the zoom follows the size in use", function()
             assert.are.equal(math.floor(sz.w * D.LIFT_SCALE + 0.5) + 6, lift.w)
             assert.is_true(lift.x >= D.HALF_X[side] and lift.x + lift.w <= D.HALF_X[side] + D.HALF_W)
             local mx, my = D.mag_xy(side, i)
-            assert.is_true(mx >= card.x and mx + D.MAG <= card.x + card.w and my >= card.y)
+            -- AMENDED 2026-12-28 (owner): the magnifier sits in the LIFTED card's top-right corner (S386 G1), not the
+            -- small card's
+            assert.is_true(mx >= lift.x and mx + D.MAG <= lift.x + lift.w and my >= lift.y)
             local bx, by = D.big_xy(side, i)
             local apart = bx >= card.x + card.w or bx + D.BIG_W + 6 <= card.x or by >= card.y + card.h
             assert.is_true(apart, side .. i .. " full card over the card")

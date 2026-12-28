@@ -98,12 +98,19 @@ describe("S385 I: the deck source icons", function()
     end)
 
     it(
-        "I3. Malediction Stats: its letters until the one logo constant is filled in, then that picture whole",
+        -- AMENDED 2026-12-28 (owner allowed the logo): the constant is filled in, so the icon shows the logo whole
+        "I3. Malediction Stats: its logo, shown whole (its letters only if the one logo constant were empty)",
         function()
-            assert.is_nil(D.MSTATS_LOGO_URL)
+            assert.are.equal("engineMenu_mstats", D.MSTATS_LOGO_URL)
             D.open({ red = "thundersteps", blue = "sigrith" })
-            assert.are.equal("MS", writes["engineDecksIconGlyph_Red_2.text"])
-            assert.are.equal("false", writes["engineDecksIconImg_Red_2.active"])
+            assert.are.equal(D.MSTATS_LOGO_URL, writes["engineDecksIconImg_Red_2.image"])
+            assert.are.equal("true", writes["engineDecksIconImg_Red_2.active"])
+            assert.are.equal("false", writes["engineDecksIconGlyph_Red_2.active"])
+            assert.are.same(
+                { image = "x", w = "46", h = "46", offset = "0 0" },
+                D.icon_picture({ image = "x" }, "red", 46)
+            )
+            assert.is_nil(D.icon_picture({ glyph = "MS" }, "red", 46))
             local pic = D.icon_picture({ image = "https://example.invalid/ms.png" }, "red", 46)
             assert.are.same({ image = "https://example.invalid/ms.png", w = "46", h = "46", offset = "0 0" }, pic)
         end
@@ -127,21 +134,24 @@ describe("S385 I: the deck source icons", function()
             )
         )
         local ax = A.get_xml()
+        -- AMENDED 2026-12-28 (owner): your column has no icons any more (S391): the counter's Official icon instead
         assert.is_truthy(
             ax:find(
                 '<Mask raycastTarget="false" rectAlignment="MiddleCenter" width="38" height="38"'
-                    .. ' color="#FFFFFF" showMaskGraphic="false">\n<Image id="engineAnalyserIconImg_Mine_1"',
+                    .. ' color="#FFFFFF" showMaskGraphic="false">\n<Image id="engineAnalyserIconImg_Counter_3"',
                 1,
                 true
             )
         )
     end)
 
-    it("I5. the Workshop's icons too: Official's mark in your column and the counter's", function()
+    -- AMENDED 2026-12-28 (owner): your column has no deck icons any more (only your own deck, by its link: S391);
+    -- the counter's Official keeps the mark, faded until your deck is loaded
+    it("I5. the Workshop's icons too: Official's mark in the counter's column", function()
         A.open("Red")
-        assert.are.equal(D.ART.logo.image, writes["engineAnalyserIconImg_Mine_1.image"])
+        assert.is_nil(writes["engineAnalyserIconImg_Mine_1.image"])
         assert.are.equal(D.ART.logo.image, writes["engineAnalyserIconImg_Counter_3.image"])
-        assert.are.equal("engineSeekerPanelArt", writes["engineAnalyserIconImg_Mine_3.image"])
+        assert.are.equal("#FFFFFF55", writes["engineAnalyserIconImg_Counter_3.color"])
     end)
 end)
 

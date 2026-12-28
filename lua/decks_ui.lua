@@ -102,7 +102,7 @@ do
     }
     ---The Malediction Stats logo's address, when there is one (nil: the icon draws its stand-in letters). Fill this
     ---one constant in to give the icon its logo; nothing else changes.
-    D.MSTATS_LOGO_URL = nil
+    D.MSTATS_LOGO_URL = "engineMenu_mstats"
 
     ---THE ICON TABLE: every icon's look in one place. `image` is a picture (D.ART's `image` kind: an asset name or an
     ---address) shown whole; `crop` cuts a square out of a D.ART picture instead ({ art, span = the source pixels the
@@ -197,7 +197,7 @@ do
     D.stage = nil -- nil | "choose" | "loading" | "start"
     D.sides = {}
     D.big_shown = {} -- viewer ("Red" | "Blue" | "All") -> true while its zoom (S386) is up
-    D.zoom = {} -- S386: viewer -> { side, i, big } (D.zoom_step)
+    D.zoom = {} -- S386: viewer -> { lift = { side, i }, big = { side, i } } (D.zoom_step; S390)
 
     -- =================================================================
     -- Small helpers
@@ -886,7 +886,55 @@ do
             h
         )
         xml[#xml + 1] = "</Mask>"
+        -- S390 (owner, 2026-12-28): the full-size card stays open until a click on itself (this see-through cover),
+        -- and carries two arrows on its edges that step through the same wall (a mod cannot read the arrow keys)
+        local on = "on" .. (prefix:gsub("^engine", ""))
+        xml[#xml + 1] = f(
+            '<Button id="%sBigClose_%s" onClick="%sBigClose" text="" tooltip="Close" rectAlignment="MiddleCenter"'
+                .. ' width="%d" height="%d" colors="#00000000|#00000000|#00000000|#00000000" />',
+            prefix,
+            viewer,
+            on,
+            w + 6,
+            h + 6
+        )
+        for _, a in ipairs({
+            { "Prev", "&lt;", "MiddleLeft", 3, "Previous card" },
+            { "Next", "&gt;", "MiddleRight", -3, "Next card" },
+        }) do
+            xml[#xml + 1] = f(
+                '<Button id="%sBig%s_%s" onClick="%sBig%s" text="%s" tooltip="%s" rectAlignment="%s" offsetXY="%d 0"'
+                    .. ' width="%d" height="%d" fontSize="30" fontStyle="Bold" textColor="%s"'
+                    .. ' colors="#141012E6|#2A2416F2|#3A3020F2|#14101266" />',
+                prefix,
+                a[1],
+                viewer,
+                on,
+                a[1],
+                a[2],
+                a[5],
+                a[3],
+                a[4],
+                D.ARROW_W,
+                D.ARROW_H,
+                D.COLOR.gold
+            )
+        end
         xml[#xml + 1] = "</Panel>"
+    end
+
+    ---S390: the arrows' size (pixels) on the full-size card's left and right edges, inside its 3 px frame.
+    D.ARROW_W, D.ARROW_H = 34, 60
+
+    ---S390: where the arrows are, in panel pixels from the screen panel's upper left, for a full-size card placed at
+    ---(bx, by) (its frame's upper left, as D.big_xy / AnalyserUI.big_xy give): { prev = rect, next = rect }.
+    function D.arrow_rects(bx, by)
+        local fw, fh = D.BIG_W + 6, D.BIG_H + 6
+        local y = by + math.floor(fh / 2 - D.ARROW_H / 2)
+        return {
+            prev = { x = bx + 3, y = y, w = D.ARROW_W, h = D.ARROW_H },
+            next = { x = bx + fw - 3 - D.ARROW_W, y = y, w = D.ARROW_W, h = D.ARROW_H },
+        }
     end
 
     ---Show `face` in a viewer's enlarged card panel at `offset` ("x -y" from the panel's upper left).
@@ -904,8 +952,9 @@ do
     ---S386: the hovered card's first zoom step: it grows by LIFT_SCALE in place, drawn over its neighbours, with a
     ---small drawn magnifier on it (a click on the card shows the full-size card).
     D.LIFT_SCALE = 1.5
-    ---The magnifier's size (a square badge: a lens drawn as a square ring and a two-step handle; no image).
-    D.MAG = 22
+    ---The magnifier's size and picture (a round badge with a magnifying glass).
+    D.MAG = 26
+    D.MAG_URL = "engineMenu_zoom"
 
     ---One viewer's lift panel and magnifier (declared hidden; `viewer` as D.big_panel_xml). `w` x `h`: the lifted
     ---card, its 3 px frame not included.
@@ -941,36 +990,24 @@ do
         )
         xml[#xml + 1] = "</Mask>"
         xml[#xml + 1] = "</Panel>"
-        -- the magnifier: a dark badge, a gold square ring (the lens) and a two-step handle toward the lower right
+        -- the magnifier: one picture (a round dark badge with a gold magnifying glass)
         local m = D.MAG
         xml[#xml + 1] = f(
             '<Panel id="%sMag_%s" active="false" raycastTarget="false"%s rectAlignment="UpperLeft"'
-                .. ' offsetXY="0 0" width="%d" height="%d" color="#141012E0">',
+                .. ' offsetXY="0 0" width="%d" height="%d" color="#00000000">',
             prefix,
             viewer,
             vis,
             m,
             m
         )
-        local parts = {
-            { 4, 3, 10, 2 }, -- lens: top, bottom, left, right
-            { 4, 11, 10, 2 },
-            { 4, 3, 2, 10 },
-            { 12, 3, 2, 10 },
-            { 13, 13, 3, 3 }, -- handle
-            { 16, 16, 3, 3 },
-        }
-        for _, r in ipairs(parts) do
-            xml[#xml + 1] = f(
-                '<Panel raycastTarget="false" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d"'
-                    .. ' color="%s" />',
-                r[1],
-                r[2],
-                r[3],
-                r[4],
-                C.gold
-            )
-        end
+        xml[#xml + 1] = f(
+            '<Image raycastTarget="false" image="%s" preserveAspect="true" rectAlignment="MiddleCenter"'
+                .. ' width="%d" height="%d" />',
+            D.MAG_URL,
+            m,
+            m
+        )
         xml[#xml + 1] = "</Panel>"
     end
 
@@ -1011,64 +1048,157 @@ do
         return { x = x, y = y, w = w, h = h }
     end
 
-    ---S386: the magnifier's place for a card rectangle: inside the card's top-right corner, so a click on it is the
-    ---card's (the lift and the magnifier take no pointer).
-    function D.mag_of(card)
-        return card.x + card.w - D.MAG - 3, card.y + 3
+    ---S386: the magnifier's place: inside the top-right corner of the LIFTED card's rectangle (owner, 2026-12-28;
+    ---it was the small card's corner, which put it mid-picture). It is a mark only: it takes no pointer.
+    function D.mag_of(lift)
+        return lift.x + lift.w - D.MAG - 7, lift.y + 7
     end
 
-    ---S386: THE two-step zoom, for a screen's state `z` (z.zoom: viewer -> { side, i, big }) and its places `at`
-    ---(= { prefix, lift = fn(side, i), mag = fn(side, i), big = fn(side, i) }). `step` "enter" lifts the card,
-    ---"leave" closes everything of that card, "click" toggles the full-size card. `ok`: the screen allows a zoom of
-    ---entry `e` now. Returns whether something was shown.
+    ---S386: THE two-step zoom, for a screen's state `z` (z.zoom: viewer -> { lift = { side, i } | nil, big =
+    ---{ side, i } | nil }; S390: the lift and the full-size card are kept apart) and its places `at` (= { prefix,
+    ---lift = fn(side, i), mag = fn(side, i), big = fn(side, i), count = fn(side), entry = fn(side, j) }).
+    ---`step`: "enter" lifts the card; "leave" drops that card's lift (S390: the full-size card stays); "click" shows
+    ---the card full size (switching from another), or on the card already full size closes it back to the lift;
+    ---"prev" / "next" (S390: the arrows) show the previous / next card of the full-size card's wall, wrapping, placed
+    ---as a click on that card would; "big_close" (S390: a click on the full-size card) closes it. `ok`: the screen
+    ---allows a zoom of that side now (refused, every part of the viewer's zoom goes). `e`: the entry of (side, i)
+    ---("enter" / "click"). Returns whether something was shown (or, for "big_close", closed).
     function D.zoom_step(z, at, viewer, side, i, e, step, ok)
         z.zoom = z.zoom or {}
-        local cur = z.zoom[viewer]
-        local same = cur ~= nil and cur.side == side and cur.i == i
+        local cur = z.zoom[viewer] or {}
         local p = at.prefix
-        local function close()
+        local function same(r)
+            return r ~= nil and r.side == side and r.i == i
+        end
+        local function drop_lift()
             D.hide_lift(p, viewer)
+            cur.lift = nil
+        end
+        local function drop_big()
             D._set(p .. "Big_" .. viewer, "active", "false")
-            z.zoom[viewer] = nil
+            cur.big = nil
+        end
+        local function keep()
+            z.zoom[viewer] = (cur.lift or cur.big) and cur or nil
+        end
+        local function lift(s2, j, face)
+            local mx, my = at.mag(s2, j)
+            D.show_lift(p, viewer, face, at.lift(s2, j), mx, my)
+            cur.lift = { side = s2, i = j }
+        end
+        ---`anchor`: the slot whose place the card takes (a step keeps the place of the card that was clicked, so
+        ---the arrows stay under the pointer; owner, 2026-12-28).
+        local function big(s2, j, face, anchor)
+            -- the lift steps aside
+            drop_lift()
+            anchor = anchor or j
+            local x, y = at.big(s2, anchor)
+            D.show_big_card(p, viewer, face, D.BIG_W, D.BIG_H, string.format("%d -%d", x, y))
+            cur.big = { side = s2, i = j, anchor = anchor }
         end
         if step == "leave" then
             -- a late leave of a card the pointer has already left for another changes nothing
-            if same then
-                close()
+            if same(cur.lift) then
+                drop_lift()
             end
+            keep()
             return false
         end
-        if not ok or not e or not e.face then
-            if cur ~= nil then
-                close()
+        if step == "big_close" then
+            if not cur.big then
+                return false
             end
-            return false
-        end
-        local function lift()
-            local mx, my = at.mag(side, i)
-            D.show_lift(p, viewer, e.face, at.lift(side, i), mx, my)
-        end
-        if step == "enter" or not same then
-            D._set(p .. "Big_" .. viewer, "active", "false")
-            z.zoom[viewer] = { side = side, i = i, big = false }
-            if step == "enter" then
-                lift()
-                return true
-            end
-            cur = z.zoom[viewer]
-        end
-        -- a click: the full-size card beside the card (the lift steps aside), or back to the lift
-        if cur.big then
-            D._set(p .. "Big_" .. viewer, "active", "false")
-            cur.big = false
-            lift()
+            drop_big()
+            keep()
             return true
         end
-        D.hide_lift(p, viewer)
-        local x, y = at.big(side, i)
-        D.show_big_card(p, viewer, e.face, D.BIG_W, D.BIG_H, string.format("%d -%d", x, y))
-        cur.big = true
+        if step == "prev" or step == "next" then
+            local b = cur.big
+            if not b then
+                return false
+            end
+            if not ok then
+                drop_lift()
+                drop_big()
+                keep()
+                return false
+            end
+            local n = at.count(b.side)
+            local j = (n > 0) and ((b.i - 1 + ((step == "next") and 1 or -1)) % n + 1) or nil
+            local e2 = j and at.entry(b.side, j)
+            if not (e2 and e2.face) then
+                drop_big()
+                keep()
+                return false
+            end
+            big(b.side, j, e2.face, b.anchor or b.i)
+            keep()
+            return true
+        end
+        if not ok or not e or not e.face then
+            if cur.lift or cur.big then
+                drop_lift()
+                drop_big()
+            end
+            z.zoom[viewer] = nil
+            return false
+        end
+        if step == "enter" then
+            -- the card already shown full size is not lifted as well
+            if not same(cur.big) then
+                lift(side, i, e.face)
+            end
+            keep()
+            return true
+        end
+        -- a click: the full-size card beside the card (the lift steps aside), or, on that card again, back to the lift
+        if same(cur.big) then
+            drop_big()
+            lift(side, i, e.face)
+        else
+            big(side, i, e.face)
+        end
+        keep()
         return true
+    end
+
+    ---S390: do two walls show the same cards (by name, count and picture)? A repaint that rebuilds the same deck's
+    ---rows (a custom deck's are built anew each time) is no change of deck.
+    function D.same_entries(a, b)
+        if a == b then
+            return true
+        end
+        if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then
+            return false
+        end
+        for k = 1, #a do
+            local x, y = a[k], b[k]
+            local fx, fy = x.face or {}, y.face or {}
+            if x.name ~= y.name or x.count ~= y.count or fx.url ~= fy.url or fx.cell ~= fy.cell then
+                return false
+            end
+        end
+        return true
+    end
+
+    ---S390: a side's deck changed: every viewer's lift and full-size card of that side go (the other side's stay).
+    function D.zoom_drop_side(z, prefix, side)
+        for viewer, cur in pairs(z.zoom or {}) do
+            if cur.lift and cur.lift.side == side then
+                D.hide_lift(prefix, viewer)
+                cur.lift = nil
+            end
+            if cur.big and cur.big.side == side then
+                D._set(prefix .. "Big_" .. viewer, "active", "false")
+                cur.big = nil
+            end
+            if not (cur.lift or cur.big) then
+                z.zoom[viewer] = nil
+                if z.big_shown then
+                    z.big_shown[viewer] = nil
+                end
+            end
+        end
     end
 
     ---An imported deck (DeckBuild.parse_import's result) checked for use: nil when it may be used, else the line
@@ -1585,6 +1715,10 @@ do
         local s = D.sides[side]
         local cap = D.CAPS[side]
         local entries = D.entries_of(side)
+        -- (S390) a full-size card stays open after its card is left, so a new deck on this side closes it
+        if not D.same_entries(s.entries, entries) then
+            D.zoom_drop_side(D, "engineDecks", side)
+        end
         s.entries = entries
         -- S389: the card size by the rows this deck needs; every slot's place and size, and the cover's
         local sz = D.card_size_for(#entries)
@@ -2560,7 +2694,44 @@ do
         big = function(side, i)
             return D.big_xy(side, i)
         end,
+        -- (S390) the cards the arrows step through: the wall's painted slots
+        count = function(side)
+            local s = D.sides[side]
+            return math.min(#((s and s.entries) or {}), D.SLOTS)
+        end,
+        entry = function(side, j)
+            local s = D.sides[side]
+            return s and s.entries and s.entries[j]
+        end,
     }
+
+    ---S390: an event on a viewer's full-size card: "prev" / "next" (its arrows) or "big_close" (a click on it).
+    function D._big(step, color)
+        local viewer = D.viewer_of(color)
+        local cur = viewer and D.zoom[viewer]
+        if not (cur and cur.big) then
+            return false
+        end
+        local ok = D.stage == "choose" and D._wait_for == nil
+        local done = D.zoom_step(D, D.ZOOM_AT, viewer, cur.big.side, nil, nil, step, ok)
+        D.big_shown[viewer] = (D.zoom[viewer] ~= nil) or nil
+        return done
+    end
+
+    ---S390: the full-size card's "<": the previous card of its wall (the last from the first).
+    function D.big_prev(color)
+        return D._big("prev", color)
+    end
+
+    ---S390: the full-size card's ">": the next card of its wall (the first from the last).
+    function D.big_next(color)
+        return D._big("next", color)
+    end
+
+    ---S390: a click on the full-size card closes it.
+    function D.big_close(color)
+        return D._big("big_close", color)
+    end
 
     ---One zoom event on a wall card (D.zoom_step). id: "engineDecksCard_<Cap>_<i>".
     function D._zoom(side, id, color, step)
@@ -2578,12 +2749,12 @@ do
         return shown
     end
 
-    ---The pointer entered or left a wall card (S386: entering lifts it a little; leaving closes its zoom).
+    ---The pointer entered or left a wall card (S386: entering lifts it a little; S390: leaving drops the lift only).
     function D.hover(side, id, entered, color)
         return D._zoom(side, id, color, entered and "enter" or "leave")
     end
 
-    ---S386: a click on a wall card: its full-size card beside it, or back to the lift.
+    ---S386: a click on a wall card: its full-size card beside it (S390: switching from another), or back to the lift.
     function D.click_card(side, id, color)
         return D._zoom(side, id, color, "click")
     end
@@ -2595,7 +2766,7 @@ do
 
     ---S386: slot i's magnifier place.
     function D.mag_xy(side, i)
-        return D.mag_of(D.card_rect(side, i))
+        return D.mag_of(D.lift_rect(side, i))
     end
 
     ---S381: wall slot i of a half as a rectangle in panel pixels from the upper left: { x, y, w, h }.
@@ -2650,6 +2821,19 @@ for _, side in ipairs({ "red", "blue" }) do
     _G["onDecksLoadUrl_" .. cap] = function(player)
         DecksUI.load_url(side, player and player.color or nil)
     end
+end
+
+---S390: the full-size card's arrows and the click on it (each colour's own card: DecksUI.viewer_of).
+_G.onDecksBigPrev = function(player)
+    DecksUI.big_prev(player and player.color or nil)
+end
+
+_G.onDecksBigNext = function(player)
+    DecksUI.big_next(player and player.color or nil)
+end
+
+_G.onDecksBigClose = function(player)
+    DecksUI.big_close(player and player.color or nil)
 end
 
 function onDecksReadyRed(player)

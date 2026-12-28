@@ -85,6 +85,20 @@ local function reply(r, code, text)
     r.cb({ is_done = true, is_error = code >= 400 or code == 0, response_code = code, text = text or "" })
 end
 
+-- AMENDED 2026-12-28 (owner): your column holds only your own deck, loaded by its malediction.gg link (S391); where
+-- a test picked your Seeker it now loads that Seeker's box list (or its Malediction Stats list) as your deck.
+local function load_deck(key, color, list)
+    local lists = DeckBuild.lists_for(key)
+    local cards = (list == "community") and lists.community[1].cards or lists.official.cards
+    return A.apply_import({
+        seeker_name = DECK_LISTS[key].seeker,
+        seeker_key = key,
+        cards = DeckBuild.copy_cards(cards),
+        unknown = {},
+        faces = {},
+    }, nil, color)
+end
+
 local TOKEN_REPLY = '{"ok":true,"token":"tok_S353_secret_0123456789abcdef","protocol":2}'
 
 local bot_calls
@@ -386,45 +400,57 @@ describe("S353 S: the analyser screen", function()
         A.open("Red")
     end
 
-    it("S1. opens on the first Seeker's box deck; the counter by the rule, on its Malediction Stats list", function()
-        open()
-        assert.are.equal("true", writes["engineAnalyserPanel.active"])
-        assert.are.equal("sigrith", A.sides.mine.seeker)
-        assert.are.equal("YOUR DECK - SIGRITH ANDRAVOS", writes["engineAnalyserName_Mine.text"])
-        assert.are.equal("engineSeekerPortrait_sigrith", writes["engineAnalyserPortrait_Mine.image"])
-        assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserSeekerRing_1.color"])
-        assert.are.equal(DecksUI.COLOR.frame, writes["engineAnalyserSeekerRing_2.color"])
-        -- the rule: the next Seeker after Sigrith with a community list is Thundersteps (Auric has none)
-        assert.are.equal("thundersteps", A.counter_for("sigrith"))
-        assert.are.equal("thundersteps", A.sides.counter.seeker)
-        assert.are.equal("COUNTER DECK - THUNDERSTEPS", writes["engineAnalyserName_Counter.text"])
-        assert.are.equal("community", A.choice_of("counter").kind)
-        local cv = DeckBuild.lists_for("thundersteps").community[1]
-        assert.are.equal(cv.entries[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
-        -- your wall: the box deck, every slot painted or hidden
-        local entries = DeckBuild.lists_for("sigrith").official.entries
-        for i = 1, A.SLOTS do
-            assert.are.equal(entries[i] and "true" or "false", writes["engineAnalyserCard_Mine_" .. i .. ".active"], i)
+    -- AMENDED 2026-12-28 (owner): it opens with no deck (S391); the loaded deck's Seeker heads your column, and the
+    -- Seeker rings are the build mock's now (s391), not your deck's chooser
+    it(
+        "S1. opens empty; a loaded deck's Seeker heads it; the counter by the rule, on its Malediction Stats list",
+        function()
+            open()
+            assert.are.equal("true", writes["engineAnalyserPanel.active"])
+            assert.is_nil(A.sides.mine.seeker)
+            assert.are.equal("YOUR DECK", writes["engineAnalyserName_Mine.text"])
+            assert.is_true(load_deck("sigrith"))
+            assert.are.equal("sigrith", A.sides.mine.seeker)
+            assert.are.equal("YOUR DECK - SIGRITH ANDRAVOS", writes["engineAnalyserName_Mine.text"])
+            assert.are.equal("engineSeekerPortrait_sigrith", writes["engineAnalyserPortrait_Mine.image"])
+            -- the rule: the next Seeker after Sigrith with a community list is Thundersteps (Auric has none)
+            assert.are.equal("thundersteps", A.counter_for("sigrith"))
+            assert.are.equal("thundersteps", A.sides.counter.seeker)
+            assert.are.equal("COUNTER DECK - THUNDERSTEPS", writes["engineAnalyserName_Counter.text"])
+            assert.are.equal("community", A.choice_of("counter").kind)
+            local cv = DeckBuild.lists_for("thundersteps").community[1]
+            assert.are.equal(cv.entries[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
+            -- your wall: the loaded list, every slot painted or hidden
+            local entries = DeckBuild.lists_for("sigrith").official.entries
+            for i = 1, A.SLOTS do
+                assert.are.equal(
+                    entries[i] and "true" or "false",
+                    writes["engineAnalyserCard_Mine_" .. i .. ".active"],
+                    i
+                )
+            end
+            local e = entries[1]
+            assert.are.equal(e.face.url, writes["engineAnalyserCardImg_Mine_1.image"])
+            assert.are.equal(tostring(e.face.cols * A.CARD_W), writes["engineAnalyserCardImg_Mine_1.width"])
+            assert.are.equal(tostring(e.count), writes["engineAnalyserCardN_Mine_1.text"])
+            assert.are.equal(DecksUI.EDGE[e.card_type], writes["engineAnalyserCardEdge_Mine_1.color"])
+            assert.are.equal(DecksUI.count_line(entries, false, A.SLOTS), writes["engineAnalyserCount_Mine.text"])
         end
-        local e = entries[1]
-        assert.are.equal(e.face.url, writes["engineAnalyserCardImg_Mine_1.image"])
-        assert.are.equal(tostring(e.face.cols * A.CARD_W), writes["engineAnalyserCardImg_Mine_1.width"])
-        assert.are.equal(tostring(e.count), writes["engineAnalyserCardN_Mine_1.text"])
-        assert.are.equal(DecksUI.EDGE[e.card_type], writes["engineAnalyserCardEdge_Mine_1.color"])
-        assert.are.equal(DecksUI.count_line(entries, false, A.SLOTS), writes["engineAnalyserCount_Mine.text"])
-    end)
+    )
 
     it(
         "S1b. a repaint writes only what changed (the Decks screen's write cache, U27); a new open writes all",
         function()
             open()
+            load_deck("sigrith")
             record()
             A.paint()
             assert.is_nil(writes["engineAnalyserPortrait_Mine.image"], "unchanged: not written again")
             assert.is_nil(writes["engineAnalyserName_Mine.text"])
             assert.is_nil(writes["engineAnalyserCardImg_Mine_1.image"])
             -- a change is written
-            A.choose_seeker(3, "Red")
+            -- AMENDED 2026-12-28 (owner): a deck of another Seeker, not a Seeker pick (S391)
+            load_deck("thundersteps")
             assert.are.equal("engineSeekerPortrait_thundersteps", writes["engineAnalyserPortrait_Mine.image"])
             -- a new open forgets the cache: everything is written again
             A.close(true)
@@ -445,15 +471,14 @@ describe("S353 S: the analyser screen", function()
         assert.are.equal("polinore", A.counter_for("morrida"))
     end)
 
-    it("S3. a Seeker change repaints both walls, the counter, the chooser and the analysis", function()
+    -- AMENDED 2026-12-28 (owner): no Seeker chooser in your column (S391): a deck of another Seeker does it
+    it("S3. a deck of another Seeker repaints both walls, the counter and the analysis", function()
         open()
         -- (no record() here: since the fix round's write cache a repaint writes only what changed, so `writes`
         -- keeps what each attribute holds, as the table would)
-        _G.onAnalyserSeeker_11({ color = "Red" }) -- griza
+        load_deck("griza")
         assert.are.equal("griza", A.sides.mine.seeker)
         assert.are.equal("YOUR DECK - GRIZA", writes["engineAnalyserName_Mine.text"])
-        assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserSeekerRing_11.color"])
-        assert.are.equal(DecksUI.COLOR.frame, writes["engineAnalyserSeekerRing_1.color"])
         local mine = DeckBuild.lists_for("griza").official.entries
         assert.are.equal(mine[1].face.url, writes["engineAnalyserCardImg_Mine_1.image"])
         local ck = A.counter_for("griza")
@@ -462,32 +487,23 @@ describe("S353 S: the analyser screen", function()
         assert.are.equal(cv.entries[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
         assert.is_truthy(writes["engineAnalyserDeckLine.text"]:find("Griza", 1, true))
         -- a Seeker whose counter is another Seeker: the counter follows (Polinore -> Mad Jonru)
-        A.choose_seeker("polinore")
+        load_deck("polinore")
         assert.are.equal("jonru", A.counter_for("polinore"))
         assert.are.equal("jonru", A.sides.counter.seeker)
         assert.are.equal("COUNTER DECK - MAD JONRU", writes["engineAnalyserName_Counter.text"])
-        -- a Seeker change drops your choice back to the box deck
-        A.choose("mine", "mstats")
-        assert.are.equal("community", A.choice_of("mine").kind)
-        A.choose_seeker("thundersteps")
-        assert.are.equal("official", A.choice_of("mine").kind)
-        assert.is_false(A.choose_seeker("nobody"))
+        -- your column offers no other source
+        assert.is_false(A.choose("mine", "mstats"))
+        assert.are.equal("custom", A.choice_of("mine").kind)
     end)
 
+    -- AMENDED 2026-12-28 (owner): only the counter column has icons (S391); they wake once your deck is loaded
     it("S4. icons: greyed without a list (inert), the picked one gold; the built counter is inert", function()
         open()
-        assert.are.equal("Malediction Stats\nno list yet", writes["engineAnalyserIconLabel_Mine_2.text"])
-        assert.are.equal(DecksUI.COLOR.dim, writes["engineAnalyserIconGlyph_Mine_2.color"])
-        assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconRing_Mine_1.color"])
-        -- AMENDED S383 (owner, 2026-12-28): Official and Custom show pictures (the Malediction mark, the Seeker
-        -- panel's spun logo), not glyphs; the label still carries the gold / muted state
-        assert.are.equal("true", writes["engineAnalyserIconImg_Mine_1.active"])
-        assert.are.equal(DecksUI.ART.logo.image, writes["engineAnalyserIconImg_Mine_1.image"])
-        assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconLabel_Mine_1.color"])
-        assert.are.equal(DecksUI.COLOR.muted, writes["engineAnalyserIconLabel_Mine_3.color"])
-        assert.are.equal("engineSeekerPanelArt", writes["engineAnalyserIconImg_Mine_3.image"])
+        load_deck("sigrith")
+        -- AMENDED S383 (owner, 2026-12-28): Official shows a picture (the Malediction mark), not a glyph
+        assert.are.equal("true", writes["engineAnalyserIconImg_Counter_3.active"])
+        assert.are.equal(DecksUI.ART.logo.image, writes["engineAnalyserIconImg_Counter_3.image"])
         assert.is_false(A.click_icon("mine", 2, "Red"))
-        assert.are.equal("official", A.choice_of("mine").kind)
         -- the counter: Built counter greyed and inert, Malediction Stats picked, Official available
         assert.are.equal("Built counter\nnot built yet", writes["engineAnalyserIconLabel_Counter_1.text"])
         assert.are.equal(DecksUI.COLOR.dim, writes["engineAnalyserIconGlyph_Counter_1.color"])
@@ -504,17 +520,15 @@ describe("S353 S: the analyser screen", function()
         assert.are.equal(ov[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
         -- the counter offers no Custom
         assert.is_false(A.choose("counter", "custom"))
-        -- your Malediction Stats list, where there is one
-        A.choose_seeker("polinore")
-        assert.is_true(A.click_icon("mine", 2, "Blue"))
-        local cv = DeckBuild.lists_for("polinore").community[1]
-        assert.are.equal(cv.entries[1].face.url, writes["engineAnalyserCardImg_Mine_1.image"])
-        assert.is_truthy(writes["engineAnalyserHint_Mine.text"]:find("Malediction Stats", 1, true))
+        -- (the counter rule always picks a Seeker with a Malediction Stats list, so its icon is always live)
+        load_deck("polinore")
+        assert.is_true(A.icon_available("counter", "mstats"))
     end)
 
     it("S5. the analysis column: cards by type and the echo curve, read from your list", function()
         open()
-        A.choose_seeker("thundersteps")
+        -- AMENDED 2026-12-28 (owner): your deck is loaded, not picked (S391)
+        load_deck("thundersteps")
         local entries = DeckBuild.lists_for("thundersteps").official.entries
         local types = { unit = 0, attachment = 0, channel = 0, swift = 0 }
         local curve = { 0, 0, 0, 0, 0, 0, 0 }
@@ -544,9 +558,10 @@ describe("S353 S: the analyser screen", function()
                 assert.are.equal(tostring(h), writes["engineAnalyserBar_" .. i .. ".height"], i)
             end
         end
-        assert.are.equal("Your deck: Thundersteps, Official, 30 cards", writes["engineAnalyserDeckLine.text"])
+        -- AMENDED 2026-12-28 (owner): your deck is always a custom deck now (S391)
+        assert.are.equal("Your deck: Thundersteps, Custom, 30 cards", writes["engineAnalyserDeckLine.text"])
         -- the community list changes the numbers
-        A.choose("mine", "mstats")
+        load_deck("thundersteps", nil, "community")
         local st = A.stats(DeckBuild.lists_for("thundersteps").community[1].entries)
         assert.are.equal(tostring(st.types.unit), writes["engineAnalyserTypeN_1.text"])
     end)
@@ -576,6 +591,8 @@ describe("S353 S: the analyser screen", function()
 
     it("S7. the three buttons only say they are not built yet; nothing else happens", function()
         open()
+        -- AMENDED 2026-12-28 (owner): inert until your deck is loaded (S391)
+        load_deck("sigrith")
         record()
         _G.onAnalyserAction_1({ color = "Red" })
         assert.are.equal("PLAY A TEST GAME: not built yet.", writes["engineAnalyserStatus.text"])
@@ -607,7 +624,8 @@ describe("S353 S: the analyser screen", function()
 
     it("S9. a reopen keeps the session's choice", function()
         open()
-        A.choose_seeker("griza")
+        -- AMENDED 2026-12-28 (owner): your deck is loaded, not picked (S391)
+        load_deck("griza")
         A.back()
         open()
         assert.are.equal("griza", A.sides.mine.seeker)
@@ -638,8 +656,10 @@ describe("S353 C: a custom deck as yours", function()
             return true
         end
         A.open("Red")
-        assert.is_true(A.choose("mine", "custom"))
+        -- AMENDED 2026-12-28 (owner): the link row is your column's only way in, shown at once (S391); a first deck
+        -- names no switch, so a Sigrith deck is loaded first
         assert.are.equal("true", writes["engineAnalyserCustom.active"])
+        load_deck("sigrith")
         _G.onAnalyserUrl({ color = "Red" }, "https://malediction.gg/deck/1/tts")
         _G.onAnalyserLoadUrl({ color = "Red" })
         assert.are.equal("https://malediction.gg/deck/1/tts", asked)
@@ -648,13 +668,13 @@ describe("S353 C: a custom deck as yours", function()
         assert.are.equal("custom", A.choice_of("mine").kind)
         assert.are.equal(A.counter_for("griza"), A.sides.counter.seeker)
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("Seeker switched to Griza", 1, true))
-        assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconRing_Mine_3.color"])
+        -- AMENDED 2026-12-28 (owner): no Custom icon in your column any more (S391)
+        assert.is_nil(writes["engineAnalyserIconRing_Mine_3.color"])
         assert.is_truthy(writes["engineAnalyserDeckLine.text"]:find("Custom, 30 cards", 1, true))
     end)
 
     it("C2. a refused import says why (the Decks screen's check) and keeps the deck", function()
         A.open("Red")
-        A.choose("mine", "custom")
         local bad = import_of("griza")
         bad.unknown = { "Nope" }
         assert.is_false(A.apply_import(bad))
@@ -667,22 +687,23 @@ describe("S353 C: a custom deck as yours", function()
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("Custom deck refused", 1, true))
         assert.is_false(A.apply_import(nil, "the deck builder did not answer (404)"))
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("404", 1, true))
-        assert.are.equal("sigrith", A.sides.mine.seeker)
+        -- AMENDED 2026-12-28 (owner): there was no deck before (S391), and there is none after
+        assert.is_nil(A.sides.mine.seeker)
         assert.is_nil(A.sides.mine.custom)
     end)
 
-    it("C3. a reply after another Seeker was picked changes nothing", function()
+    -- AMENDED 2026-12-28 (owner): no Seeker pick in your column any more (S391); a reply after the screen closed
+    it("C3. a reply after the screen closed changes nothing", function()
         local cb = nil
         DeckBuild.fetch_import = function(_, f)
             cb = f
             return true
         end
         A.open("Red")
-        A.choose("mine", "custom")
         A.load_url("Red", "https://malediction.gg/deck/1/tts")
-        A.choose_seeker("auric")
+        A.back()
         cb(import_of("griza"))
-        assert.are.equal("auric", A.sides.mine.seeker)
+        assert.is_nil(A.sides.mine.seeker)
         assert.is_nil(A.sides.mine.custom)
     end)
 end)
@@ -695,6 +716,8 @@ describe("S353 E: the enlarged card", function()
     -- AMENDED S381 (owner, 2026-12-28): beside the hovered card on its column's half (was: over the middle column)
     it("E1. hot seat: the shared panel beside the card, on its half; leaving hides it", function()
         A.open("Red")
+        -- AMENDED 2026-12-28 (owner): your column shows your loaded deck only (S391)
+        load_deck("sigrith")
         _G.onAnalyserCardHover_Mine({ color = "Red" }, nil, "engineAnalyserCard_Mine_3")
         -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
         _G.onAnalyserCardClick_Mine({ color = "Red" }, "-1", "engineAnalyserCard_Mine_3")
@@ -705,6 +728,9 @@ describe("S353 E: the enlarged card", function()
         local x = tonumber(writes["engineAnalyserBig_All.offsetXY"]:match("^(%-?%d+)"))
         assert.is_true(x >= 0 and x + DecksUI.BIG_W + 6 <= A.PANEL_W / 2)
         _G.onAnalyserCardHoverEnd_Mine({ color = "Red" }, nil, "engineAnalyserCard_Mine_3")
+        -- AMENDED 2026-12-28 (owner): it stays when the pointer leaves; a click on it closes it (S390)
+        assert.are.equal("true", writes["engineAnalyserBig_All.active"])
+        _G.onAnalyserBigClose({ color = "Red" })
         assert.are.equal("false", writes["engineAnalyserBig_All.active"])
         -- the counter's wall too
         _G.onAnalyserCardHover_Counter({ color = "Blue" }, nil, "engineAnalyserCard_Counter_1")
@@ -717,6 +743,8 @@ describe("S353 E: the enlarged card", function()
     it("E2. two seated: the hovering colour's own panel only; a spectator or an empty slot shows nothing", function()
         State.hot_seat = false
         A.open("Red")
+        -- AMENDED 2026-12-28 (owner): your column shows your loaded deck only (S391; a scripted load: no owner)
+        load_deck("sigrith")
         _G.onAnalyserCardHover_Mine({ color = "Blue" }, nil, "engineAnalyserCard_Mine_1")
         -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
         _G.onAnalyserCardClick_Mine({ color = "Blue" }, "-1", "engineAnalyserCard_Mine_1")
@@ -788,7 +816,8 @@ describe("S353 P: a custom deck is its loader's own", function()
     it("P2. online: another colour cannot change the column, enlarge its cards or load over it", function()
         State.hot_seat = false
         load_as("Red", "griza")
-        assert.is_false(A.choose_seeker("auric", "Blue"))
+        -- AMENDED 2026-12-28 (owner): your column's change is now its way (S391: no Seeker chooser, no icons)
+        assert.is_false(A.set_mode("build", "Blue"))
         assert.is_false(A.click_icon("mine", 1, "Blue"))
         assert.is_false(A.load_url("Blue", "https://malediction.gg/deck/2/tts"))
         A.set_url("https://x/y", "Blue")
@@ -798,10 +827,13 @@ describe("S353 P: a custom deck is its loader's own", function()
         assert.are.equal("custom", A.choice_of("mine").kind)
         -- the owner can
         assert.is_true(A.hover("mine", "engineAnalyserCard_Mine_1", true, "Red"))
-        assert.is_true(A.choose_seeker("auric", "Red"))
-        -- and with the box deck back, the column is everyone's again
+        assert.is_true(A.set_mode("build", "Red"))
+        assert.is_true(A.set_mode("link", "Red"))
+        -- AMENDED 2026-12-28 (owner): no box deck to go back to (S391); a scripted load (no colour) is everyone's
+        load_deck("griza")
         assert.is_nil(A.private_owner())
-        assert.is_true(A.choose_seeker("griza", "Blue"))
+        assert.is_true(A.set_mode("build", "Blue"))
+        assert.is_true(A.set_mode("link", "Blue"))
         assert.are.equal("", writes["engineAnalyserWall_Mine.visibility"])
         assert.are.equal("false", writes["engineAnalyserHidden_Mine.active"])
     end)
@@ -867,16 +899,20 @@ describe("S353 P: a custom deck is its loader's own", function()
         assert.are.equal("thundersteps", A.sides.mine.seeker)
     end)
 
-    it("P6. the pasted link is kept across a Seeker change and across an import that switches the Seeker", function()
+    -- AMENDED 2026-12-28 (owner): no Seeker change in your column (S391); kept across the mock and back, and across
+    -- imports, the second of which switches the Seeker
+    it("P6. the pasted link is kept across the mock and across an import that switches the Seeker", function()
         A.open("Red")
-        A.choose("mine", "custom")
         A.set_url("https://malediction.gg/deck/7/tts")
-        A.choose_seeker("auric")
+        A.set_mode("build")
+        A.set_mode("link")
         assert.are.equal("https://malediction.gg/deck/7/tts", A.sides.mine.url)
-        A.choose("mine", "custom")
         A.load_url("Red")
         cb(import_of("griza"))
         assert.are.equal("griza", A.sides.mine.seeker)
+        A.load_url("Red")
+        cb(import_of("thundersteps"))
+        assert.are.equal("thundersteps", A.sides.mine.seeker)
         assert.are.equal("https://malediction.gg/deck/7/tts", A.sides.mine.url)
     end)
 

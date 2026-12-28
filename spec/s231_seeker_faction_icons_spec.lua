@@ -133,8 +133,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end
         -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images + the panel's background
         -- AMENDED 2026-12-28 (S387): + the Decks loading card's 24 matchup pictures (12 Seekers x red / blue): 56
-        -- + the Deck Workshop menu icon: 57
-        assert.are.equal(57, count) -- AMENDED 2026-12-16: was 31
+        -- + the Deck Workshop menu icon: 57; + the Malediction Stats logo and the magnifier: 59
+        assert.are.equal(59, count) -- AMENDED 2026-12-16: was 31
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
@@ -255,11 +255,11 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal(1, sets)
         -- AMENDED 2026-12-16: 33, was 32 (one more: the panel's background, engineSeekerPanelArt)
         -- AMENDED 2026-12-28 (S387): 57, the 24 matchup pictures added
-        assert.are.equal(58, #stored)
+        assert.are.equal(60, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 58 do -- AMENDED 2026-12-28 (S387): was 33
+        for i = 2, 60 do -- AMENDED 2026-12-28 (S387): was 33
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -294,7 +294,7 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end)
         assert.is_true(Setup.ensure_faction_assets())
         -- AMENDED 2026-12-28 (S387): 56, the 24 matchup pictures added
-        assert.are.equal(57, #stored) -- AMENDED 2026-12-16: was 31, as above
+        assert.are.equal(59, #stored) -- AMENDED 2026-12-16: was 31, as above
         assert.are.equal(first.url, stored[1].url)
     end)
 

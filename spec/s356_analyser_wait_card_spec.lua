@@ -191,7 +191,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         assert.is_truthy(status():find("allow it in Permissions (bottom left), then press LOAD again.", 1, true))
         -- a late reply after the timeout changes nothing
         cbs[1](import_of("griza"))
-        assert.are.equal("sigrith", A.sides.mine.seeker)
+        -- AMENDED 2026-12-28 (owner): no deck before a load (S391), so still none
+        assert.is_nil(A.sides.mine.seeker)
     end)
 
     it("W2c. Back to analyser: the card goes and the analyser is back at once; the request still answers", function()
@@ -217,7 +218,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         assert.is_true(card_up())
         record()
         cbs[1](import_of("griza"))
-        assert.are.equal("sigrith", A.sides.mine.seeker)
+        -- AMENDED 2026-12-28 (owner): no deck before a load (S391), so still none
+        assert.is_nil(A.sides.mine.seeker)
         assert.is_nil(writes["engineAnalyserWait.active"])
         assert.is_nil(writes["engineAnalyserPanel.active"])
         -- the live reply is used and brings the analyser back
@@ -242,22 +244,26 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         assert.are.equal("griza", A.sides.mine.seeker)
     end)
 
-    it("W2f. the card never sticks: a Seeker change while it is up, then the reply or the timeout", function()
+    -- AMENDED 2026-12-28 (owner): your column has no Seeker change any more (S391); the change while the card is up
+    -- is now a switch to the Build here mock, which leaves the LOAD alone (the reply is still used)
+    it("W2f. the card never sticks: a switch to the mock while it is up, then the reply or the timeout", function()
         for _, finish in ipairs({ "reply", "timeout" }) do
             cbs = {}
             open_and_load()
             _tts_mock.wait_time_step()
             assert.is_true(card_up(), finish)
-            assert.is_true(A.choose_seeker("auric"))
+            assert.is_true(A.set_mode("build"))
             if finish == "reply" then
                 cbs[1](import_of("griza"))
             else
                 _tts_mock.wait_timeout()
             end
             assert.is_true(panel_back(), finish)
-            assert.are.equal("auric", A.sides.mine.seeker, finish)
+            assert.are.equal((finish == "reply") and "griza" or nil, A.sides.mine.seeker, finish)
             assert.is_nil(A._wait_for, finish)
             A.close(true)
+            -- AMENDED 2026-12-28 (owner): each pass starts with no deck loaded (S391)
+            A.sides = {}
             _tts_mock.wait_reset()
             _tts_mock.wait_time_defer(true)
         end
@@ -325,6 +331,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
 
     it("W5. while the card is up the enlarged card is hidden and a hover shows none", function()
         A.open("Red")
+        -- AMENDED 2026-12-28 (owner): the counter column shows a deck once yours is loaded (S391)
+        A.apply_import(import_of("griza"))
         _G.onAnalyserCardHover_Counter({ color = "Blue" }, nil, "engineAnalyserCard_Counter_1")
         -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
         _G.onAnalyserCardClick_Counter({ color = "Blue" }, "-1", "engineAnalyserCard_Counter_1")

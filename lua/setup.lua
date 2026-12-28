@@ -229,13 +229,16 @@ local MENU_ART = {
     normal = "16058132031125896139/CE2BE26901650BC67C614A76AC6CA1D2C18DEA94/",
     -- the Deck Workshop card: a card in a flask, drawn for the engine (2026-12-28)
     workshop = "10174508317127926980/4C2ABAE4987951342F66CD8FAD80B0E5BDC25D7A/",
+    -- the Malediction Stats logo (used with their permission) and the card magnifier of the deck screens
+    mstats = "9602339457764116068/4B92ADA6F9C059B30E32357209BF1D6E58E273BD/",
+    zoom = "14359529208525420735/6D42366F3BE63ACB3E28494C8A694BF9C6B22204/",
 }
 -- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
 -- at each side, red on the left and blue on the right; past each vortex its arms die out into one even colour
 -- that shades from red to blue across the middle (lines across the middle were tried and refused).
 -- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
 local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
-local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "normal", "workshop" }
+local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "mstats", "normal", "workshop", "zoom" }
 local TILE_SIZE = 76
 local TILE_GAP = 6
 local TILE_FRAME = 3

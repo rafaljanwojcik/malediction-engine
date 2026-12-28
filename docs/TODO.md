@@ -9,7 +9,7 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
 - **Normal**: the scripted Lua bot with code key `hard` (key `normal` is the old Normal, harness only).
 - **Hard**: the chat agent playing through the connector (Claude today; in-game text says "the agent" where other providers may plug in later); not a Lua bot.
 
-## Order of work (owner, 2026-12-25, changed 2026-12-26 and 2026-12-27)
+## Order of work (owner, 2026-12-25, changed 2026-12-26, 2026-12-27 and 2026-12-28)
 
 1. **Hard opponent content built on community strategy material** (the Malediction Stats site and channel, and
    the Seekers of the Malediction videos; permission received 2026-12-26). Three things, measured by games against
@@ -18,7 +18,7 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
    against the board, never a schedule to keep.
    Follow-ups from the same material:
    - **A switch in the Seeker picking menu** that gives every Seeker the community-recommended deck instead of
-     the box deck. The lists also feed the deck analysis feature (step 5).
+     the box deck. The lists also feed the deck analysis feature (step 3).
    - **Tutorial Lessons from their general advice** (first-time player lessons, credited to them).
    - **Their general advice in the general directives of all bots.** For the scripted Easy and Normal bots, first
      list which advice would change their play; the owner decides.
@@ -66,22 +66,22 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
      (their permission covers the logo).
    - Open: whether the player can take the community deck for their own Seeker on the same screen (the Seeker
      picking switch in step 1).
-   - A first step towards the deck analysis feature (step 5), owner, 2026-12-27: the menu flow changes to pick
+   - A first step towards the deck analysis feature (step 3), owner, 2026-12-27: the menu flow changes to pick
      the Seeker, then choose the deck and see a preview of it; the agent can already comment on the deck through
      the connector. For that the pairing code is shown before the Seeker picking screen.
      The deck screen is designed with the analyser in mind (room for its analysis, the counter deck and the
      test game), so adding it later does not mean rebuilding the screen.
-3. **Release.** A short video that documents every improvement since the last update; a report for the people
-   behind Malediction Stats with an overview of everything explored with their material; then the Workshop update.
-   The Workshop update waits until the deck analyser (item 5) is fully built (owner, 2026-12-27).
-4. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
-   statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
-   the Malediction statistics website. The report can follow the format their site already uses, with our mod's
-   look.
-5. **Deck analysis inside the mod** (possibly a fourth main branch of the menu): analyse the player's deck, build a
+3. **Deck analysis inside the mod (the Deck Workshop), before any release (owner, 2026-12-28)** (possibly a fourth main branch of the menu): analyse the player's deck, build a
    counter to it, play a game against the counter. Detail under "a deck analyser and builder" below.
    Its screen is built together with the Decks screen of item 2, with placeholder content in the analysis
    panel; the real statistics and the counter building follow (owner, 2026-12-27).
+4. **Release.** A short video that documents every improvement since the last update; a report for the people
+   behind Malediction Stats with an overview of everything explored with their material; then the Workshop update.
+   The Workshop update waits until the deck analyser (item 3) is fully built (owner, 2026-12-27).
+5. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
+   statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
+   the Malediction statistics website. The report can follow the format their site already uses, with our mod's
+   look.
 6. **Trailer 2.0.** A new, much more dynamic trailer of the engine in the new interface: every visual helper, skill
    and spell casts, how the bots work, how the Hard opponent (or the "ultra hard" level) plays, and deck analysis.
    Other tools or models may be used to make it look better and more engaging.

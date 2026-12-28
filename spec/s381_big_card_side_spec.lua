@@ -131,6 +131,14 @@ describe("S381 A: the Deck Analyser", function()
 
     it("A2. a hover and a click write that place", function()
         A.open("Red")
+        -- AMENDED 2026-12-28 (owner): your column holds only your own deck, loaded by its link (S391)
+        A.apply_import({
+            seeker_name = DECK_LISTS.sigrith.seeker,
+            seeker_key = "sigrith",
+            cards = DeckBuild.copy_cards(DeckBuild.lists_for("sigrith").official.cards),
+            unknown = {},
+            faces = {},
+        })
         for _, c in ipairs({ { "mine", "Mine", 3 }, { "mine", "Mine", 7 }, { "counter", "Counter", 1 } }) do
             record()
             assert.is_true(A.hover(c[1], "engineAnalyserCard_" .. c[2] .. "_" .. c[3], true, "Red"))
