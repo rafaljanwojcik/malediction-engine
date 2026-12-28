@@ -504,7 +504,8 @@ class TestF57SkillSlotPromptsNameTheSkill(unittest.TestCase):
 class TestF43EverkeepHelpNamesTheOrdersCommand(unittest.TestCase):
     def test_the_everkeep_help_says_it_is_sent_with_orders(self):
         h = C.PROMPT_HELP["everkeep_reliquary"]
-        self.assertIn("'orders decline everkeep_reliquary always'", h)
+        # S350 (step 13 M29): the '!' form, as the GUARD holds the plain one for the bearer (a relic carrier)
+        self.assertIn("'orders decline everkeep_reliquary always!'", h)
         self.assertIn("not a plan step", h)
 
 

@@ -7,7 +7,8 @@
 3. two_seats.seat_switches: --deck-seat / --deck-list; without them the switches are as before (no "deck" key);
    arm_of gives "community_deck" for a community seat with a list.
 4. The handbook: a seat with a list reads it and its list-specific advice (DECKS_COMMUNITY.md "## list advice":
-   only the lines whose cards the list holds); every other handbook is byte for byte as before. The section never
+   only the lines whose cards the list holds); S350: the Seeker's guide section is filtered for the list
+   (core.list_guide_section); every other handbook is byte for byte as before. The section never
    shows as a Seeker's guide.
 5. eval_pairs: `--arm community_deck` (label csd): community_seeker's switches plus --deck-seat X --deck-list <the
    treated Seeker's first list>; the untreated seat's handbook is the community_seeker arm's; the manifest records
@@ -177,6 +178,17 @@ class TestSeatSwitches(unittest.TestCase):
         self.assertIn("deck list veloma-oct-2026", T.switches_line(sw))
 
 
+def list_base(seeker: str, name: str) -> str:
+    """S350 (step 13 CT9): the handbook a list seat reads before its list block: the plain one with the Seeker's guide
+    section filtered for the list (core.list_guide_section); every other part byte for byte as before."""
+    base = C.handbook_text(seeker, community="seeker", live=False, lookups=False)
+    key = C.seeker_key(seeker) or seeker
+    sec = C._deck_section(key, C.tuned_guides_on(), "seeker")
+    e = C.community_deck_entry(key, name)
+    assert sec and e and sec in base, (seeker, name)
+    return base.replace(sec, C.list_guide_section(sec, key, e["cards"]), 1)
+
+
 class TestHandbook(unittest.TestCase):
     def setUp(self):
         self._env = mock.patch.dict(os.environ, {})
@@ -187,7 +199,7 @@ class TestHandbook(unittest.TestCase):
         self._env.stop()
 
     def test_the_list_block(self):
-        base = C.handbook_text("thundersteps", community="seeker", live=False, lookups=False)
+        base = list_base("thundersteps", VELOMA)
         hb = C.handbook_text("thundersteps", community="seeker", live=False, lookups=False, deck_list=VELOMA)
         self.assertTrue(hb.startswith(base.rstrip("\n")), "the list block comes after everything else")
         block = hb[len(base.rstrip("\n")) :]
@@ -229,7 +241,7 @@ class TestHandbook(unittest.TestCase):
         self.assertTrue(C._deck_section("thundersteps", True, "seeker").rstrip().endswith("slowing down to heal."))
 
     def _block(self, seeker: str, name: str) -> str:
-        base = C.handbook_text(seeker, community="seeker", live=False, lookups=False)
+        base = list_base(seeker, name)
         hb = C.handbook_text(seeker, community="seeker", live=False, lookups=False, deck_list=name)
         self.assertTrue(hb.startswith(base.rstrip("\n")))
         return hb[len(base.rstrip("\n")) :]

@@ -1063,8 +1063,14 @@ class TestThisRoundRules(unittest.TestCase):
     def test_essence_burst_and_retribution_depend(self):
         key, _d, v, _s = next(x for x in recorded_views() if x[0] == "griza")  # the enemy's Legacy is Ihreniv
         f = T.unit_facts(next(u["id"] for u in v["units"] if u.get("mine")), standard_answer(key, v), v)
-        dep = {s["card"]: s["why"] for s in f["facts"]["no_roll"]["depends"]}
-        self.assertEqual(dep.get("Essence Burst"), "when its spell heals a unit engaged with this one")
+        # S350 (step 13 M1): Essence Burst is judged by the units engaged with this one: no wounded unit of theirs
+        # engaged with it (the recorded view), not now
+        nr = f["facts"]["no_roll"]
+        self.assertNotIn("Essence Burst", [s["card"] for s in nr["depends"] + nr["now"]])
+        self.assertIn(
+            ("Essence Burst", "no wounded unit of theirs is engaged with it (its heal must heal one)"),
+            [(s["card"], s["why"]) for s in nr["blocked"]],
+        )
         c = copy.deepcopy(REAL["low"])
         c["deck_enemy"]["cards"].append({"card": "Retribution", "n": 1, "left": 1, "cost": 3})
         f = T.unit_facts("M4", c["deck_enemy"], c["view"])

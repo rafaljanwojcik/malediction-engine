@@ -35,9 +35,33 @@ do
     D.HALF_W, D.HALF_H = 720, 752
     D.HALF_X = { red = 16, blue = 764 }
     D.HALF_Y = 60
-    D.CARD_W, D.CARD_H, D.CARD_GAP = 78, 109, 6
-    D.WALL_X, D.WALL_Y = 27, 248
+    -- S388 (owner, fourth look): a half's rows from the top (half pixels): the name row (portrait 12..74), the row
+    -- header, the icon row (ring ICON_SIZE at ICON_Y; the style pills level with it), the labels (or the style's
+    -- description), the custom link row, the count line, then the wall down to WALL_BOTTOM, above READY (708).
+    D.ROW_HEAD_Y = 74
+    D.ICON_SIZE, D.ICON_Y = 84, 94
+    D.LABEL_Y, D.LABEL_H, D.LABEL_FONT = 184, 38, 15
+    D.PILL_H, D.PILL_FONT = 54, 19
+    D.CUSTOM_Y, D.COUNT_Y = 228, 262
+    D.WALL_Y, D.WALL_BOTTOM = 290, 704
+    ---The wall: 4 rows of cards in a card's proportions (78 x 109) filling WALL_Y..WALL_BOTTOM, 8 to a row, centred.
+    D.CARD_GAP = 6
+    D.CARD_H = math.floor((D.WALL_BOTTOM - D.WALL_Y - 3 * D.CARD_GAP) / 4)
+    D.CARD_W = math.floor(D.CARD_H * 78 / 109 + 0.5)
+    D.WALL_X = math.floor((720 - (D.COLS * D.CARD_W + (D.COLS - 1) * D.CARD_GAP)) / 2)
     D.BIG_W, D.BIG_H = 330, 462
+    ---S380: the VS matchup's portraits (the Seeker menu's 256 x 256 portrait assets, scaled up: soft, which suits a
+    ---backdrop), their distance from the panel's side edges, their side-coloured dimming tints (S387: no VS letters).
+    D.VS_SIZE, D.VS_X = 500, 30
+    D.VS_TINT = { red = "#B0706888", blue = "#6E86B888" }
+    ---S387: the wide matchup picture's width (it reaches 150 px past the middle: the two fades overlap), and the
+    ---plate behind the bar.
+    D.VS_ART_W = 900
+    ---(third look) the matchup title's parts: each name's box and the "vs" box between them.
+    D.VS_NAME_W, D.VS_MID_W = 420, 60
+    D.VS_PLATE = "#1410125F"
+    ---(fourth look) the dark outline that keeps a text readable over the pictures without a plate.
+    D.VS_OUTLINE = ' outline="#000000DD" outlineSize="2 -2"'
 
     -- the main menu's colours (lua/ui.lua engineLanding)
     D.COLOR = {
@@ -55,21 +79,64 @@ do
     ---The coloured bottom edge of a wall card, by card type (nil type: the frame colour).
     D.EDGE = { unit = "#8A6F4A", attachment = "#6A8A5D", channel = "#5D7FA8", swift = "#8A5D9A" }
 
-    ---THE ICON TABLE: every icon's look in one place. `image` names a registered custom UI asset (a row of
-    ---Setup.faction_assets); nil draws `glyph` instead. To drop a real logo in later: add the asset row to
-    ---Setup.faction_assets and set `image` here; nothing else changes. `line1` / `line2` are the label's two lines
-    ---(line2 is replaced by `off_line2` when the choice is not available).
+    ---S383 (owner, 2026-12-28): the pictures the icons and the section backgrounds are cut from. `image` is what an
+    ---XmlUI Image's image attribute takes: a registered custom UI asset's name or an address (TTS loads either; the
+    ---card walls already paint addresses). w / h: the picture's size in pixels (measured), for the crops.
+    ---  logo  - the mod's own "Logo" custom UI asset (the author's splash: the Malediction mark beside the word, on a
+    ---          dark 1920 x 1080 picture), by its address so no asset name of the author's is relied on;
+    ---  panel - the SELECT YOUR SEEKERS panel's background (Setup.faction_assets "engineSeekerPanelArt", 1696 x 440):
+    ---          the mod's card back spun into a vortex at each side, red left, blue right.
+    D.ART = {
+        logo = {
+            image = "https://steamusercontent-a.akamaihd.net/ugc/"
+                .. "16422647194032421/A568010D6F1209DDDA356917887B41EB25FB5D24/",
+            w = 1920,
+            h = 1080,
+        },
+        panel = { image = "engineSeekerPanelArt", w = 1696, h = 440 },
+    }
+    ---The Malediction Stats logo's address, when there is one (nil: the icon draws its stand-in letters). Fill this
+    ---one constant in to give the icon its logo; nothing else changes.
+    D.MSTATS_LOGO_URL = nil
+
+    ---THE ICON TABLE: every icon's look in one place. `image` is a picture (D.ART's `image` kind: an asset name or an
+    ---address) shown whole; `crop` cuts a square out of a D.ART picture instead ({ art, span = the source pixels the
+    ---icon shows, cx / cy = the centre, or red / blue = { cx, cy } per side colour }); neither draws `glyph`.
+    ---`line1` / `line2` are the label's two lines (line2 is replaced by `off_line2` when the choice is not available).
+    ---S384: the style_* rows are the Hard opponent's play styles, drawn as pills (D.STYLES), with `desc` the line
+    ---under the row for the chosen one.
     D.ICONS = {
-        official = { glyph = "M", image = nil, line1 = "Official", line2 = "box deck" },
+        -- the Malediction mark of the mod's logo (bounding box measured: x 456..612, y 413..644)
+        official = {
+            glyph = "M",
+            image = nil,
+            crop = { art = "logo", cx = 534, cy = 528, span = 250 },
+            line1 = "Official",
+            line2 = "box deck",
+        },
         mstats = {
             glyph = "MS",
-            image = nil,
+            image = D.MSTATS_LOGO_URL,
             line1 = "Malediction Stats",
             line2 = "community list",
             off_line2 = "no list yet",
         },
-        custom = { glyph = "+", image = nil, line1 = "Custom", line2 = "import a deck" },
-        style_official = { glyph = "M", image = nil, line1 = "Official", line2 = "plays from the board" },
+        -- the spun logo of the Seeker panel: its vortex on the half's own colour (centres measured)
+        custom = {
+            glyph = "+",
+            image = nil,
+            crop = { art = "panel", red = { 148, 218 }, blue = { 1543, 223 }, span = 160 },
+            line1 = "Custom",
+            line2 = "import a deck",
+        },
+        style_official = {
+            glyph = "B",
+            image = nil,
+            -- (S384: the agent's own base play style; "Official" read as the game authors' deck. Key unchanged.)
+            line1 = "Base",
+            line2 = "plays from the board",
+            desc = "Our base play style: it reads the board and plays the Official box deck.",
+        },
         style_strategist = {
             glyph = "S",
             image = nil,
@@ -77,6 +144,7 @@ do
             -- (what a player's connector really does: the game plan and the lookups. No notes store ships with it,
             -- and nothing it records from a game is shown in a later one: it does not learn from your games)
             line2 = "plans ahead, uses lookups",
+            desc = "Experimental: makes a game plan and uses lookups. Plays the Official box deck.",
         },
         style_mstats = {
             glyph = "MS",
@@ -84,6 +152,7 @@ do
             line1 = "Malediction Stats",
             line2 = "their deck and strategy",
             off_line2 = "no list yet",
+            desc = "Malediction Stats powered: their community deck and the strategy written for it.",
         },
         -- S353: the Deck Analyser's counter deck (lua/analyser_ui.lua); not built yet, so always greyed
         counter_built = {
@@ -102,6 +171,18 @@ do
     }
     ---The style key an agent icon stands for (AgentLink.on_hard_style_ready's first argument).
     D.STYLE_OF = { style_official = "official", style_strategist = "strategist", style_mstats = "mstats" }
+    ---S384: the Hard opponent's play styles, in pill order. (ROLE_ICONS.agent keeps naming them, so a driver's
+    ---click_icon on an agent half still picks a style; the agent half paints pills, never icons.)
+    D.STYLES = D.ROLE_ICONS.agent
+    ---Which colour's crop an icon of a part shows (the Deck Analyser's columns: yours red, the counter blue).
+    D.CAP_SIDE = { Red = "red", Blue = "blue", Mine = "red", Counter = "blue" }
+    ---The icon picture's window per id prefix (icon_xml: the ring's size less 14).
+    D.ICON_WIN = { engineDecks = D.ICON_SIZE - 14, engineAnalyser = 38 }
+    ---S383: the see-through plate over a section's background picture (the Seeker panel's PLATE is #1C171980; a
+    ---little darker here, as text and card walls sit on it).
+    D.COLOR.plate = "#1C1719A6"
+    ---The room between a hovered card and its enlarged card (S381).
+    D.BIG_GAP = 8
 
     ---Every seat colour TTS has: the opponent's cover over a hidden wall is visible to all but the owner.
     D.ALL_COLORS =
@@ -110,7 +191,8 @@ do
     -- session memory (never saved: a reload before the decks are confirmed goes back to the main menu)
     D.stage = nil -- nil | "choose" | "loading" | "start"
     D.sides = {}
-    D.big_shown = {} -- viewer ("Red" | "Blue" | "All") -> true while its enlarged card is up
+    D.big_shown = {} -- viewer ("Red" | "Blue" | "All") -> true while its zoom (S386) is up
+    D.zoom = {} -- S386: viewer -> { side, i, big } (D.zoom_step)
 
     -- =================================================================
     -- Small helpers
@@ -347,16 +429,46 @@ do
 
     ---S355: the three icons' spacing, which is also each label's width. 170, not 140: at 12 px a character is about
     ---6 px, and "plans ahead, uses lookups" (25 characters, 150 px) was cut in a 140 px box.
-    D.ICON_STEP = 170
+    ---S388: 210 (was 170), for the larger icons and their 15 px labels.
+    D.ICON_STEP = 210
 
     function D._icon_x(n)
         return math.floor((D.HALF_W - 3 * D.ICON_STEP) / 2) + (n - 1) * D.ICON_STEP
     end
 
-    function D._slot_xy(i)
+    ---Slot i's upper left in its half, for the card size `sz` (D.card_size_for; default the 4-row size).
+    function D._slot_xy(i, sz)
+        sz = sz or D.card_size_for(D.SLOTS)
         local col = (i - 1) % D.COLS
         local row = math.floor((i - 1) / D.COLS)
-        return D.WALL_X + col * (D.CARD_W + D.CARD_GAP), D.WALL_Y + row * (D.CARD_H + D.CARD_GAP)
+        return sz.x + col * (sz.w + D.CARD_GAP), D.WALL_Y + row * (sz.h + D.CARD_GAP)
+    end
+
+    ---S389 (owner, fourth look follow-up): the wall's card size for a deck of n distinct cards: { w, h, x (the
+    ---wall's left edge in the half), rows }. Up to 3 rows (24): the largest card in a card's proportions (78 x 109)
+    ---that fits 8 to a row inside the half (14 px each side) and 3 rows in WALL_Y..WALL_BOTTOM; 4 rows: CARD_W x
+    ---CARD_H (S388). The wall's top is WALL_Y either way, so the two halves stay level.
+    ---@return table
+    function D.card_size_for(n)
+        local g = D.CARD_GAP
+        if (tonumber(n) or 0) > 3 * D.COLS then
+            return { w = D.CARD_W, h = D.CARD_H, x = D.WALL_X, rows = 4 }
+        end
+        local function h_of(w)
+            return math.floor(w * 109 / 78 + 0.5)
+        end
+        local w = math.floor((D.HALF_W - 28 - (D.COLS - 1) * g) / D.COLS)
+        while w > 1 and 3 * h_of(w) + 2 * g > D.WALL_BOTTOM - D.WALL_Y do
+            w = w - 1
+        end
+        local x = math.floor((D.HALF_W - (D.COLS * w + (D.COLS - 1) * g)) / 2)
+        return { w = w, h = h_of(w), x = x, rows = 3 }
+    end
+
+    ---S389: the card size a half's wall is painted at now (the 4-row size before its first paint).
+    function D.card_size(side)
+        local s = D.sides[side]
+        return (s and s.size) or D.card_size_for(D.SLOTS)
     end
 
     -- =================================================================
@@ -390,15 +502,23 @@ do
             s - 6,
             C.disc
         )
+        -- (S383) the picture in a square window, so a crop of a larger picture shows only its part (Mask technique)
+        xml[#xml + 1] = f(
+            '<Mask raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#FFFFFF"'
+                .. ' showMaskGraphic="false">',
+            s - 14,
+            s - 14
+        )
         xml[#xml + 1] = f(
             '<Image id="%sIconImg_%s" active="false" raycastTarget="false"'
-                .. ' image="engineSeekerTile_custom" preserveAspect="true" rectAlignment="MiddleCenter"'
-                .. ' width="%d" height="%d" />',
+                .. ' image="engineSeekerTile_custom" preserveAspect="true" rectAlignment="UpperLeft"'
+                .. ' offsetXY="0 0" width="%d" height="%d" />',
             o.prefix,
             id,
             s - 14,
             s - 14
         )
+        xml[#xml + 1] = "</Mask>"
         xml[#xml + 1] = f(
             '<Text id="%sIconGlyph_%s" raycastTarget="false" text="%s"'
                 .. ' rectAlignment="MiddleCenter" width="%d" height="%d" fontSize="%d" fontStyle="Bold"'
@@ -439,6 +559,162 @@ do
         )
     end
 
+    ---S383: what an icon's picture window shows: { image, w, h, offset } (the Image's attributes inside a `win` x
+    ---`win` Mask), or nil when the icon has no picture (its glyph shows). `side` "red" | "blue" picks a per-colour
+    ---crop.
+    ---@return table|nil
+    function D.icon_picture(icon, side, win)
+        if icon.crop then
+            local c = icon.crop
+            local art = D.ART[c.art]
+            local cx, cy = c.cx, c.cy
+            if c[side] then
+                cx, cy = c[side][1], c[side][2]
+            end
+            local k = win / c.span
+            local function r(v)
+                return math.floor(v + 0.5)
+            end
+            return {
+                image = art.image,
+                w = tostring(r(art.w * k)),
+                h = tostring(r(art.h * k)),
+                offset = string.format("%d %d", r(win / 2 - cx * k), r(cy * k - win / 2)),
+            }
+        end
+        if icon.image then
+            return { image = icon.image, w = tostring(win), h = tostring(win), offset = "0 0" }
+        end
+        return nil
+    end
+
+    ---S383 (owner, 2026-12-28): a section's background, as the SELECT YOUR SEEKERS panel draws each side: its
+    ---picture (D.ART.panel, the vortex of the side's colour, scaled to the section's height without stretching:
+    ---Red's from the picture's left edge, Blue's from its right) under a see-through plate. A w x h section,
+    ---centred in the element it is written into; nothing in it takes the pointer. (Third look: the vortex is centred
+    ---on the section, D.section_art_geom.)
+    ---The vortex centres in D.ART.panel (measured), by side colour.
+    D.VORTEX = { red = { 148, 218 }, blue = { 1543, 223 } }
+
+    ---(owner, third look) Where a section's picture goes: unstretched, scaled up until it covers the whole w x h
+    ---section with the vortex of the side's colour on the section's centre; the rest overflows and the Mask cuts it.
+    ---Returns { x, y, w, h }: the Image's offsetXY (UpperLeft: x right, y up) and size.
+    ---@return table
+    function D.section_art_geom(side, w, h)
+        local art = D.ART.panel
+        local c = D.VORTEX[side] or D.VORTEX.red
+        local k = math.max(h / art.h, (w / 2) / math.min(c[1], art.w - c[1]), (h / 2) / math.min(c[2], art.h - c[2]))
+        local function r(v)
+            return math.floor(v + 0.5)
+        end
+        return { x = r(w / 2 - c[1] * k), y = r(c[2] * k - h / 2), w = r(art.w * k), h = r(art.h * k) }
+    end
+
+    function D.section_art_xml(xml, side, w, h)
+        local f = string.format
+        local art = D.ART.panel
+        local g = D.section_art_geom(side, w, h)
+        xml[#xml + 1] = f(
+            '<Mask raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#FFFFFF"'
+                .. ' showMaskGraphic="false">',
+            w,
+            h
+        )
+        xml[#xml + 1] = f(
+            '<Image raycastTarget="false" image="%s" rectAlignment="UpperLeft" offsetXY="%d %d" width="%d"'
+                .. ' height="%d" />',
+            art.image,
+            g.x,
+            g.y,
+            g.w,
+            g.h
+        )
+        xml[#xml + 1] = "</Mask>"
+        xml[#xml + 1] = f(
+            '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="%s" />',
+            w,
+            h,
+            D.COLOR.plate
+        )
+    end
+
+    ---S383: THE wait card (the Decks screen's LOAD, the Deck Workshop's LOAD, the connector's pairing): a small
+    ---centred card shown while TTS 2.0 holds a request for the host's Permissions prompt, with its title, the
+    ---instruction, a note and one button back. o = { id, title, line, note, back_text, back_handler }; its parts are
+    ---<id>Title, <id>Line, <id>Note and <id>Back. Declared hidden. ASCII texts only.
+    function D.wait_card_xml(xml, o)
+        local C = D.COLOR
+        local f = string.format
+        xml[#xml + 1] = f(
+            '<Panel id="%s" active="false" rectAlignment="MiddleCenter" width="560" height="220" color="%s">',
+            o.id,
+            C.frame
+        )
+        xml[#xml + 1] = f(
+            '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="556" height="216" color="%s" />',
+            C.panel
+        )
+        xml[#xml + 1] = f(
+            '<Text id="%sTitle" raycastTarget="false" text="%s"'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -16" width="520" height="34" fontSize="22"'
+                .. ' fontStyle="Bold" color="%s" alignment="MiddleCenter" />',
+            o.id,
+            o.title,
+            C.gold
+        )
+        xml[#xml + 1] = f(
+            '<Text id="%sLine" raycastTarget="false" text="%s"'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -58" width="520" height="48" fontSize="16" color="%s"'
+                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
+            o.id,
+            o.line,
+            C.text
+        )
+        xml[#xml + 1] = f(
+            '<Text id="%sNote" raycastTarget="false" text="%s"'
+                .. ' rectAlignment="UpperCenter" offsetXY="0 -110" width="520" height="36" fontSize="13" color="%s"'
+                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
+            o.id,
+            o.note,
+            C.muted
+        )
+        xml[#xml + 1] = f(
+            '<Button id="%sBack" onClick="%s" text="%s"'
+                .. ' rectAlignment="LowerCenter" offsetXY="0 18" width="200" height="40" fontSize="16"'
+                .. ' fontStyle="Bold" textColor="#1A1410" colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
+            o.id,
+            o.back_handler,
+            o.back_text,
+            C.gold
+        )
+        xml[#xml + 1] = "</Panel>"
+    end
+
+    ---S381: where an enlarged card (w x h, its frame included) goes beside a hovered card `card` = { x, y, w, h }
+    ---inside `area` = { l, r, t, b } (panel pixels from the upper left): to the card's right when that fits, else to
+    ---its left, level with the card's top and kept inside the area's height; it never covers the card itself. When
+    ---neither side fits, below the card (else above it), kept inside the area's width.
+    ---@return number x
+    ---@return number y
+    function D.big_offset(card, area, w, h)
+        local gap = D.BIG_GAP
+        local x = nil
+        if card.x + card.w + gap + w <= area.r then
+            x = card.x + card.w + gap
+        elseif card.x - gap - w >= area.l then
+            x = card.x - gap - w
+        end
+        if x then
+            return x, math.max(area.t, math.min(card.y, area.b - h))
+        end
+        x = math.max(area.l, math.min(card.x, area.r - w))
+        local below = card.y + card.h + gap
+        if below + h <= area.b then
+            return x, below
+        end
+        return x, math.max(area.t, card.y - gap - h)
+    end
+
     ---Paint one icon: `key` an ICONS key (nil: the slot is hidden), `on` available (greyed when not), `picked`.
     function D.paint_icon_slot(prefix, cap, n, key, on, picked)
         local C = D.COLOR
@@ -457,8 +733,12 @@ do
         D._paint(ring, "color", picked and C.gold or C.frame)
         local img = prefix .. "IconImg_" .. id
         local glyph = prefix .. "IconGlyph_" .. id
-        if icon.image then
-            D._paint(img, "image", icon.image)
+        local pic = D.icon_picture(icon, D.CAP_SIDE[cap] or "red", D.ICON_WIN[prefix] or 46)
+        if pic then
+            D._paint(img, "image", pic.image)
+            D._paint(img, "width", pic.w)
+            D._paint(img, "height", pic.h)
+            D._paint(img, "offsetXY", pic.offset)
             D._paint(img, "color", on and "#FFFFFFFF" or "#FFFFFF55")
             D._paint(img, "active", "true")
             D._paint(glyph, "active", "false")
@@ -474,7 +754,7 @@ do
     end
 
     ---A wall's pre-declared card slots (declared hidden). o = { prefix, cap, slots, cols, x, y (first slot's upper
-    ---left), w, h, gap, hover, hover_end (handler names) }.
+    ---left), w, h, gap, hover, hover_end, click (handler names; S386: a click zooms the card full size) }.
     function D.wall_slots_xml(xml, o)
         local C = D.COLOR
         local f = string.format
@@ -485,20 +765,24 @@ do
             local id = o.cap .. "_" .. i
             xml[#xml + 1] = f(
                 '<Panel id="%sCard_%s" active="false" onMouseEnter="%s"'
-                    .. ' onMouseExit="%s" rectAlignment="UpperLeft" offsetXY="%d -%d"'
+                    .. ' onMouseExit="%s" onClick="%s" rectAlignment="UpperLeft" offsetXY="%d -%d"'
                     .. ' width="%d" height="%d" color="#2A2224">',
                 o.prefix,
                 id,
                 o.hover,
                 o.hover_end,
+                o.click,
                 x,
                 y,
                 o.w,
                 o.h
             )
+            -- (S389: the Mask has an id, as a Decks half resizes its cards by the rows its deck needs)
             xml[#xml + 1] = f(
-                '<Mask raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="#FFFFFF"'
-                    .. ' showMaskGraphic="false">',
+                '<Mask id="%sCardMask_%s" raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d"'
+                    .. ' color="#FFFFFF" showMaskGraphic="false">',
+                o.prefix,
+                id,
                 o.w,
                 o.h
             )
@@ -602,6 +886,176 @@ do
         D._set(prefix .. "Big_" .. viewer, "active", "true")
     end
 
+    ---S386: the hovered card's first zoom step: it grows by LIFT_SCALE in place, drawn over its neighbours, with a
+    ---small drawn magnifier on it (a click on the card shows the full-size card).
+    D.LIFT_SCALE = 1.5
+    ---The magnifier's size (a square badge: a lens drawn as a square ring and a two-step handle; no image).
+    D.MAG = 22
+
+    ---One viewer's lift panel and magnifier (declared hidden; `viewer` as D.big_panel_xml). `w` x `h`: the lifted
+    ---card, its 3 px frame not included.
+    function D.lift_panel_xml(xml, prefix, viewer, w, h)
+        local f = string.format
+        local C = D.COLOR
+        local vis = (viewer == "All") and "" or f(' visibility="%s"', viewer)
+        xml[#xml + 1] = f(
+            '<Panel id="%sLift_%s" active="false" raycastTarget="false"%s rectAlignment="UpperLeft"'
+                .. ' offsetXY="0 0" width="%d" height="%d" color="%s">',
+            prefix,
+            viewer,
+            vis,
+            w + 6,
+            h + 6,
+            C.gold
+        )
+        xml[#xml + 1] = f(
+            '<Mask id="%sLiftMask_%s" raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d"'
+                .. ' color="#FFFFFF" showMaskGraphic="false">',
+            prefix,
+            viewer,
+            w,
+            h
+        )
+        xml[#xml + 1] = f(
+            '<Image id="%sLiftImg_%s" raycastTarget="false" image="engineSeekerTile_custom"'
+                .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" />',
+            prefix,
+            viewer,
+            w,
+            h
+        )
+        xml[#xml + 1] = "</Mask>"
+        xml[#xml + 1] = "</Panel>"
+        -- the magnifier: a dark badge, a gold square ring (the lens) and a two-step handle toward the lower right
+        local m = D.MAG
+        xml[#xml + 1] = f(
+            '<Panel id="%sMag_%s" active="false" raycastTarget="false"%s rectAlignment="UpperLeft"'
+                .. ' offsetXY="0 0" width="%d" height="%d" color="#141012E0">',
+            prefix,
+            viewer,
+            vis,
+            m,
+            m
+        )
+        local parts = {
+            { 4, 3, 10, 2 }, -- lens: top, bottom, left, right
+            { 4, 11, 10, 2 },
+            { 4, 3, 2, 10 },
+            { 12, 3, 2, 10 },
+            { 13, 13, 3, 3 }, -- handle
+            { 16, 16, 3, 3 },
+        }
+        for _, r in ipairs(parts) do
+            xml[#xml + 1] = f(
+                '<Panel raycastTarget="false" rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d"'
+                    .. ' color="%s" />',
+                r[1],
+                r[2],
+                r[3],
+                r[4],
+                C.gold
+            )
+        end
+        xml[#xml + 1] = "</Panel>"
+    end
+
+    ---Show `face` lifted at `rect` (= { x, y, w, h }, the frame included; panel pixels) with the magnifier at (mx, my).
+    function D.show_lift(prefix, viewer, face, rect, mx, my)
+        local iw, ih, off = D.mask_attrs(face, rect.w - 6, rect.h - 6)
+        local img = prefix .. "LiftImg_" .. viewer
+        D._set(img, "image", face.url)
+        D._set(img, "width", iw)
+        D._set(img, "height", ih)
+        D._set(img, "offsetXY", off)
+        -- (S389) sized for the card it lifts (a Decks half's cards change size with its deck's rows)
+        D._set(prefix .. "LiftMask_" .. viewer, "width", tostring(rect.w - 6))
+        D._set(prefix .. "LiftMask_" .. viewer, "height", tostring(rect.h - 6))
+        D._set(prefix .. "Lift_" .. viewer, "width", tostring(rect.w))
+        D._set(prefix .. "Lift_" .. viewer, "height", tostring(rect.h))
+        D._set(prefix .. "Lift_" .. viewer, "offsetXY", string.format("%d -%d", rect.x, rect.y))
+        D._set(prefix .. "Lift_" .. viewer, "active", "true")
+        D._set(prefix .. "Mag_" .. viewer, "offsetXY", string.format("%d -%d", mx, my))
+        D._set(prefix .. "Mag_" .. viewer, "active", "true")
+    end
+
+    ---Take the lift and its magnifier down.
+    function D.hide_lift(prefix, viewer)
+        D._set(prefix .. "Lift_" .. viewer, "active", "false")
+        D._set(prefix .. "Mag_" .. viewer, "active", "false")
+    end
+
+    ---S386: the lift's rectangle (frame included) for a card rectangle: LIFT_SCALE times the card, centred on it,
+    ---kept inside [l, r] x [t, b].
+    function D.lift_of(card, l, r, t, b)
+        local w = math.floor(card.w * D.LIFT_SCALE + 0.5) + 6
+        local h = math.floor(card.h * D.LIFT_SCALE + 0.5) + 6
+        local x = math.floor(card.x + card.w / 2 - w / 2 + 0.5)
+        local y = math.floor(card.y + card.h / 2 - h / 2 + 0.5)
+        x = math.max(l, math.min(x, r - w))
+        y = math.max(t, math.min(y, b - h))
+        return { x = x, y = y, w = w, h = h }
+    end
+
+    ---S386: the magnifier's place for a card rectangle: inside the card's top-right corner, so a click on it is the
+    ---card's (the lift and the magnifier take no pointer).
+    function D.mag_of(card)
+        return card.x + card.w - D.MAG - 3, card.y + 3
+    end
+
+    ---S386: THE two-step zoom, for a screen's state `z` (z.zoom: viewer -> { side, i, big }) and its places `at`
+    ---(= { prefix, lift = fn(side, i), mag = fn(side, i), big = fn(side, i) }). `step` "enter" lifts the card,
+    ---"leave" closes everything of that card, "click" toggles the full-size card. `ok`: the screen allows a zoom of
+    ---entry `e` now. Returns whether something was shown.
+    function D.zoom_step(z, at, viewer, side, i, e, step, ok)
+        z.zoom = z.zoom or {}
+        local cur = z.zoom[viewer]
+        local same = cur ~= nil and cur.side == side and cur.i == i
+        local p = at.prefix
+        local function close()
+            D.hide_lift(p, viewer)
+            D._set(p .. "Big_" .. viewer, "active", "false")
+            z.zoom[viewer] = nil
+        end
+        if step == "leave" then
+            -- a late leave of a card the pointer has already left for another changes nothing
+            if same then
+                close()
+            end
+            return false
+        end
+        if not ok or not e or not e.face then
+            if cur ~= nil then
+                close()
+            end
+            return false
+        end
+        local function lift()
+            local mx, my = at.mag(side, i)
+            D.show_lift(p, viewer, e.face, at.lift(side, i), mx, my)
+        end
+        if step == "enter" or not same then
+            D._set(p .. "Big_" .. viewer, "active", "false")
+            z.zoom[viewer] = { side = side, i = i, big = false }
+            if step == "enter" then
+                lift()
+                return true
+            end
+            cur = z.zoom[viewer]
+        end
+        -- a click: the full-size card beside the card (the lift steps aside), or back to the lift
+        if cur.big then
+            D._set(p .. "Big_" .. viewer, "active", "false")
+            cur.big = false
+            lift()
+            return true
+        end
+        D.hide_lift(p, viewer)
+        local x, y = at.big(side, i)
+        D.show_big_card(p, viewer, e.face, D.BIG_W, D.BIG_H, string.format("%d -%d", x, y))
+        cur.big = true
+        return true
+    end
+
     ---An imported deck (DeckBuild.parse_import's result) checked for use: nil when it may be used, else the line
     ---that says why not (already cut to fit a status line).
     ---@return string|nil
@@ -646,6 +1100,7 @@ do
                 C.frame
             )
         )
+        -- (S383) the Seeker panel's background: the vortex of this half's colour under a see-through plate
         add(
             f(
                 '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="%d" height="%d" color="%s" />',
@@ -654,6 +1109,7 @@ do
                 C.half
             )
         )
+        D.section_art_xml(xml, side, D.HALF_W - 2, D.HALF_H - 2)
         add(
             f(
                 '<Panel raycastTarget="false" rectAlignment="UpperCenter" width="%d" height="3" color="%s" />',
@@ -703,26 +1159,73 @@ do
                 prefix = "engineDecks",
                 cap = cap,
                 n = n,
-                x = bx + math.floor((D.ICON_STEP - 60) / 2),
-                y = 78,
-                size = 60,
-                font = 22,
+                x = bx + math.floor((D.ICON_STEP - D.ICON_SIZE) / 2),
+                y = D.ICON_Y,
+                size = D.ICON_SIZE,
+                font = 30,
                 label_x = bx,
-                label_y = 142,
+                label_y = D.LABEL_Y,
                 label_w = D.ICON_STEP,
-                label_h = 34,
-                label_font = 12,
+                label_h = D.LABEL_H,
+                label_font = D.LABEL_FONT,
                 handler = "onDecksIcon_" .. cap .. "_" .. n,
                 icon = first[n],
                 picked = n == 1,
             })
         end
+        -- S384: the row's header ("DECK" over icon tabs; "OPPONENT PLAY STYLE" over the Hard opponent's pills)
+        add(
+            f(
+                '<Text id="engineDecksRowHead_%s" raycastTarget="false" text="DECK" rectAlignment="UpperLeft"'
+                    .. ' offsetXY="14 -%d" width="692" height="16" fontSize="12" fontStyle="Bold" color="%s"'
+                    .. ' alignment="MiddleLeft" />',
+                cap,
+                D.ROW_HEAD_Y,
+                C.gold
+            )
+        )
+        -- S384: the Hard opponent's play style: three text pills and the chosen one's description (agent half only)
+        for n = 1, #D.STYLES do
+            add(
+                f(
+                    '<Button id="engineDecksStyle_%s_%d" active="false" onClick="onDecksStyle_%s_%d" text="%s"'
+                        .. ' rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d" fontSize="%d"'
+                        .. ' fontStyle="Bold" textColor="%s" colors="#2A2224|#3A3034|#1E1A1C|#2A2224" />',
+                    cap,
+                    n,
+                    cap,
+                    n,
+                    D.ICONS[D.STYLES[n]].line1,
+                    D._icon_x(n) + 6,
+                    D.ICON_Y + math.floor((D.ICON_SIZE - D.PILL_H) / 2),
+                    D.ICON_STEP - 12,
+                    D.PILL_H,
+                    D.PILL_FONT,
+                    C.text
+                )
+            )
+        end
+        add(
+            f(
+                '<Text id="engineDecksStyleDesc_%s" active="false" raycastTarget="false" text=""'
+                    .. ' rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d" height="%d" fontSize="%d" color="%s"'
+                    .. ' alignment="UpperCenter" horizontalOverflow="Wrap" />',
+                cap,
+                D._icon_x(1),
+                D.LABEL_Y,
+                3 * D.ICON_STEP,
+                D.LABEL_H,
+                D.LABEL_FONT,
+                C.text
+            )
+        )
         -- the custom deck's link row (shown when Custom is picked; online only to the half's own colour)
         add(
             f(
-                '<Panel id="engineDecksCustom_%s" active="false" rectAlignment="UpperLeft" offsetXY="14 -184"'
+                '<Panel id="engineDecksCustom_%s" active="false" rectAlignment="UpperLeft" offsetXY="14 -%d"'
                     .. ' width="692" height="30" color="#00000000">',
-                cap
+                cap,
+                D.CUSTOM_Y
             )
         )
         add(f(
@@ -751,8 +1254,9 @@ do
         add(
             f(
                 '<Text id="engineDecksCount_%s" raycastTarget="false" text="" rectAlignment="UpperLeft"'
-                    .. ' offsetXY="14 -220" width="692" height="22" fontSize="13" color="%s" alignment="MiddleLeft" />',
+                    .. ' offsetXY="14 -%d" width="692" height="22" fontSize="13" color="%s" alignment="MiddleLeft" />',
                 cap,
+                D.COUNT_Y,
                 C.muted
             )
         )
@@ -778,6 +1282,7 @@ do
             gap = D.CARD_GAP,
             hover = "onDecksCardHover_" .. cap,
             hover_end = "onDecksCardHoverEnd_" .. cap,
+            click = "onDecksCardClick_" .. cap,
         })
         add("</Panel>")
         -- the cover the opponent sees over a custom deck's wall (online)
@@ -868,6 +1373,65 @@ do
             D.PANEL_W,
             D.PANEL_H
         )
+        -- S380: the VS matchup behind the bar: the two Seekers' portraits (Red left, Blue right), large and dimmed
+        -- by a tint of their side's colour (S387: the VS letters are gone). Declared first, so the bar and Start draw
+        -- over it.
+        for _, side in ipairs({ "red", "blue" }) do
+            xml[#xml + 1] = f(
+                '<Image id="engineDecksVsImg_%s" active="false" raycastTarget="false" image="engineSeekerTile_custom"'
+                    .. ' preserveAspect="true" rectAlignment="%s" offsetXY="%d -20" width="%d" height="%d"'
+                    .. ' color="%s" />',
+                D.CAPS[side],
+                (side == "red") and "MiddleLeft" or "MiddleRight",
+                (side == "red") and D.VS_X or -D.VS_X,
+                D.VS_SIZE,
+                D.VS_SIZE,
+                D.VS_TINT[side]
+            )
+        end
+        -- S387: the wide matchup pictures (Setup.VS_ART), each over its side at full height, fading toward and past
+        -- the middle so the two blend; a side without one shows its portrait above instead
+        for _, side in ipairs({ "red", "blue" }) do
+            xml[#xml + 1] = f(
+                '<Image id="engineDecksVsArt_%s" active="false" raycastTarget="false" image="engineSeekerTile_custom"'
+                    .. ' rectAlignment="%s" offsetXY="0 0" width="%d" height="%d" color="#FFFFFFFF" />',
+                D.CAPS[side],
+                (side == "red") and "MiddleLeft" or "MiddleRight",
+                D.VS_ART_W,
+                D.PANEL_H
+            )
+        end
+        -- (owner, third look) the matchup title over the pictures: "<RED>  vs  <BLUE>" with the vs on the centre line
+        -- (the panel's own title, declared before the pictures, steps aside meanwhile); fourth look: no plate, a dark
+        -- outline keeps it readable
+        for _, side in ipairs({ "red", "blue" }) do
+            xml[#xml + 1] = f(
+                '<Text id="engineDecksVsName_%s" raycastTarget="false" text="" rectAlignment="UpperCenter"'
+                    .. ' offsetXY="%d -13" width="%d" height="40" fontSize="26" fontStyle="Bold" color="%s"'
+                    .. ' alignment="%s"%s />',
+                D.CAPS[side],
+                ((side == "red") and -1 or 1) * (D.VS_MID_W / 2 + D.VS_NAME_W / 2),
+                D.VS_NAME_W,
+                (side == "red") and D.COLOR.red or D.COLOR.blue,
+                (side == "red") and "MiddleRight" or "MiddleLeft",
+                D.VS_OUTLINE
+            )
+        end
+        xml[#xml + 1] = f(
+            '<Text id="engineDecksVsMid" raycastTarget="false" text="vs" rectAlignment="UpperCenter"'
+                .. ' offsetXY="0 -13" width="%d" height="40" fontSize="22" fontStyle="Bold" color="%s"'
+                .. ' alignment="MiddleCenter"%s />',
+            D.VS_MID_W,
+            D.COLOR.gold,
+            D.VS_OUTLINE
+        )
+        -- S387: a see-through plate behind the bar, its line, Start and its note, only as large as they need (fourth
+        -- look: a faint tint; the two lines on it carry the dark outline)
+        xml[#xml + 1] = f(
+            '<Panel id="engineDecksLoadPlate" raycastTarget="false" rectAlignment="UpperCenter" offsetXY="0 -310"'
+                .. ' width="680" height="244" color="%s" />',
+            D.VS_PLATE
+        )
         xml[#xml + 1] = '<ProgressBar id="engineDecksLoadBar" percentage="0" color="#1B1517" fillImageColor="'
             .. C.gold
             .. '" percentageTextFormat="0" textColor="#FFFFFF" fontSize="16" rectAlignment="UpperCenter"'
@@ -875,8 +1439,9 @@ do
         xml[#xml + 1] = f(
             '<Text id="engineDecksLoadHint" raycastTarget="false" text="Unpacking the decks..."'
                 .. ' rectAlignment="UpperCenter" offsetXY="0 -368" width="1000" height="28" fontSize="16" color="%s"'
-                .. ' alignment="MiddleCenter" />',
-            C.muted
+                .. ' alignment="MiddleCenter"%s />',
+            C.muted,
+            D.VS_OUTLINE
         )
         xml[#xml + 1] = f(
             '<Button id="engineDecksStartBtn" active="false" onClick="onDecksStart" text="START THE GAME"'
@@ -887,16 +1452,36 @@ do
         xml[#xml + 1] = f(
             '<Text id="engineDecksStartNote" active="false" raycastTarget="false"'
                 .. ' text="either player may start; the board appears after the click" rectAlignment="UpperCenter"'
-                .. ' offsetXY="0 -514" width="1000" height="24" fontSize="14" color="%s" alignment="MiddleCenter" />',
-            C.muted
+                .. ' offsetXY="0 -514" width="1000" height="24" fontSize="14" color="%s" alignment="MiddleCenter"%s />',
+            C.muted,
+            D.VS_OUTLINE
         )
         xml[#xml + 1] = "</Panel>"
+        -- (S386) the lifted card and its magnifier, one per viewer, over the walls and under the full-size card
+        for _, viewer in ipairs({ "Red", "Blue", "All" }) do
+            D.lift_panel_xml(
+                xml,
+                "engineDecks",
+                viewer,
+                math.floor(D.CARD_W * D.LIFT_SCALE + 0.5),
+                math.floor(D.CARD_H * D.LIFT_SCALE + 0.5)
+            )
+        end
         -- the enlarged card, one per viewer
         D._big_xml(xml, "Red")
         D._big_xml(xml, "Blue")
         D._big_xml(xml, "All")
         xml[#xml + 1] = "</Panel>"
         D._wait_xml(xml)
+        -- S383: the connector pairing's wait card (AgentLink.wait_xml, built by D.wait_card_xml): installed here
+        -- because main.lua installs this document, beside every other wait card; nothing when AgentLink is absent
+        local link = rawget(_G, "AgentLink")
+        if type(link) == "table" and type(link.wait_xml) == "function" then
+            local ok, card = pcall(link.wait_xml)
+            if ok and type(card) == "string" then
+                xml[#xml + 1] = card
+            end
+        end
         return table.concat(xml, "\n")
     end
 
@@ -904,45 +1489,21 @@ do
     ---the Decks panel, not inside it (it shows while that panel is hidden); small and centred, so the bottom left of
     ---the screen, where TTS draws its Permissions panel UNDER the mod's XmlUI, stays free. For everyone: the prompt
     ---is on the host's screen whoever pressed LOAD.
+    ---(S383: one builder, D.wait_card_xml, for this card, the Deck Workshop's and the connector pairing's.)
+    D.WAIT_TEXT = {
+        title = "Reading the deck...",
+        line = "The host: open Permissions (bottom left) and click Allow for This Mod.",
+        note = "Tabletop Simulator asks once before a mod may reach the deck builder (malediction.gg).",
+    }
     function D._wait_xml(xml)
-        local C = D.COLOR
-        local f = string.format
-        xml[#xml + 1] = f(
-            '<Panel id="engineDecksWait" active="false" rectAlignment="MiddleCenter" width="560" height="220"'
-                .. ' color="%s">',
-            C.frame
-        )
-        xml[#xml + 1] = f(
-            '<Panel raycastTarget="false" rectAlignment="MiddleCenter" width="556" height="216" color="%s" />',
-            C.panel
-        )
-        xml[#xml + 1] = f(
-            '<Text id="engineDecksWaitTitle" raycastTarget="false" text="Reading the deck..."'
-                .. ' rectAlignment="UpperCenter" offsetXY="0 -16" width="520" height="34" fontSize="22"'
-                .. ' fontStyle="Bold" color="%s" alignment="MiddleCenter" />',
-            C.gold
-        )
-        xml[#xml + 1] = f(
-            '<Text id="engineDecksWaitLine" raycastTarget="false"'
-                .. ' text="The host: open Permissions (bottom left) and click Allow for This Mod."'
-                .. ' rectAlignment="UpperCenter" offsetXY="0 -58" width="520" height="48" fontSize="16" color="%s"'
-                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
-            C.text
-        )
-        xml[#xml + 1] = f(
-            '<Text id="engineDecksWaitNote" raycastTarget="false"'
-                .. ' text="Tabletop Simulator asks once before a mod may reach the deck builder (malediction.gg)."'
-                .. ' rectAlignment="UpperCenter" offsetXY="0 -110" width="520" height="36" fontSize="13" color="%s"'
-                .. ' alignment="MiddleCenter" horizontalOverflow="Wrap" />',
-            C.muted
-        )
-        xml[#xml + 1] = f(
-            '<Button id="engineDecksWaitBack" onClick="onDecksWaitBack" text="Back to decks"'
-                .. ' rectAlignment="LowerCenter" offsetXY="0 18" width="200" height="40" fontSize="16"'
-                .. ' fontStyle="Bold" textColor="#1A1410" colors="%s|#FFD97A|#C9A23A|#F0C85A66" />',
-            C.gold
-        )
-        xml[#xml + 1] = "</Panel>"
+        D.wait_card_xml(xml, {
+            id = "engineDecksWait",
+            title = D.WAIT_TEXT.title,
+            line = D.WAIT_TEXT.line,
+            note = D.WAIT_TEXT.note,
+            back_text = "Back to decks",
+            back_handler = "onDecksWaitBack",
+        })
     end
 
     -- =================================================================
@@ -952,7 +1513,8 @@ do
     ---Paint one icon slot of a half.
     function D._paint_icon(side, n)
         local s = D.sides[side]
-        local key = D.ROLE_ICONS[s.role][n]
+        -- (S384) an agent half shows its play style as pills (D._paint_styles), never as icon tabs
+        local key = (s.role ~= "agent") and D.ROLE_ICONS[s.role][n] or nil
         D.paint_icon_slot(
             "engineDecks",
             D.CAPS[side],
@@ -1006,7 +1568,24 @@ do
         local cap = D.CAPS[side]
         local entries = D.entries_of(side)
         s.entries = entries
-        D.paint_wall_slots("engineDecks", cap, entries, D.SLOTS, D.CARD_W, D.CARD_H)
+        -- S389: the card size by the rows this deck needs; every slot's place and size, and the cover's
+        local sz = D.card_size_for(#entries)
+        s.size = sz
+        for i = 1, D.SLOTS do
+            local x, y = D._slot_xy(i, sz)
+            local id = cap .. "_" .. i
+            D._paint("engineDecksCard_" .. id, "offsetXY", string.format("%d -%d", x, y))
+            D._paint("engineDecksCard_" .. id, "width", tostring(sz.w))
+            D._paint("engineDecksCard_" .. id, "height", tostring(sz.h))
+            D._paint("engineDecksCardMask_" .. id, "width", tostring(sz.w))
+            D._paint("engineDecksCardMask_" .. id, "height", tostring(sz.h))
+            D._paint("engineDecksCardEdge_" .. id, "width", tostring(sz.w))
+        end
+        local hid = "engineDecksHidden_" .. cap
+        D._paint(hid, "offsetXY", string.format("%d -%d", sz.x, D.WALL_Y))
+        D._paint(hid, "width", tostring(D.COLS * sz.w + (D.COLS - 1) * D.CARD_GAP))
+        D._paint(hid, "height", tostring(sz.rows * sz.h + (sz.rows - 1) * D.CARD_GAP))
+        D.paint_wall_slots("engineDecks", cap, entries, D.SLOTS, sz.w, sz.h)
         -- a custom deck's wall: online only its owner sees it; the others see the cover
         local private = (D.choice_of(side) or {}).kind == "custom" and State and State.hot_seat == false
         local owner = D.color_of(side)
@@ -1088,6 +1667,42 @@ do
         )
     end
 
+    ---S384: a half's row header, and the Hard opponent's style pills and description (an agent half only; the pills
+    ---and the line are hidden in any other half).
+    function D._paint_styles(side)
+        local s = D.sides[side]
+        local cap = D.CAPS[side]
+        local C = D.COLOR
+        local agent = s.role == "agent"
+        D._paint("engineDecksRowHead_" .. cap, "text", agent and "OPPONENT PLAY STYLE" or "DECK")
+        local picked = D.picked_icon(s)
+        for n, key in ipairs(D.STYLES) do
+            local id = "engineDecksStyle_" .. cap .. "_" .. n
+            if agent then
+                local on = D.icon_available(s, key)
+                local chosen = picked == key
+                D._paint(id, "text", D.ICONS[key].line1)
+                D._paint(
+                    id,
+                    "colors",
+                    chosen and (C.gold .. "|#FFD97A|#C9A23A|#F0C85A66")
+                        or (on and "#2A2224|#3A3034|#1E1A1C|#2A2224" or "#1E1A1C|#1E1A1C|#1E1A1C|#1E1A1C")
+                )
+                D._paint(id, "textColor", chosen and "#1A1410" or (on and C.text or C.dim))
+                D._paint(id, "active", "true")
+            else
+                D._paint(id, "active", "false")
+            end
+        end
+        local desc = "engineDecksStyleDesc_" .. cap
+        if agent then
+            D._paint(desc, "text", (D.ICONS[picked] and D.ICONS[picked].desc) or "")
+            D._paint(desc, "active", "true")
+        else
+            D._paint(desc, "active", "false")
+        end
+    end
+
     ---Paint a whole half.
     function D.paint_side(side)
         local s = D.sides[side]
@@ -1101,6 +1716,7 @@ do
         for n = 1, 3 do
             D._paint_icon(side, n)
         end
+        D._paint_styles(side)
         local custom_row = "engineDecksCustom_" .. cap
         if s.role == "human" and s.choice == "custom" then
             D._paint(custom_row, "visibility", (State and State.hot_seat == false) and D.color_of(side) or "")
@@ -1219,6 +1835,7 @@ do
         D._clear_wait()
         D.sides = {}
         D.big_shown = {}
+        D.zoom = {}
         D._load = {}
         D.style_sent = nil
         D._style_gave_up = false
@@ -1242,6 +1859,7 @@ do
         end
         D.stage = "choose"
         D._set("engineDecksTitle", "text", "DECKS")
+        D._set("engineDecksTitle", "active", "true")
         D._set("engineDecksLoad", "active", "false")
         D._set("engineDecksStartBtn", "active", "false")
         D._set("engineDecksStartNote", "active", "false")
@@ -1338,6 +1956,20 @@ do
         end
         local key = D.ROLE_ICONS[s.role][n]
         if not key then
+            return false
+        end
+        return D.choose(side, key)
+    end
+
+    ---S384: a style pill click: pill n of an agent half, by colour (the human's colour online, anyone hot seat).
+    ---@return boolean changed
+    function D.click_style(side, n, color)
+        if not D._fresh() then
+            return false
+        end
+        local s = D.sides[side]
+        local key = D.STYLES[n]
+        if not s or s.role ~= "agent" or not key or not D.can_click(side, color) then
             return false
         end
         return D.choose(side, key)
@@ -1569,6 +2201,7 @@ do
             D._set("engineDecksLoad", "active", "false")
             D._set("engineDecksHalves", "active", "true")
             D._set("engineDecksTitle", "text", "DECKS")
+            D._set("engineDecksTitle", "active", "true")
             for _, side in ipairs({ "red", "blue" }) do
                 local s = D.sides[side]
                 if s then
@@ -1586,12 +2219,70 @@ do
     -- Loading and Start
     -- =================================================================
 
+    ---S380: the VS picture of a Seeker: its Seeker menu portrait (a registered asset, Setup.faction_assets), or nil
+    ---for a key that has none.
+    ---@return string|nil
+    function D.vs_image(key)
+        if type(key) ~= "string" or not (Setup and Setup.faction_assets) then
+            return nil
+        end
+        local name = "engineSeekerPortrait_" .. key
+        local ok, assets = pcall(Setup.faction_assets)
+        for _, a in ipairs(ok and assets or {}) do
+            if a.name == name then
+                return name
+            end
+        end
+        return nil
+    end
+
+    ---S387: a Seeker's wide matchup picture for a side (its registered asset engineSeekerVs_<key>_<side>), or nil.
+    ---@return string|nil
+    function D.vs_art(key, side)
+        if type(key) ~= "string" or (side ~= "red" and side ~= "blue") or not (Setup and Setup.faction_assets) then
+            return nil
+        end
+        local name = "engineSeekerVs_" .. key .. "_" .. side
+        local ok, assets = pcall(Setup.faction_assets)
+        for _, a in ipairs(ok and assets or {}) do
+            if a.name == name then
+                return name
+            end
+        end
+        return nil
+    end
+
     ---The panel's loading state: "<Seeker> vs <Seeker>", the bar at 0, Start hidden.
     function D.show_loading(red_key, blue_key)
         D._hide_big()
         D._clear_wait()
         D._set("engineDecksHalves", "active", "false")
         D._set("engineDecksTitle", "text", D.short_upper(red_key or "?") .. "  vs  " .. D.short_upper(blue_key or "?"))
+        -- (third look) the title over the pictures takes its place while loading
+        D._set("engineDecksTitle", "active", "false")
+        D._set("engineDecksVsName_Red", "text", D.short_upper(red_key or "?"))
+        D._set("engineDecksVsName_Blue", "text", D.short_upper(blue_key or "?"))
+        -- S380 / S387: the matchup: a side's wide picture when it has one, else its portrait (a Seeker with
+        -- neither: that side stays empty)
+        for side, key in pairs({ red = red_key or false, blue = blue_key or false }) do
+            local cap = D.CAPS[side]
+            local img = "engineDecksVsImg_" .. cap
+            local art = "engineDecksVsArt_" .. cap
+            local wide = D.vs_art(key or nil, side)
+            local name = (not wide) and D.vs_image(key or nil) or nil
+            if wide then
+                D._set(art, "image", wide)
+                D._set(art, "active", "true")
+            else
+                D._set(art, "active", "false")
+            end
+            if name then
+                D._set(img, "image", name)
+                D._set(img, "active", "true")
+            else
+                D._set(img, "active", "false")
+            end
+        end
         D._set("engineDecksLoadBar", "percentage", "0")
         D._set("engineDecksLoadHint", "text", "Unpacking the decks...")
         D._set("engineDecksStartBtn", "active", "false")
@@ -1797,10 +2488,13 @@ do
     -- The enlarged card
     -- =================================================================
 
+    ---Take every viewer's zoom down (the lift, its magnifier and the full-size card).
     function D._hide_big()
-        for viewer in pairs(D.big_shown or {}) do
+        for viewer in pairs(D.zoom or {}) do
+            D.hide_lift("engineDecks", viewer)
             D._set("engineDecksBig_" .. viewer, "active", "false")
         end
+        D.zoom = {}
         D.big_shown = {}
     end
 
@@ -1815,29 +2509,74 @@ do
         return nil
     end
 
-    ---The pointer entered or left a wall card. id: "engineDecksCard_<Cap>_<i>".
-    function D.hover(side, id, entered, color)
-        local s = D.sides[side]
+    ---S386: the Decks screen's places for D.zoom_step.
+    D.ZOOM_AT = {
+        prefix = "engineDecks",
+        lift = function(side, i)
+            return D.lift_rect(side, i)
+        end,
+        mag = function(side, i)
+            return D.mag_xy(side, i)
+        end,
+        big = function(side, i)
+            return D.big_xy(side, i)
+        end,
+    }
+
+    ---One zoom event on a wall card (D.zoom_step). id: "engineDecksCard_<Cap>_<i>".
+    function D._zoom(side, id, color, step)
         local viewer = D.viewer_of(color)
         if not viewer then
             return false
         end
-        local big = "engineDecksBig_" .. viewer
+        local s = D.sides[side]
         local i = tonumber(tostring(id or ""):match("^engineDecksCard_%a+_(%d+)$"))
         local e = s and i and s.entries and s.entries[i]
         -- (S355: none while the wait card is up)
-        if not entered or not e or not e.face or D.stage ~= "choose" or D._wait_for ~= nil then
-            if D.big_shown[viewer] then
-                D._set(big, "active", "false")
-                D.big_shown[viewer] = nil
-            end
-            return false
-        end
-        -- over the OTHER half, so the wall under the pointer stays in view
-        local x = D.HALF_X[D.OTHER[side]] + math.floor((D.HALF_W - D.BIG_W - 6) / 2)
-        D.show_big_card("engineDecks", viewer, e.face, D.BIG_W, D.BIG_H, string.format("%d -%d", x, D.HALF_Y + 150))
-        D.big_shown[viewer] = true
-        return true
+        local ok = D.stage == "choose" and D._wait_for == nil
+        local shown = D.zoom_step(D, D.ZOOM_AT, viewer, side, i, e, step, ok)
+        D.big_shown[viewer] = (D.zoom[viewer] ~= nil) or nil
+        return shown
+    end
+
+    ---The pointer entered or left a wall card (S386: entering lifts it a little; leaving closes its zoom).
+    function D.hover(side, id, entered, color)
+        return D._zoom(side, id, color, entered and "enter" or "leave")
+    end
+
+    ---S386: a click on a wall card: its full-size card beside it, or back to the lift.
+    function D.click_card(side, id, color)
+        return D._zoom(side, id, color, "click")
+    end
+
+    ---S386: slot i's lift (frame included), kept inside its half and the panel.
+    function D.lift_rect(side, i)
+        return D.lift_of(D.card_rect(side, i), D.HALF_X[side], D.HALF_X[side] + D.HALF_W, 8, D.PANEL_H - 8)
+    end
+
+    ---S386: slot i's magnifier place.
+    function D.mag_xy(side, i)
+        return D.mag_of(D.card_rect(side, i))
+    end
+
+    ---S381: wall slot i of a half as a rectangle in panel pixels from the upper left: { x, y, w, h }.
+    function D.card_rect(side, i)
+        -- (S389) at the size the half is painted at
+        local sz = D.card_size(side)
+        local sx, sy = D._slot_xy(i, sz)
+        return { x = D.HALF_X[side] + sx, y = D.HALF_Y + sy, w = sz.w, h = sz.h }
+    end
+
+    ---S381: where slot i's enlarged card goes: beside it on its own half (D.big_offset), inside the panel.
+    ---@return number x
+    ---@return number y
+    function D.big_xy(side, i)
+        return D.big_offset(
+            D.card_rect(side, i),
+            { l = D.HALF_X[side], r = D.HALF_X[side] + D.HALF_W, t = 8, b = D.PANEL_H - 8 },
+            D.BIG_W + 6,
+            D.BIG_H + 6
+        )
     end
 end
 
@@ -1852,11 +2591,19 @@ for _, side in ipairs({ "red", "blue" }) do
             DecksUI.click_icon(side, n, player and player.color or nil)
         end
     end
+    for n = 1, #DecksUI.STYLES do
+        _G["onDecksStyle_" .. cap .. "_" .. n] = function(player)
+            DecksUI.click_style(side, n, player and player.color or nil)
+        end
+    end
     _G["onDecksCardHover_" .. cap] = function(player, _, id)
         DecksUI.hover(side, id, true, player and player.color or nil)
     end
     _G["onDecksCardHoverEnd_" .. cap] = function(player, _, id)
         DecksUI.hover(side, id, false, player and player.color or nil)
+    end
+    _G["onDecksCardClick_" .. cap] = function(player, _, id)
+        DecksUI.click_card(side, id, player and player.color or nil)
     end
     _G["onDecksUrl_" .. cap] = function(player, value)
         DecksUI.set_url(side, value, player and player.color or nil)

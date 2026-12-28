@@ -113,7 +113,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         end
         assert.are.equal(0, depth, "the wait card is declared inside the analyser panel")
         local back = xml:match('<Button id="engineAnalyserWaitBack"[^>]*>')
-        assert.are.equal("Back to analyser", attr(back, "text"))
+        -- AMENDED S383: the screen is the Deck Workshop to players (was "Back to analyser")
+        assert.are.equal("Back to workshop", attr(back, "text"))
         assert.are.equal("onAnalyserWaitBack", attr(back, "onClick"))
         assert.are.equal("function", type(_G.onAnalyserWaitBack))
         -- the Decks card's texts and geometry, element by element
@@ -325,6 +326,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
     it("W5. while the card is up the enlarged card is hidden and a hover shows none", function()
         A.open("Red")
         _G.onAnalyserCardHover_Counter({ color = "Blue" }, nil, "engineAnalyserCard_Counter_1")
+        -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
+        _G.onAnalyserCardClick_Counter({ color = "Blue" }, "-1", "engineAnalyserCard_Counter_1")
         assert.are.equal("true", writes["engineAnalyserBig_All.active"])
         A.choose("mine", "custom")
         A.load_url("Red", "https://malediction.gg/deck/1/tts")

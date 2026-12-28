@@ -55,7 +55,8 @@ CHARGE_SKILLS = ("rushdown",)
 ORDER_FORM = re.compile(
     r"^(?:decline\s+\S+\s+always|decline swifts|swift\s+.+\s+(?:never|when\s.+|vs\s.+|if\s.+|at quiet points|only\s.+)"
     r"|absorb\s+(?:never|always|if\s.+|with\s.+)|andravon\s+(?:never|always|if\s.+)|legacy\s+\S+\s+(?:never|always)"
-    r"|reserve\s+\d+|retaliate\s+(?:always|never)(?:\s+[me]\d+)?|push\s+(?:max|none)|claim\s+(?:first|second))$",
+    r"|reserve\s+\d+|retaliate\s+(?:always|never)(?:\s+[me]\d+)?|push\s+(?:max|none)|claim\s+(?:first|second)"
+    r"|trigger\s+order\s+.+\s+first)$",
     re.I,
 )
 MAX_WAIT = 50.0
@@ -238,7 +239,9 @@ SEAT_WORDS = {"player1": ("Red", "player1"), "player2": ("Blue", "player2")}
 
 
 # round 12b: engine notes a seat can do nothing with (the bridge has no undo step): dropped
-NOISE_LINE = re.compile(r"^Undo no longer available\b")
+# S350 (step 13 M47, 001 p1: "[Knockback] ... up to 5\" — panel caps at 5\"; damage was 7." beside a 1-7" prompt):
+# the TTS panel's chat line for a human (lua/ui.lua, its buttons stop at 5"); the seat's prompt offers the whole X
+NOISE_LINE = re.compile(r"^Undo no longer available\b|^\[Knockback\] .* — panel caps at \d+\"; damage was \d+\.?$")
 # round 12b (review9 E1): a line the game side marks for one seat only ("[private player1] ..."): kept for that seat,
 # dropped for any other (and when the seat is not known yet)
 PRIVATE_LINE = re.compile(r"^\[private (\w+)\]")
@@ -673,6 +676,8 @@ ACTION_TYPES = (
 )
 OPTIONAL_LABELS = {"do not distract": "distract", "distract": "distract"}
 ACTION_VERB = re.compile(r"^(?:activate|move|shift|attack|charge|cast|skill|place|equip|end|targets?)\b|^\d+$", re.I)
+# S350 (step 13 M17): a step that acts (or ends) after 'activate X'; the rest before it answer activation-start prompts
+PRE_ACT_STEP = re.compile(r"^(?:activate|move|shift|attack|charge|cast|skill|equip|end|runefold|relic|legacy)\b", re.I)
 
 
 # both players short at the same Refresh (owner ruling 2026-11-20, replacing R-S48-1's initiative tiebreak): one
@@ -984,7 +989,8 @@ HELP_ORDERS = (
     "health or is likely killed says so; `QUIET POINTS` names the cards passed, once a round; "
     "Somber Surrender, with no trigger, is offered ONLY at quiet points in the enemy's activation; in yours, on "
     "your unit's menu), `reserve N` (echo a swift may not "
-    "go below), `retaliate always | never [M3]`, `push max | none`, `claim first | second`, `legacy <prompt> "
+    "go below), `retaliate always | never [M3]`, `push max | none`, `claim first | second`, `trigger order "
+    "<ability> first` (your own abilities triggered together: that one resolves first), `legacy <prompt> "
     "never | always`, `decline <prompt> always` (any optional prompt by type, e.g. `decline necrophage "
     "always`), `swift <card> never`, `decline swifts`, `swift <card> only after attacks` / `only when a unit "
     "of mine is targeted`, `clear`. One text, one order per line (or `;` `,`); a new order replaces one of "
@@ -1109,13 +1115,16 @@ PROMPT_HELP = {
     "discard a basic Fallen unit. If you do, the chosen ally gains any one of the discarded unit's abilities until the "
     "end of the activation.' (the order 'decline soul_tethering always' stops it waking you)",
     "everkeep_reliquary": "Everkeep Reliquary: trade it for a relic of the display (no mastery: you give up its +2 "
-    "ACC / +2 DEF for the new relic), or pass ('orders decline everkeep_reliquary always' passes every one; it is a "
-    "standing order sent with the orders command, not a plan step)",
+    # S350 (step 13 M29, 013 p1: the bearer is always a relic carrier, so the GUARD held every one for 'always')
+    "ACC / +2 DEF for the new relic), or pass ('orders decline everkeep_reliquary always!' passes every one: without "
+    "the '!' the GUARD still wakes you, as the bearer is a relic carrier; it is a standing order sent with the orders "
+    "command, not a plan step)",
     # round 12c: prompts the engine used to answer for a console seat with the bot's own pick (the seat is remote now)
     "enforce_balance_discard": "Enforce Balance (the enemy's swift): choose the card you discard (one per answer)",
     # S256: the standing answer of _auto_rule (every trigger but one declined by an order: answered for you)
-    "concurrent_trigger_order": "your abilities triggered at the same time: choose the one that resolves next (with "
-    "Relentless Surge in it, 'legacy relentless_surge never' settles it too: the other trigger goes first)",
+    "concurrent_trigger_order": "your abilities triggered at the same time: choose the one that resolves next (the "
+    "order 'trigger order <ability> first' answers each such prompt; with Relentless Surge in it, 'legacy "
+    "relentless_surge never' settles it too)",
     "concurrent_trigger_side": "abilities of both sides triggered at once (you hold initiative): choose whose resolve "
     "first",
     # S290 (December 2026 FAQ p51)
@@ -1518,6 +1527,10 @@ def handbook_text(
         # its combos there, and both together pass the reply cap: test_s292_handbook); `--guide-seat` still decides
         tuned = tuned_guides_on() and not lk
     p = _deck_section(key, tuned, mode or "off") if key else ""
+    if p and deck_list:
+        # S350 (step 13 CT9): the guide's lines on box cards the played list lacks left out, its counts the list's
+        e = community_deck_entry(key, deck_list)
+        p = list_guide_section(p, key, e["cards"]) if e else p
     if p:
         hb += "\n\n" + p
         # the strategy layer: the Seeker's full notes after its deck guide (switch on, an entry for it)
@@ -1796,6 +1809,234 @@ def _list_advice(key: str, cards: dict) -> list:
     return []
 
 
+# S350 (step 13 CT9): the words right before a card's name that make it the enemy's card ("the enemy's Twin Flames",
+# "their Neutralizing Ward", "vs Polinore's Discharge"), up to three words between
+_ENEMY_BEFORE = re.compile(
+    r"(?:\b(?:enemy's|enemies'|opponent's|opponents'|their|vs|against)|'s)\s+(?:[\w'-]+\s+){0,3}$", re.I
+)
+_CARD_TYPES_SHOWN = ("unit", "channel", "swift", "attachment")
+
+
+def _card_types() -> dict:
+    """{card: card_type} from data/card_database.json (read once; {} when it cannot be read)."""
+    global _CARD_TYPES
+    if _CARD_TYPES is None:
+        try:
+            db = json.loads((ROOT / "data" / "card_database.json").read_text(encoding="utf-8")).get("cards") or []
+        except (OSError, ValueError):
+            db = []
+        _CARD_TYPES = {str(c.get("name")): str(c.get("card_type") or "") for c in db if isinstance(c, dict)}
+    return _CARD_TYPES
+
+
+_CARD_TYPES: dict | None = None
+
+
+def _name_rx(card: str) -> re.Pattern:
+    """A card's name as a guide line writes it: the whole name, or the part before its comma when that is a name of
+    its own ("Muq'Tovor" for "Muq'Tovor, Bodybreaker"); apostrophes optional, whole words."""
+    forms = {card, card.split(",")[0].strip()} if "," in card else {card}
+    alts = []
+    for f in sorted(forms, key=len, reverse=True):
+        if len(f) < 4:
+            continue
+        alts.append(re.escape(f).replace("'", "'?"))
+    # review (S350 fix round): a possessive or a plural is the card too ("Striga Hunter's Spellbreaker", "Primal
+    # Totems", "Conclave Scholars'"), never a longer card name that starts with it ("Knight" in "Knight of the Takras")
+    longer = sorted(
+        {
+            n
+            for n in _card_types()
+            if n != card
+            and not card.startswith(n)
+            and any(len(n) > len(f) and n.lower().startswith(f.lower()) for f in forms if len(f) >= 4)
+        },
+        key=len,
+        reverse=True,
+    )
+    guard = ("(?!" + "|".join(re.escape(n).replace("'", "'?") for n in longer) + r"(?![\w']))") if longer else ""
+    return re.compile(r"(?<![\w'])" + guard + "(?:" + "|".join(alts) + r")(?:'s|s'|s|')?(?![\w'])")
+
+
+def _split_clauses(line: str) -> list:
+    """A guide line cut at its "; " outside brackets (the clauses a list-line filter judges one by one)."""
+    out, depth, cur = [], 0, ""
+    k = 0
+    while k < len(line):
+        ch = line[k]
+        depth += ch in "([" and 1 or 0
+        depth -= ch in ")]" and 1 or 0
+        if depth <= 0 and line.startswith("; ", k):
+            out.append(cur)
+            cur, k = "", k + 2
+            continue
+        cur += ch
+        k += 1
+    out.append(cur)
+    return out
+
+
+# a verb right before a card's name that makes the card the instrument of what the line tells the seat to do
+_USE_BEFORE = re.compile(
+    r"\b(?:cast|casts|casting|play|plays|playing|equip|equips|discard|discards|banish|banishes|use|uses|with|carrying|"
+    r"carries|holds?|keep)\s+(?:(?:a|an|the|your|one|two|both|its|his|her)\s+)?$",
+    re.I,
+)
+
+
+def list_guide_section(p: str, key: str | None, cards: dict | None) -> str:
+    """S350 (step 13 CT9, CT1-CT6: the box deck's guide shown whole to a seat playing a community list, so 6 to 16 of
+    its cards the list lacks were advised as if held; review fix round): the Seeker's guide section `p` for the list
+    `cards`. "Own off-list" = a card of the Seeker's box deck (not its Seeker or Legacy) the list does not hold, named
+    as the seat's own (a name right after "the enemy's", "their", or another Seeker's possessive is the enemy's card
+    and changes nothing). The rule, line by line:
+    - a line that opens with an own off-list card's name, then its brackets or ':' (a key card, a combo of that card)
+      is about that card: dropped; so is an AP skill whose bearers are all off-list and not the Seeker;
+    - otherwise the line is judged clause by clause ("; " outside brackets): a clause whose action needs the card (it
+      is cast, played, equipped, discarded, banished, used, held or carried with it) is dropped; else the off-list name
+      is taken out of a list of names ("A, B and C", "(A, B)"; a bracket left empty goes); a clause still naming it
+      and nothing of the list or the Seeker is dropped, but in the first clause its rule before the off-list examples
+      (the text before its last ': ' ahead of them) stays; a name left standing beside cards of the list is marked
+      "(not in your list)";
+    - a line whose first clause is dropped goes whole;
+    - the "Deck: ..." line counts the list's cards; a "(xN" copy count of a card the list holds is the list's; a
+      heading left with no line under it goes too.
+    `p` unchanged with no list or no box list."""
+    box = standard_deck(key) if key else None
+    if not p or not cards or not box:
+        return p
+    types = _card_types()
+    off = [
+        c
+        for c in box
+        if c not in cards
+        and types.get(c) not in ("seeker", "legacy")
+        and c not in SEEKER_CARDS
+        and c not in SEEKER_LEGACIES
+    ]
+    off_rx = [(c, _name_rx(c)) for c in off]
+    on_rx = [_name_rx(c) for c in cards if len(c) >= 4]
+
+    def seeker_rx(k: str) -> list:
+        names = [card for card, kk in SEEKER_CARDS.items() if kk == k and card not in SEEKER_LEGACIES]
+        names += [n.split(",")[0].split()[0] for n in list(names) if len(n.split(",")[0].split()[0]) >= 4]
+        names += [a for a, kk in SEEKER_ALIASES.items() if kk == k and len(a) >= 4]
+        return [re.compile(r"(?<![\w'])" + re.escape(n).replace("'", "'?") + r"(?![\w])", re.I) for n in names]
+
+    own = seeker_rx(key)
+    others = [rx for k in set(SEEKER_CARDS.values()) if k != key for rx in seeker_rx(k)]
+
+    def enemy_at(line: str, m: re.Match) -> bool:
+        # the name stands as the enemy's card: "the enemy's", "their", or another Seeker's possessive just before it
+        before = line[max(0, m.start() - 60) : m.start()]
+        if re.search(r"\b(?:enemy's|enemies'|opponent's|opponents'|their)\s+(?:[\w'-]+\s+){0,2}$", before, re.I):
+            return True
+        mp = re.search(r"([\w'-]+)'s\s+(?:[\w'-]+\s+){0,2}$", before)
+        return bool(mp) and any(rx.fullmatch(mp.group(1)) for rx in others)
+
+    def own_hits(text: str, rx: re.Pattern) -> list:
+        return [m for m in rx.finditer(text) if not enemy_at(text, m)]
+
+    def take_out(clause: str, rx: re.Pattern) -> str | None:
+        """The clause with the off-list name taken out of its list, or None when it stands in none."""
+        n = rx.pattern
+        tail = r"(?:\s*\([^()]*\))?"
+        for pat, rep in (
+            (rf"\(\s*({n}){tail}\s*\)", "()"),
+            (rf"({n}){tail}, ", ""),
+            (rf",\s*({n}){tail}(?=[,;)]|\s+and\b|\s+or\b|$)", ""),
+            (rf"\s+(?:and|or)\s+({n}){tail}(?![\w'])", ""),
+            (rf"({n}){tail}\s+(?:and|or)\s+", ""),
+        ):
+            new, k = re.subn(pat, rep, clause, count=1)
+            if k:
+                return new
+        return None
+
+    count: dict = {}
+    for c, n in cards.items():
+        t = types.get(c)
+        if t in _CARD_TYPES_SHOWN and _number(n):
+            count[t] = count.get(t, 0) + int(n)
+    out: list = []
+    for line in p.split("\n"):
+        if line.startswith("Deck: ") and count:
+            parts = [f"{n} {t}" for t, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))]
+            out.append("Deck (this list): " + ", ".join(parts) + ", 1 legacy, 1 seeker.")
+            continue
+        if line.startswith(("## ", "Seeker: ", "Legacy: ")):
+            out.append(line)
+            continue
+        named = [rx for _c, rx in off_rx if own_hits(line, rx)]
+        if named:
+            if any(
+                line[: m.start()] in ("", "- ") and re.match(r"^(?:\s*\(|:)", line[m.end() :])
+                for rx in named
+                for m in own_hits(line, rx)
+            ):
+                continue  # the line is about the off-list card: its name opens it, then its brackets or ':'
+            mb = re.match(r"^- [^():]{1,60} \(([^()]*;[^()]*)\):", line)
+            if (
+                mb
+                and any(rx.search(mb.group(1)) for rx in named)
+                and not any(rx.search(mb.group(1)) for rx in on_rx + own)
+            ):
+                continue  # an AP skill no unit of the list (nor the Seeker) has
+            clauses = _split_clauses(line)
+            keep_c: list | None = []
+            for ci, cl in enumerate(clauses):
+                hit = [rx for rx in named if own_hits(cl, rx)]
+                if not hit:
+                    keep_c.append(cl)
+                    continue
+                used = any(_USE_BEFORE.search(cl[: m.start()]) for rx in hit for m in own_hits(cl, rx))
+                cl2 = cl
+                if not used:
+                    # an off-list name in a list of names ("A, B and C", "(A, B)") is taken out of it
+                    for rx in hit:
+                        new_cl = take_out(cl2, rx) if own_hits(cl2, rx) else None
+                        cl2 = new_cl if new_cl is not None else cl2
+                    cl2 = re.sub(r"\s*\(\s*\)", "", cl2)  # a bracket left empty
+                left = [rx for rx in hit if own_hits(cl2, rx)]
+                held = any(rx.search(cl2) for rx in on_rx + own)
+                if left and (used or not held):
+                    # the clause needs the off-list card, or names nothing of the list or the Seeker: dropped; in the
+                    # first clause, its rule before the off-list examples (its last ': ' before them) stays
+                    first = min(m.start() for rx in left for m in own_hits(cl2, rx))
+                    dot = cl2.rfind(". ", 0, first)
+                    cut = dot + 1 if dot > 0 else cl2.rfind(": ", 0, first)
+                    head_kept = cl2[:cut].rstrip(" :")
+                    if ci == 0 and cut > 0 and not used and len(head_kept.lstrip("- ").split()) >= 6:
+                        keep_c.append(head_kept)
+                        continue
+                    if ci == 0:
+                        keep_c = None
+                        break
+                    continue
+                if not left and cl2 != cl and not any(rx.search(cl2) for rx in on_rx + own) and not cl2.strip(" -"):
+                    continue
+                for rx in left:
+                    cl2 = rx.sub(
+                        lambda m, c0=cl2: m.group(0) if enemy_at(c0, m) else m.group(0) + " (not in your list)", cl2
+                    )
+                keep_c.append(cl2)
+            if keep_c is None:
+                continue
+            line = "; ".join(keep_c)
+        for c, n in cards.items():
+            line = re.sub(rf"(?<![\w']){re.escape(c)} \(x\d+", f"{c} (x{int(n)}", line) if _number(n) else line
+        out.append(line)
+    # a heading ("Key cards (card text):") whose lines all went
+    kept: list = []
+    for i, line in enumerate(out):
+        if line.endswith(":") and not line.startswith("- "):
+            nxt = next((x for x in out[i + 1 :] if x.strip()), "")
+            if not nxt.startswith("- "):
+                continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
 def deck_list_block(key: str | None, name: str | None) -> str:
     """The handbook's block for a seat playing community list `name` of Seeker `key`: the list (its cards and copies,
     its source) and its advice (_list_advice); "" when the list is not in community_decks.json."""
@@ -1806,7 +2047,8 @@ def deck_list_block(key: str | None, name: str | None) -> str:
     lines = [
         f"YOUR DECK LIST: {name} ({sum(int(n) for n in cards.values())} cards; {e.get('source') or 'community list'})",
         "You play this community list, not your Seeker's box deck; your Seeker and Legacy are unchanged. The guide "
-        "above describes the box deck: a card it names that is not on this list is not in your deck.",
+        "above is the box deck's, less its lines on box cards this list lacks; a card it still names that is not on "
+        "this list is not in your deck.",
         "Cards: " + ", ".join(f"{n}x {c}" for c, n in cards.items()),
     ]
     advice = _list_advice(key, cards)
@@ -2743,6 +2985,7 @@ class Orders:
         retaliate always | never [M3]
         push max | push none
         claim first | claim second
+        trigger order <ability> first        (S350: concurrent_trigger_order, e.g. trigger order regeneration first)
         legacy <prompt> never | always       (e.g. legacy relentless_surge never)
         decline <prompt> always              (any optional prompt by its type, e.g. decline necrophage always)
         clear
@@ -2790,6 +3033,8 @@ class Orders:
         self.retaliate: dict = {}
         self.push: str | None = None
         self.claim: str | None = None
+        # S350 (step 13 M39): the ability a concurrent_trigger_order resolves first ('trigger order <ability> first')
+        self.trigger_first: str | None = None
         self.prompts: dict = {}  # prompt type -> "never" (decline) | "always" (take the first non-decline option)
         self.swift_never: set = set()
         self.swift_only: dict = {}  # card -> "attacks" | "targeted": the windows that card may wake the agent in
@@ -2805,6 +3050,14 @@ class Orders:
         # S300 (planeval10 item 5): the last view's `opp` (its hand size, its Legacy): can the enemy still cast?
         self.opp: dict = {}
         self.held: dict = {}  # round 14: decision id -> the guard's line (the order it held, and why)
+
+    @staticmethod
+    def trigger_key(label) -> str:
+        """S350 (M39): an ability as a concurrent_trigger_order row names it ("resolve next: Relentless Surge — M3
+        [k1]" -> "relentless_surge"), or as an order line names it ("Relentless Surge" -> the same)."""
+        lab = re.sub(r"^\s*resolve next:\s*", "", str(label or ""), flags=re.I)
+        k = re.split(r"\s+[\u2014-]\s+", lab)[0].strip().lower()
+        return k.replace(" ", "_").replace("'", "").replace("\u2019", "")
 
     @staticmethod
     def kind_of(ln: str) -> str:
@@ -3063,6 +3316,11 @@ class Orders:
                 self.claim = m.group(1)
                 self.lines.append(ln0)
                 continue
+            m = re.match(r"^trigger\s+order\s+(.+?)\s+first$", ln)
+            if m:
+                self.trigger_first = self.trigger_key(m.group(1))
+                self.lines.append(ln0)
+                continue
             bad.append(raw.strip())
             self.failed.add(ln0)
         out = "STANDING ORDERS: " + (
@@ -3137,6 +3395,7 @@ class Orders:
             "retaliate": "'retaliate always | never [M3]'",
             "push": "'push max | none'",
             "claim": "'claim first | second'",
+            "trigger": "'trigger order <ability> first' (e.g. trigger order regeneration first)",
             "reserve": "'reserve N'",
             "decline": "'decline <prompt type> always' (e.g. decline soul_tethering always) | 'decline swifts'",
             "legacy": "'legacy <prompt type> never | always' (e.g. legacy relentless_surge never)",
@@ -3168,6 +3427,7 @@ class Orders:
             (r"^retaliate\s", "retaliation offers"),
             (r"^push\s", "knockback distances"),
             (r"^claim\s", "end_phase_claim_order"),
+            (r"^trigger\s+order\s", "concurrent_trigger_order: that ability first"),
             (r"^reserve\s", "the echo a swift cast by an order keeps"),
         ):
             if re.match(rx, s):
@@ -3654,6 +3914,10 @@ class Orders:
                 continue
             if not isinstance(h, dict) or h.get("seq") is None:
                 continue
+            if h.get("self") or h.get("own"):
+                # S350 (step 13 M44, 014 p2: "M2 lost 3 hp" for its own Fang of the Damned cost): damage the carrier's
+                # own side caused (the Lua row's `self` mark: AB.enemy_caused false) is no carrier hit to report
+                continue
             # keyed by the row's own facts too: a restarted number never matches an old hit
             key = (h["seq"], d.get("round"), h.get("unit"), h.get("amount"), h.get("source"))
             if self.hit_reported.get(key, did) != did:
@@ -4094,6 +4358,14 @@ class Orders:
                 return None
             if o:
                 return o["code"], f"{ty}: {o['label']} (standing order)"
+        if ty == "concurrent_trigger_order" and self.trigger_first:
+            # S350 (step 13 M39, 002 p2: Relentless Surge vs Regeneration woke the seat at 7 activations, with
+            # 'legacy relentless_surge never' the only standing answer offered)
+            o = next(
+                (x for x in d.get("options") or [] if self.trigger_key(x.get("label")) == self.trigger_first), None
+            )
+            if o:
+                return o["code"], f"concurrent triggers: {o['label']} first (standing order)"
         if ty == "end_phase_claim_order" and self.claim:
             want = "first" if self.claim == "first" else "second"
             o = next((x for x in d.get("options") or [] if want in str(x.get("label")).lower()), None)
@@ -4279,6 +4551,9 @@ class Core:
         self.race_spell_kills = None
         self.moves_noted = None  # C10: the round the sample-moves line was said in
         self._pick_card: str | None = None  # C5: the card a 'runefold <card>' step picks at its runefold_pick
+        self._warned_casts: set = set()  # S350 review: (round, card) casts whose reaction warning was shown and forced
+        self._judged_point: tuple | None = None  # S350 review: the point check_spell_move judged (_subprompt)
+        self._pick_skill: tuple | None = None  # S350 M24: (skill, pick) a 'skill <name> <pick>' step answers next
         # round 16
         # S317 (triage7 A10): (round, unit, x, z) of landings whose EXPOSURE a move stop showed
         self.exposure_shown_at: set = set()
@@ -4315,6 +4590,7 @@ class Core:
         self.done_said: set = set()  # round 18 (P1 / S6): (round, staged names) of a 'done' stop already made
         self._auto_activated: str | None = None  # the unit an auto-answered unit choice activated (said once)
         self._auto_label: str | None = None  # its option's words ("M8 (Cabra Mauler)")
+        self._auto_cost: str | None = None  # S350 (M18): what its activation start cost (Core._start_cost)
         self.notwin_said: set = set()  # E7: (round, card) of a hand swift a reaction window's line named
         # faults7 #41: (unit, skill lower case) -> (the skill's name, the unit's AP before it), sent in the running plan
         # in this activation (review P5: cleared at each plan and unit choice; Endless Rage activates a unit again)
@@ -4939,6 +5215,7 @@ class Core:
                     o1 = next((x for x in d.get("options") or [] if x.get("code") == code), {})
                     self._auto_activated = self._unit_of(o1)
                     self._auto_label = re.sub(r"^\s*activate\s+", "", str(o1.get("label") or ""), flags=re.I) or None
+                    self._auto_cost = self._start_cost(o1)  # S350 (M18): said again by an 'end all' that ends it
                     # round 17 (M12): the row's text already holds its on_activation fact: said once
                     tx = "; ".join(
                         dict.fromkeys(
@@ -4969,13 +5246,22 @@ class Core:
         if len(opts) != 1 or str(opts[0].get("kind") or opts[0].get("label") or "").lower() != "done":
             return None
         v = self.view_now if isinstance(getattr(self, "view_now", None), dict) else {}
-        items = [
-            str(c.get("card"))
+        held = [
+            c
             for c in (v.get("me") or {}).get("hand") or []
             if isinstance(c, dict) and str(c.get("type") or "").lower() in ("item", "attachment") and c.get("card")
         ]
+        items = [str(c.get("card")) for c in held]
         if not items:
             return None
+        echo = (v.get("me") or {}).get("echo")
+        if _number(echo) and all(_number(c.get("cost")) and c["cost"] > echo for c in held):
+            # S350 (step 13 M40, 011 p1 / 020 p2: "offered no bearer" when the cause was echo): each item costs more
+            # than the echo, so the engine offered none, bearer or not
+            costs = ", ".join(dict.fromkeys(f"{c['card']} costs {_num(c['cost'])}" for c in held))
+            return (
+                f"(deploy items: {costs}, you have {_num(echo)} echo: the item step offered none, so it ended for you)"
+            )
         return (
             f"(deploy items: {', '.join(dict.fromkeys(items))} in hand, but the item step offered no bearer, so it "
             "ended for you: an item goes on a unit deployed now or an unengaged one, and none was there)"
@@ -5640,6 +5926,9 @@ class Core:
                 s += Core._reclaim_words(g, carriers)
             s += _leaves_husk_words(g) + _doomed_words(g) + _draws_words(g)
             s += Core._shot_free_hits(g)  # S343 (step 12 join, R3): as BEST SHOTS
+            # S350 (the Lua view's S361 row `notes`: Chimer Improvement's blank, Tempest's own units, a ready Persist):
+            # on the GAINS row itself; BEST SHOTS says them in its legend
+            s += "".join(f"; {n}" for n in g.get("notes") or [] if isinstance(n, str) and n)
             rows.append(s)
         hparts = []
         for h in husks or []:
@@ -6263,7 +6552,9 @@ class Core:
                 if od_quiet:
                     L["one_defeat"] = re.sub(r"^!!!\s*", "", od)
                 else:
-                    L["one_defeat"] = od if od.startswith("!!!") else "!!! " + od
+                    # S350 (step 13 M7): the Lua side's one-claim alarm in front ("!! ONE ENEMY CLAIM TAKES IT TO 40")
+                    # keeps its own mark
+                    L["one_defeat"] = od if od.startswith("!!") else "!!! " + od
             ow = rc["me"].get("one_win")
             ow = ow.get("text") if isinstance(ow, dict) else ow
             if isinstance(ow, str) and ow:
@@ -6564,6 +6855,10 @@ class Core:
                 s += f"; ENEMY CAN DENY your claim: {_join(h['deny_mine'])}"
             if h.get("deny_theirs"):
                 s += f"; YOU CAN DENY their claim: {_join(h['deny_theirs'])}"
+            if h.get("fresh_deploy"):
+                # S350 (step 13 M8, 014 p1: the husk the seat's Demanifest opened was claimed next round by a fresh
+                # E8 for exactly 40): the Lua side's fact at the End Phase / Refresh (AB.fresh_deploy_reach)
+                s += f"; the enemy: {h['fresh_deploy']}"
             hs.append(s)
             L["hh:" + str(h["id"])] = s  # round 14 (review11a/d): each husk its own diff unit, moved distances aside
             L["hk:" + str(h["id"])] = str(h["key"]) if h.get("key") is not None else SHAPE.sub("", s)
@@ -8515,7 +8810,14 @@ class Core:
             nr = ((f or {}).get("facts") or {}).get("no_roll")
             if not f or not nr or f["defences"].get("persist"):
                 continue
-            srcs = [s for s in nr.get("lethal") or [] if s.get("amount") is not None]
+            # S350 (step 13 M1, C1): Essence Burst's damage is its healing spell's cost: threats.py bounds it only by a
+            # healing spell it can play from a discard you see (never a copy merely on its list) and counts it only
+            # through a wounded unit of theirs engaged with this one
+            srcs = [
+                s
+                for s in nr.get("lethal") or []
+                if s.get("amount") is not None or (s.get("bound") and self.ESSENCE_BURST.search(str(s.get("text"))))
+            ]
             sm = nr.get("sum") if isinstance(nr.get("sum"), dict) else None
             if not srcs and sm:
                 # faults8 gap 3a: no source alone, but what its discard reaches within its echo and activations left
@@ -8537,9 +8839,13 @@ class Core:
             named: dict = {}
             for s in sorted(srcs, key=lambda s: bool(self._nr_cond(s))):
                 n = f"{s['card']} ({_num(s['effective'])})" if _number(s.get("effective")) else str(s["card"])
+                if s.get("amount") is None and s.get("bound"):
+                    n = f"{s['card']} (up to {_num(s.get('raw', s['bound'][0]))}: {s['bound'][1]}; {s.get('why')})"
                 named.setdefault(n, self._nr_cond(s))
             out.append((u, list(named.items())))
         return out
+
+    ESSENCE_BURST = re.compile(r"\bdeal damage equal to that spell's cost\b")
 
     def _ends_game(self, u: dict, v: dict) -> bool:
         """S342 (step 12 A4, r004p2: a 5-hp unit whose defeat alone took the enemy to 40 lost 2 to Twin Flames, and no
@@ -10711,6 +11017,32 @@ class Core:
             if f.get(k) is None and q.get(k) is not None:
                 f[k] = q[k]
 
+    def _choice_cast_stop(self, d: dict, o: dict | None, force: bool) -> str | None:
+        """S350 (step 13 M6, 015 p1: Reclaim Spell's cast, then the enemy's Bloodboil killed M6): a cast from a choice
+        (Reclaim Spell / Expropriate's offer, Spell Recall's or Runefold's pick, an unpaid cast's target prompt) whose
+        decision carries the Lua `choice_cast_warning` (AB.choice_cast_warning: the enemy's Spellbreaker / Bloodboil
+        reactions, as a menu cast row's `cast_warning`) stops like that menu cast; a decline / cancel row, '!', or no
+        warning: None."""
+        w = d.get("choice_cast_warning") if isinstance(d, dict) else None
+        if not isinstance(w, str) or not w or (isinstance(o, dict) and self._is_no_row(o)):
+            return None
+        if isinstance(o, dict) and re.match(r"^(?:decline|pass|do not|don't|skip)\b", str(o.get("label") or ""), re.I):
+            return None
+        target_prompt = str(d.get("type") or "").startswith("action_select_spell_target")
+        if target_prompt and (self.round_now, _seeker_norm(d.get("about"))) in self._warned_casts:
+            # review round: this cast was warned already (its menu row's or its pick's stop, forced): once is enough
+            return None
+        if force:
+            # the cast this answer makes was warned and sent anyway: its own target prompt does not stop it again
+            card = d.get("about") if target_prompt else None
+            if not card and isinstance(o, dict):
+                card = o.get("card") or re.sub(r"^\s*(?:recall|runefold|cast|play)\s+", "", re.sub(
+                    r"\s*\(.*$", "", str(o.get("label") or "")), flags=re.I)  # fmt: skip
+            if card:
+                self._warned_casts.add((self.round_now, _seeker_norm(card)))
+            return None
+        return f"{d.get('about') or prompt_key(d)}: {w}"
+
     def _match_core(self, step, d: dict, first: bool) -> tuple[str | None, object | None, str | None]:
         """(option code, raw value, error) for one plan step at decision d (_match_step), then round 9's stop on a
         listed option the bridge flagged (a charge or move option's `stops`: the landing's Overwatch, Hazardous
@@ -10726,6 +11058,9 @@ class Core:
             force = (isinstance(step, str) and step.strip().endswith("!")) or (
                 isinstance(step, dict) and bool(step.get("force"))
             )
+            cw = self._choice_cast_stop(d, o, force)
+            if cw:
+                return None, None, cw + " (nothing was sent; end the step with '!' to send it as written)"
             mel = (
                 self._melee_for(d, 0 if str(d.get("type") or "").startswith("action_granted") else o.get("ap", 1))
                 if o and o.get("stops") and o.get("kind") == "move"
@@ -10951,6 +11286,10 @@ class Core:
         """What a prompt asks, in one line (its help line and its own prompt text)."""
         ty0 = prompt_key(d)
         help_line = PROMPT_HELP.get(ty0) or PROMPT_HELP.get(":".join(ty0.split(":")[:2]))
+        if ty0 == "jinx_discard":
+            # S350 (step 13 M54, 016 p2 / 019 p1: the plan-step echo still named both Jinx and Feverish Study): the
+            # one that raised it, as the ASKED line says (S342 V14)
+            help_line = Core._jinx_help(d) or help_line
         return "; ".join(x for x in (d.get("prompt"), help_line) if x) or ty0
 
     @staticmethod
@@ -11169,6 +11508,16 @@ class Core:
                 for card, why in gw.items():
                     if str(card).lower() == mc.group(2).strip():
                         return None, None, f"{card}: {why} (end the step with '!' to send it as written)"
+            if mc and isinstance(gw, dict) and force:
+                # review round (M6): a cast its menu row warned and that is sent anyway: its own target prompt's
+                # choice_cast_warning does not stop it a second time
+                for card in gw:
+                    if str(card).lower() == mc.group(2).strip():
+                        self._warned_casts.add((self.round_now, _seeker_norm(card)))
+            if mc and d.get("type") in ("action_choose_action", "action_granted_ap_choose"):
+                sm = self._spell_move_stop(mc, nx, force)
+                if sm:
+                    return None, None, sm
             # an option whose whole label is the step ('done', 'decline', 'I go first') wins over a keyword
             low = low.rstrip("!").strip()
             # S181 item 7 (LIVE08: 'move toward E2 (Stitched Corpse)', the menu's label, refused once the menu
@@ -11816,11 +12165,15 @@ class Core:
                 elif err:
                     return None, None, err
                 for o in opts:
+                    # S350 (step 13 M20, 000 p1 leg 3: the point checked at (-4.8705,5.4922) with no hazard was sent
+                    # as option 4 at (-4.765,5.548), which the menu flagged Hazardous 3; 3 hp lost with no stop): the
+                    # point sent is the point checked: an option is sent by its code only when it IS that point (the
+                    # first snap's tolerance), never a neighbour up to 0.15" away that no check judged
                     if (
                         o.get("kind") == k
                         and o.get("x") is not None
-                        and abs(o["x"] - x) < 0.15
-                        and abs(o["z"] - z) < 0.15
+                        and abs(o["x"] - x) < 1e-6
+                        and abs(o["z"] - z) < 1e-6
                     ):
                         return o["code"], None, None
                 if str(d.get("type")).startswith("action_granted"):
@@ -12206,6 +12559,31 @@ class Core:
                     f"this step would land at ({_pt(q['x'])},{_pt(q['z'])}): {q['stopped']} (nothing was sent: "
                     f"{unit} keeps its AP; end the step with '!' to send it as written)",
                 )
+            if "move_toward" in step and q.get("closer") is False and not step.get("force") and not reaches:
+                # S350 (step 13 M16, 007 p2: a granted Stride 'move toward husk_2' ended farther, 11.7" -> 14.0", and
+                # was sent with "NO CLOSER" as a note; the grant was spent): a 'move toward' that ends no nearer its
+                # goal stops before it is sent, a free move too ('!' sends it; the stop counts as shown for
+                # _bang_farther)
+                self.move_stop_shown.add((self.round_now, str(unit), str(step["move_toward"])))
+                if len(legs) > 1:
+                    # review fix round (finding 13): the first leg's stop was shown: an '!' resend answers it, the
+                    # later legs keep their own checks (as the other stops of a 'move toward X all')
+                    self.legs_shown.setdefault((self.round_now, str(unit), str(goal).lower()), {})[0] = []
+                goal_w = step.get("move_toward")
+                goal_w = f"{_num(goal_w[0])},{_num(goal_w[1])}" if isinstance(goal_w, list) else goal_w
+                keeps = "its AP" if paid else "this move"
+                return (
+                    None,
+                    None,
+                    f"this step would land at ({_pt(q['x'])},{_pt(q['z'])}): it ends no nearer {goal_w}"
+                    + (
+                        f' ({_num(ga)}" from it there, {_num(gn)}" now, centre to centre)'
+                        if _number(ga) and _number(gn)
+                        else ""
+                    )
+                    + (f"; your own {', '.join(q['own_blockers'])} close the way" if q.get("own_blockers") else "")
+                    + f" (nothing was sent: {unit} keeps {keeps}; end the step with '!' to send it as written)",
+                )
             if q.get("hazard") or q.get("hazard_route"):
                 # S313 (H6b, g008p2: the walk took the husks line's wet route and its first leg carried no `hazard`):
                 # the Lua `hazard_route` asks for the same once-a-round check (it reads the first leg's own hazard)
@@ -12318,7 +12696,10 @@ class Core:
                     # faults7 #3 (Auric p1v_s3: 'skill Pray 3', the guide's own name, refused against "skill Pray"):
                     # a skill's level after its name is no part of the name
                     name = re.sub(r"\s+\d+$", "", name)
-                same = [o for o in opts if o.get("kind") == kind and str(o.get(field) or "").lower() == name]
+                # S350 (step 13 M30, 000 p2: 'cast Jonrus Mastercraft' refused beside "Jonru's Mastercraft"): names
+                # are compared with apostrophes optional, as the 'rules' lookup reads them
+                fname = _seeker_norm(name)
+                same = [o for o in opts if o.get("kind") == kind and _seeker_norm(o.get(field)) == fname]
                 tgt = str(step.get("target") or "").upper()
                 force = bool(step.get("force"))
                 if tgt and same:
@@ -12344,10 +12725,7 @@ class Core:
                         err = self._skill_step_check(o, tgt, force) if k == "skill" else None
                         return (None, None, err) if err else (o["code"], None, None)
                 for o in opts:
-                    if (
-                        o.get("kind") == ("spell" if k == "cast" else "skill")
-                        and str(o.get(field) or "").lower() == name
-                    ):
+                    if o.get("kind") == ("spell" if k == "cast" else "skill") and _seeker_norm(o.get(field)) == fname:
                         err = self._skill_step_check(o, tgt, force) if k == "skill" else None
                         return (None, None, err) if err else (o["code"], None, None)
                 # S292 (A17, 120_p2: 'cast Warana on M2' answered the Harvest discard "discard Warana (2)" that paid an
@@ -12355,11 +12733,17 @@ class Core:
                 # swift, legacy, relic or channel row; a skill: a skill row), never a discard / equip / relic-claim row
                 kinds_ok = CAST_KINDS if k == "cast" else ("skill",)
                 for o in opts:
-                    if (not o.get("kind") or o.get("kind") in kinds_ok) and str(o.get(field) or "").lower().startswith(
-                        name
+                    if (not o.get("kind") or o.get("kind") in kinds_ok) and _seeker_norm(o.get(field)).startswith(
+                        fname
                     ):
                         err = self._skill_step_check(o, tgt, force) if k == "skill" else None
                         return (None, None, err) if err else (o["code"], None, None)
+                if k == "skill":
+                    # (review fix round, finding 9: a pick and a target, 'skill Spell Recall Twin Flames on E1': the
+                    # pick answers the picker, the target the spell's target prompt after it)
+                    picked = self._skill_with_pick(fname, opts, force)
+                    if picked is not None:
+                        return picked
                 if str(d.get("type") or "") in PAYMENT_PROMPTS:
                     # S292 (A17): an earlier cast's payment prompt is open: the next cast waits for it
                     lab0 = next((str(o.get("label")) for o in opts if not self._is_no_row(o)), "")
@@ -12457,7 +12841,7 @@ class Core:
                 if k == "cast" and d.get("type") == "action_choose_action" and self.hand_now is not None:
                     # faults7 #48 (Londriel b1i_s10: 'cast Rites of Healing' refused at echo 3 with no price): the
                     # card in hand, its printed cost (a discount the engine gives shows on the menu) and the echo
-                    held = next((c for c in self.hand_now or [] if str(c.get("card") or "").lower() == name), None)
+                    held = next((c for c in self.hand_now or [] if _seeker_norm(c.get("card")) == fname), None)
                     if held is None:
                         return None, None, f"no cast {step[k]!r} at this menu ({step[k]} is not in your hand)"
                     cost, echo = held.get("cost"), self.echo_now
@@ -12763,6 +13147,92 @@ class Core:
                     f"step names {len(ts)}: send them together, e.g. '{form}'{extra} (nothing was sent)"
                 )
         return None
+
+    # S350 (step 13 M5): a spell of the seat's that moves units by its printed words: a swap of two units, a place of one
+    SWAP_TEXT = re.compile(r"\bSwap the positions of two units\b")
+    PLACE_TEXT = re.compile(r"^Place a unit anywhere within\b")
+    POINT_STEP = re.compile(r"^\s*(?:place\s+|at\s+)?\(?\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)?\s*!?\s*$", re.I)
+
+    def _spell_move_stop(self, mc: re.Match, nx, force: bool) -> str | None:
+        """S350 (step 13 M5, 010 p2: 'cast Amblis Transposition on E10, M4' put E10 beside Polinore, who died to it
+        later; the exposure came only after): before the seat's own spell that swaps two units or places one is sent,
+        with an ENEMY among the units moved (the step's targets; a place's point is the plan's next step 'X,Z'), the
+        Lua `check_spell_move` reading (AB.enemy_place_check: the seat's units a moved enemy can attack from its
+        landing and could not before, and their EXPOSURE there) stops it like a move stop ('!' sends it); its facts
+        without a stop are a note. None to send it."""
+        typed = _seeker_norm(mc.group(2))
+        card = next((n for n in known_names() if _seeker_norm(n) == typed), mc.group(2).strip())
+        text = card_text_of(card)
+        swap, place = bool(self.SWAP_TEXT.search(text)), bool(self.PLACE_TEXT.search(text))
+        tgt = step_target(mc)
+        ts = [t.upper() for t in step_targets(tgt)] if tgt else []
+        if not (swap or place) or not any(t.startswith("E") for t in ts):
+            return None
+        if swap and len(ts) == 2:
+            kw = {"swap": ts}
+        elif place and len(ts) == 1:
+            mp = self.POINT_STEP.match(nx) if isinstance(nx, str) else None
+            if not mp:
+                return None  # the point is not known before the cast (its prompt asks it)
+            kw = {"unit": ts[0], "target": [float(mp.group(1)), float(mp.group(2))]}
+            self._judged_point = (float(mp.group(1)), float(mp.group(2)))
+        else:
+            return None
+        try:
+            q = self._step_query("check_spell_move", **kw) or {}
+        except (StepUnavailable, BadValue, ValueError):
+            return None
+        if not isinstance(q, dict) or q.get("error"):
+            return None
+        stops = [x for x in q.get("stops") or [] if isinstance(x, dict) and x.get("text")]
+        if stops and not force:
+            return (
+                f"{card} on {', '.join(ts)}: "
+                + "; ".join(str(x["text"]) for x in stops)
+                + " (nothing was sent; end the step with '!' to send it as written)"
+            )
+        facts = [str(x) for x in q.get("facts") or [] if x]
+        if facts:
+            self.events.append(f"({card}: {'; '.join(facts)})")
+        return None
+
+    # the list a skill row's label gives of what its next prompt offers (agent_view.lua AB.spell_recall_label: "(one of
+    # 4 spells it can recall now: A, B, C, D; its next prompt asks which)")
+    SKILL_PICK_LIST = re.compile(r"\(one of \d+ [^:()]*? now: ([^;()]*)")
+
+    def _skill_with_pick(self, fname: str, opts: list, force: bool) -> tuple | None:
+        """S350 (step 13 M24, 009 p1 'skill Spell Recall Twin Flames' refused while the row read "skill Spell Recall
+        Liastrum Discharge (one of 4 spells it can recall now: ..., Twin Flames ...)"; 020 p1 'skill Necromancy
+        Umberland Shade' refused beside "skill Necromancy Disgraced Kinship"): the row's label names one pick of its
+        next prompt; 'skill <name> <any pick>' is the same skill. The row of the longest skill name the step starts
+        with, its next prompt answered with that pick (`_pick_skill`, in the act's follow-up prompts). A pick missing
+        from the row's own list is refused with the list; a unit code after the name is a target, not a pick (None)."""
+        rows = []
+        for o in opts:
+            sk = _seeker_norm(o.get("skill")) if o.get("kind") == "skill" else ""
+            if sk and fname.startswith(sk + " "):
+                rows.append((len(sk), o, fname[len(sk) + 1 :].strip()))
+        if not rows:
+            return None
+        _n, o, want = max(rows, key=lambda r: r[0])
+        if not want or re.fullmatch(r"[me]\d+(?:\s*,\s*[me]\d+)*", want):
+            return None
+        m = self.SKILL_PICK_LIST.search(str(o.get("label") or ""))
+        names = [x.strip() for x in m.group(1).split(",") if x.strip()] if m else []
+        if names and not any(_seeker_norm(x).startswith(want) for x in names):
+            return (
+                None,
+                None,
+                f"{want!r} is not among what skill {o.get('skill')} can take now ({', '.join(names)}): nothing was sent",
+            )
+        err = self._skill_step_check(o, "", force)
+        if err:
+            return None, None, err
+        nx = (list(getattr(self, "_plan_after", None) or []) or [None])[0]
+        if not (isinstance(nx, str) and want in _seeker_norm(nx)):
+            # (a plan whose next step answers the pick itself, 'recall Twin Flames', keeps that step for it)
+            self._pick_skill = (str(o.get("skill")), want)
+        return o["code"], None, None
 
     @staticmethod
     def _said(r: dict, value) -> str:
@@ -13457,8 +13927,12 @@ class Core:
             if not point_ok or not re.search(r"(position|point|granted_move)", str(d.get("type"))):
                 return None, None
             x, z = float(m.group(1)), float(m.group(2))
+            jp = getattr(self, "_judged_point", None)
+            # review fix round (finding 10): a point a check judged before the cast (check_spell_move) is sent as
+            # judged: an option is taken for it only when it IS that point
+            tol = 1e-6 if jp and abs(jp[0] - x) < 1e-6 and abs(jp[1] - z) < 1e-6 else 0.15
             for o in opts:
-                if o.get("x") is not None and abs(o["x"] - x) < 0.15 and abs(o["z"] - z) < 0.15:
+                if o.get("x") is not None and abs(o["x"] - x) < tol and abs(o["z"] - z) < tol:
                     return o["code"], None
             return None, {"destination": [x, 1.1, z]}
         # round 10 (review7 c1, c12): a multi-target picker gets the step's targets in ONE answer: a repeat-allowed
@@ -14027,6 +14501,8 @@ class Core:
         t_act = time.monotonic()
         self.stats["acts"] += 1
         self._pick_card = None
+        self._pick_skill = None
+        self._judged_point = None
         self._auto_activated = None
         self.end_all_round = None  # the agent plays on: a paused 'end all' is over (a new one sets it again)
         d = self.cur
@@ -14355,6 +14831,8 @@ class Core:
             if self._extra_steps and not r.get("refused"):
                 plan = list(plan[: i + 1]) + self._extra_steps + list(plan[i + 1 :])
             self._extra_steps = []
+            if r.get("refused"):
+                self._pick_skill = None  # S350 M24: the pick of a step not carried out
             nxt = r.get("next") or {}
             if r.get("refused"):
                 self.stats["refusals"] += 1
@@ -14449,6 +14927,14 @@ class Core:
                         ),
                         None,
                     )
+                    cw = self._choice_cast_stop(nxt, po, isinstance(step, str) and step.strip().endswith("!"))
+                    if po is not None and cw:
+                        stop = (
+                            f"STOPPED at step {i + 1}'s pick ({step!r}): {cw} (the pick is open, nothing more was sent: "
+                            f"'{po.get('label')}!' casts it anyway)"
+                        )
+                        carried = True
+                        break
                     if po is None:
                         stop = (
                             f"STOPPED at step {i + 1}'s pick ({step!r}): {want!r} is not among the cards this runefold "
@@ -14471,10 +14957,63 @@ class Core:
                         carried = True
                         break
                     continue
+                if self._pick_skill and str(nxt.get("type")).startswith("action_select_skill_"):
+                    # S350 (step 13 M24): the pick a 'skill <name> <pick>' step named, at the skill's own picker
+                    (sk_name, want), self._pick_skill = self._pick_skill, None
+                    pk_opts = [x for x in nxt.get("options") or [] if not self._is_no_row(x)]
+
+                    def _pick_words(x):
+                        lab = _seeker_norm(re.sub(r"\s*\(.*$", "", str(x.get("label") or "")))
+                        return {_seeker_norm(x.get("card")), lab, lab.split(" ", 1)[-1]}
+
+                    po = next((x for x in pk_opts if any(w and w.startswith(want) for w in _pick_words(x))), None)
+                    cw = self._choice_cast_stop(nxt, po, isinstance(step, str) and step.strip().endswith("!"))
+                    if po is not None and cw:
+                        stop = (
+                            f"STOPPED at step {i + 1}'s pick ({step!r}): {cw} (the pick is open, nothing more was sent: "
+                            f"'{po.get('label')}!' casts it anyway)"
+                        )
+                        carried = True
+                        break
+                    if po is None:
+                        stop = (
+                            f"STOPPED at step {i + 1}'s pick ({step!r}): {want!r} is not among what {sk_name} offers "
+                            "(the pick is open: "
+                            + " | ".join(f"{x.get('code')}={x.get('label')}" for x in nxt.get("options") or [])
+                            + ")"
+                        )
+                        carried = True
+                        break
+                    r2 = self._deliver(nxt, po["code"], None)
+                    log.append(f"  -> {nxt.get('type')}: {po.get('label')}" + (" REFUSED" if r2.get("refused") else ""))
+                    if r2.get("refused"):
+                        stop = f"REFUSED at step {i + 1}'s pick: {r2.get('reason')}"
+                        nxt = r2.get("next") or nxt
+                        break
+                    prev, nxt = nxt, r2.get("next") or {}
+                    nxt, wstop = self._through_window(prev, po["code"], None, nxt, True, log, start_unit=start_unit)
+                    if wstop:
+                        stop = f"STOPPED before step {i + 2}: {wstop}"
+                        carried = True
+                        break
+                    continue
                 if TARGET_PROMPTS.search(str(nxt.get("type"))) and not again:
                     self._sub_stop = None
                     c2, v2 = self._subprompt(step, nxt, point_ok=not point_used, used=used_t)
                     sub_stop, self._sub_stop = self._sub_stop, None
+                    if not sub_stop and (c2 is not None or v2 is not None):
+                        o2 = next((x for x in nxt.get("options") or [] if c2 is not None and x.get("code") == c2), None)
+                        cw = self._choice_cast_stop(nxt, o2, isinstance(step, str) and step.strip().endswith("!"))
+                        if cw:
+                            # review fix round (finding 8): the form that answers this open prompt anyway (a cast step
+                            # sent again meets the target prompt, not the menu)
+                            ans = (
+                                str(o2.get("target") or o2.get("label"))
+                                if o2
+                                else (f"{_num(v2['destination'][0])},{_num(v2['destination'][-1])}"
+                                      if isinstance(v2, dict) and v2.get("destination") else "the same answer")
+                            )  # fmt: skip
+                            sub_stop = f"{cw} (nothing more was sent: '{ans}!' answers this prompt and casts it anyway)"
                     if sub_stop:
                         stop = f"STOPPED at step {i + 1}'s {nxt.get('type')} ({step!r}): {sub_stop}"
                         carried = True
@@ -14785,6 +15324,20 @@ class Core:
             # round 14 (review11d Q16(3)): the same words whatever the opponent now decides (its activation, or a
             # window only a held card opens): never "the turn passed", which an out-of-turn answer made untrue
             why = "the game is over" if d.get("status") == "over" else "the decision is the opponent's now"
+            act_m = (
+                re.match(r"^\s*activate\s+([me]\d+)\s*!?\s*$", plan[i - 1], re.I)
+                if i > 0 and isinstance(plan[i - 1], str)
+                else None
+            )
+            if d.get("status") != "over" and act_m:
+                # S350 (step 13 M31, 000 p2: "the decision is the opponent's now" right after 'activate M5', no word
+                # on what): inside the seat's own activation the opponent can only be answering something (what it
+                # is asked is hidden: the bridge sends who decides, never on what)
+                why += (
+                    f" (at the start of {act_m.group(1).upper()}'s activation: the enemy answers a prompt the "
+                    "activation opened, such as a swift window or one of its triggers; what it is asked is hidden; "
+                    f"{act_m.group(1).upper()} stays active and the steps not carried out can be sent again)"
+                )
             if d.get("status") != "over" and i > 0 and self._is_end(plan[i - 1]):
                 # round 11 (review8): a plan plays one activation; an 'end' passes the turn there. Round 16 (six plans
                 # in v27-v30 sent 'end, activate M4, ...'): the long text once a game, then one clause
@@ -15115,6 +15668,33 @@ class Core:
                 out.append((i, int(mg.group(2)), src))
         return out
 
+    CATALYST_CUT = re.compile(r"^\[Catalyst\] (.+?) is exhausted to reduce a spell's cost by (\d+)\.?$")
+    DISCARD_CUT = re.compile(
+        r"^\[([^\]]+)\] (\S+)(?: \((?:you|enemy)\))? discards (.+?) to reduce (.+?)'s cost by (\d+)\.?$"
+    )
+
+    def _reducer_cuts(self, evs: list | None) -> list:
+        """S350 (step 13 M34): this seat's cost cuts the events name, as (amount, words): a Catalyst bearer of the
+        seat's own exhausted (the line names the unit's card only: a unit of the seat's with that card), a Syphon /
+        Harvest discard by the seat's own seat word."""
+        words = {w for w in SEAT_WORDS.get(self.seat or "", (None, None)) if w}
+        own_cards = {
+            str(u.get("card"))
+            for u in (self.units_now or {}).values()
+            if isinstance(u, dict) and u.get("mine") and u.get("card")
+        }
+        out = []
+        for e in evs or []:
+            line = WALK_MARK.sub("", str(e)).strip()
+            mc = self.CATALYST_CUT.match(line)
+            if mc and mc.group(1) in own_cards:
+                out.append((int(mc.group(2)), f"Catalyst ({mc.group(1)} exhausted)"))
+                continue
+            md = self.DISCARD_CUT.match(line)
+            if md and md.group(2) in words:
+                out.append((int(md.group(5)), f"{md.group(1)} ({md.group(3)} discarded for {md.group(4)})"))
+        return out
+
     def _echo_items(self, echo0, e1, evs: list | None, refresh: tuple | None = None) -> str | None:
         """S292 (D4, 019_p2 / 000_p2: "ECHO 11 -> 11 (net 0 ...)" with nothing itemised): the ECHO line's parts the events
         tell: each cast of this seat with what it paid (_cast_costs), each "<seat> gains N echo" line of this seat with
@@ -15139,6 +15719,15 @@ class Core:
         rest = (e1 - echo0) - (gained - sum(costs))
         if not gained and e1 != echo0:
             return None  # a plain spend or gain: "spent N" / "gained N" as before; only a named gain or a net 0 is itemised
+        if rest > 0:
+            # S350 (step 13 M34, 018 p1 l24: "-2 Twin Flames, +2 not itemised" for a Catalyst cut): the cost reducers'
+            # own lines (spells.lua: "[Catalyst] <unit> is exhausted to reduce a spell's cost by 2.", "[Syphon] Red
+            # discards X to reduce Y's cost by 1.") name what the printed cost left out
+            for n, src in self._reducer_cuts(evs):
+                take = min(n, rest)
+                if take > 0:
+                    parts.append(f"+{_num(take)} {src}")
+                    rest -= take
         if rest and refresh and rest > 0:
             parts.append(f"+{_num(rest)} the R{refresh[1]} Refresh (R{refresh[0]} ended in this plan)")
         elif rest:
@@ -15551,6 +16140,8 @@ class Core:
         st = st or {}
         if ty == "retaliation_offer":
             return self._retaliation_split(unit, hp0, hp1, evs)
+        if ty == "persist" and not declined:
+            return self._persist_split(unit, hp0, hp1, evs, st)
         # faults7 #37 (Londriel b1i_s3 #138: "AFTER YOUR damage_absorb ANSWER: M4 hp 8 -> 7 (lost 1)", the 1 from E8's
         # next attack): an absorb too, and a swift reaction whose hit was already rolled (its stakes carry the damage;
         # a swift at the declaration comes before the roll, whose line would read as a later hit)
@@ -15559,6 +16150,14 @@ class Core:
             return ""
         card = str((self.units_now.get(unit) or {}).get("card") or self._react_card or "").lower()
         shared = bool(card) and sum(1 for x in self.units_now.values() if str(x.get("card") or "").lower() == card) > 1
+        # S350 (step 13 M36, 021 p2: "M4 hp 15 -> 14 (the answered hit: 1; then, in these events: 1 to Trial of
+        # Stone's attack by E3)"): the answered hit itself when its damage arrives as a "[damage]" line (a spell's
+        # attack, Death Throes, Unmake), never counted as a later event (_answered_damage_line)
+        ans_at = (
+            self._answered_damage_line(evs, unit, card, st.get("damage"))
+            if declined or ty == "swift_reaction"
+            else None
+        )
         later = []
         for n, e in enumerate(evs):
             line = str(e)
@@ -15571,6 +16170,11 @@ class Core:
                 ma = self.AFTER_CUT.search(line[m.end() :])
                 if ma:
                     dealt, cut = int(ma.group(1)), ma.group(2)
+                sf = self._suffered_after(evs, n, unit)
+                if sf is not None:
+                    # S350 (step 13 M36, 021 p1: "3 from a later attack (a hit)" under Resistance 1, 2 dealt): the game
+                    # side's own figure of what landed (bridge.lua's "suffered N from the attack" line)
+                    dealt, cut = sf, "its reductions" if sf < rolled else "its extras"
                 if dealt <= 0:
                     continue
                 # faults7 #29 (Griza n6p_s9 #103: a later hit on M8, another Brighthold Custodian, said as M7's): the
@@ -15601,18 +16205,18 @@ class Core:
                 )
                 continue
             md = self.DAMAGE_LINE.match(line)
-            if md and md.group(1) == unit:
+            if md and md.group(1) == unit and n != ans_at:
                 later.append(f"{md.group(2)} to {md.group(3)}")
         last_attack = max((i for i, t in enumerate(later) if " from a later attack" in t), default=None)
         if last_attack is not None and self._reaction_pending_on(d_now, unit):
             # faults8 F25 (b7p_s2 CMD 100: "4 from a later attack (a hit)" whose own distract prompt was open below):
             # the last attack on the unit is the one the open reaction prompt is about; its damage has not landed
             later.pop(last_attack)
-        if not later:
-            return ""
         ar = (st or {}).get("after_reaction") if isinstance((st or {}).get("after_reaction"), dict) else {}
         cg = ar.get("damage")
         dmg = (st or {}).get("damage")
+        if not later:
+            return ""
         if declined:
             # F (Griza n5p_s1 L119): Distract declined: the hit was not distracted; its damage is the stakes'
             first = f"the answered hit: {_num(dmg)}" if _number(dmg) else "the answered hit"
@@ -15686,6 +16290,86 @@ class Core:
         if later:
             return f"{first}; then, in these events: " + "; ".join(later)
         return f"{first}; the defeat came after it, in the events below"
+
+    def _answered_damage_line(self, evs: list, unit: str, card: str, dmg) -> int | None:
+        """S350 (step 13 M36): the index in `evs` of the answered hit's own "[damage] <unit> ... lost N health to ..."
+        line, or None. The answered hit lands first after the answer: it is the unit's first damage line when no attack
+        roll line on its card, no "suffered ... from the attack" line on it (the answered hit was an attack, which
+        writes no "lost" line) and no new cast line comes before it, and its amount is at most the stakes' damage
+        (that figure is before the unit's reductions). Any of those first: None (that line is a later event)."""
+        if not _number(dmg):
+            return None
+        for n, e in enumerate(evs or []):
+            line = WALK_MARK.sub("", str(e))
+            m = self.ATTACK_LINE.search(line)
+            if (m and card and m.group(1).strip().lower() == card) or (
+                (ms := self.SUFFERED_LINE.match(line)) and ms.group(1) == unit
+            ):
+                return None
+            if CAST_DONE.match(line):
+                return None
+            md = self.DAMAGE_LINE.match(line)
+            if md and md.group(1) == unit:
+                return n if int(md.group(2)) <= dmg else None
+        return None
+
+    SUFFERED_LINE = re.compile(r"^\[damage\] ([ME]\d+) \([^()]*\) suffered (\d+) from the attack \(rolled (\d+)")
+
+    def _suffered_after(self, evs: list, n: int, unit: str) -> int | None:
+        """S350 (step 13 M35 / M36): the damage that landed from the attack whose roll line is evs[n] on `unit`, by the
+        game side's own line (bridge.lua AB.attack_damage_note: "[damage] M4 (<card>) suffered 2 from the attack
+        (rolled 3"), written only when it differs from the roll; None when no such line follows before the next
+        attack's roll line."""
+        for e in evs[n + 1 :]:
+            line = str(e)
+            if self.ATTACK_LINE.search(line):
+                return None
+            ms = self.SUFFERED_LINE.match(line)
+            if ms and ms.group(1) == unit:
+                return int(ms.group(2))
+        return None
+
+    def _persist_split(self, unit: str, hp0, hp1, evs: list | None, st: dict | None = None) -> str:
+        """S350 (step 13 M36 / C23, 023 p2: "AFTER YOUR persist ANSWER: M5 hp 1 -> defeated" folded the later attack
+        that defeated it): a unit that persisted survives on 1; a later attack or damage line on it in these events is
+        said apart. "" when the unit is still on the board or nothing later is found."""
+        if hp1 is not None or not evs:
+            return ""
+        card = str((self.units_now.get(unit) or {}).get("card") or self._react_card or "").lower()
+        # review (S350 fix round): an attack line names its target by card only: with another unit of that card it is
+        # not claimed for this one (as the distract and retaliation splits)
+        shared = any(
+            uid != unit and str(x.get("card") or "").lower() == card for uid, x in (self.units_now or {}).items()
+        )
+        # (the lethal hit's roll line came before the prompt; the Persist line, when these events hold it, before the
+        # later ones)
+        at = next((i for i, e in enumerate(evs) if re.search(r"\buses Persist\b", str(e))), -1)
+        # review (S350 fix round): the persisted hit's own "[damage] ... lost N" line (written where it lands, M55)
+        # is the answered hit, never a later event
+        hp_left = 1 if _number(hp0) else None
+        cap = (st or {}).get("damage") if _number((st or {}).get("damage")) else (hp0 - hp_left if hp_left else None)
+        ans = self._answered_damage_line(evs[at + 1 :], unit, card, cap)
+        ans = ans + at + 1 if ans is not None else None
+        later: list = []
+        for n, e in enumerate(evs):
+            line = str(e)
+            if n <= at or n == ans:
+                continue
+            m = self.ATTACK_LINE.search(line)
+            if m and card and m.group(1).strip().lower() == card and not shared:
+                dealt = self._suffered_after(evs, n, unit)
+                dealt = int(m.group(2)) if dealt is None else dealt
+                if dealt > 0:
+                    mr = self.ROLL_RESULT.search(line)
+                    res = self.RESULT_WORDS.get(mr.group(1)) if mr else None
+                    later.append(f"{dealt} from a later attack" + (f" ({res})" if res else ""))
+                continue
+            md = self.DAMAGE_LINE.match(line)
+            if md and md.group(1) == unit:
+                later.append(f"{md.group(2)} to {md.group(3)}")
+        if not later:
+            return ""
+        return "it survived on 1 (Persist); then, in these events: " + "; ".join(later)
 
     # faults8 F25: the reaction prompts raised on an attack before its damage lands; a swift reaction only at that
     # attack's own pre-damage windows (lua AB.prompt_stakes: `window`, and `attacker` for an attack's damage)
@@ -15973,7 +16657,8 @@ class Core:
         if stop and not getattr(self, "end_all_help_said", False):
             # S292 (H1): the 'end all' forms and stops, moved out of the handbook: with its first stop
             self.end_all_help_said = True
-            stop += "\n'END ALL' (once a game): " + HELP_END_ALL
+            # S350 (step 13 M59, 001 p2: "(once a game)" read as a once-a-game command): it is the help that is once
+            stop += "\n'END ALL' (this help is shown once a game): " + HELP_END_ALL
         if self._end_all_paused:
             # it goes on at this seat's next decision of the same round (wait_for_turn)
             self.end_all_round, self.end_all_force = round0, force
@@ -16210,6 +16895,25 @@ class Core:
         m = re.search(r"\b([ME]\d+)\b", str(o.get("label") or ""))
         return m.group(1) if m else None
 
+    @staticmethod
+    def _start_cost(o) -> str | None:
+        """S350 (step 13 M18): what activating the unit of an action_select_unit row costs at its start, from the
+        row's own facts (agent_view.lua: the text's "activating it mills your top N (Mind Drain ...)", the
+        `on_activation` damage of Hazardous / Decaying / Noxious Fumes); a heal alone costs nothing. None: no cost."""
+        if not isinstance(o, dict):
+            return None
+        parts = []
+        mm = re.search(r"activating it mills your top \d+ \([^)]*\)", str(o.get("text") or ""))
+        if mm:
+            parts.append(mm.group(0))
+        oa = str(o.get("on_activation") or "")
+        mh = re.search(r"\(hp (\d+) -> (DEFEATED|\d+)", oa)
+        # (review fix round) a damage netted out by a heal ("Decaying 2, Regeneration +3 (hp 7 -> 8)") is left out on
+        # purpose: the unit ends with more health than it starts, nothing is lost by activating it
+        if mh and (mh.group(2) == "DEFEATED" or int(mh.group(2)) < int(mh.group(1))):
+            parts.append(oa)
+        return "; ".join(parts) or None
+
     def _end_all_run(self, d: dict, log: list, force: bool, end_this: bool = False) -> tuple[dict, str | None]:
         n = 0
         held = self.end_all_except
@@ -16278,9 +16982,11 @@ class Core:
                     # (live_setup_g1, fault 4d) a unit the unit choice's only answer activated during this run: its
                     # end is said apart (it was never the agent's pick)
                     lab = self._auto_label or self._auto_activated
+                    cost = getattr(self, "_auto_cost", None)
                     log.append(
-                        f"end all{'!' if force else ''}: {lab} was activated for you (the unit choice had one answer); "
-                        "its activation is ended too, unused"
+                        f"end all{'!' if force else ''}: {lab} was activated for you (the unit choice had one answer"
+                        + (f"; its activation start: {cost}" if cost else "")
+                        + "); its activation is ended too, unused"
                     )
                     self._auto_activated = None
                 self._ended.append(str(d.get("unit")))
@@ -16291,7 +16997,19 @@ class Core:
                         f"STOPPED in 'end all except {', '.join(sorted(held))}': only those units are left this round "
                         "(every other one ended)"
                     )
-                code, value = (free[0]["code"] if free else None), None
+                # S350 (step 13 M18, 003 p2: 'end all!' activated M6 under Mind Drain and milled 2 cards, with no
+                # word): the activation order stays (Overwatch / Persist units keep theirs); before activating a unit
+                # whose activation start costs something a plain 'end all' stops, 'end all!' says it in the log
+                pick = (free or [None])[0]
+                cost = self._start_cost(pick) if pick else None
+                if cost and not force:
+                    return d, (
+                        f"STOPPED in 'end all' before activating {self._unit_of(pick) or pick.get('label')}: {cost}. "
+                        "Play it, or 'end all!' activates and ends it anyway"
+                    )
+                if cost:
+                    log.append(f"end all!: activating {self._unit_of(pick) or pick.get('label')}: {cost}")
+                code, value = (pick["code"] if pick else None), None
                 if code is None:
                     break
             elif self._answers(d):
@@ -16423,16 +17141,33 @@ class Core:
             s = plan[k].strip()
             mc = CAST_STEP.match(s)
             if hand is not None and mc and mc.group(1).lower() == "cast" and not s.endswith("!"):
-                name = mc.group(2).strip().lower()
+                # S350 (step 13 M30, 000 p2: 'cast Jonrus Mastercraft' refused beside "Jonru's Mastercraft" in the
+                # hand): apostrophes optional, as the 'rules' lookup reads a name
+                name = _seeker_norm(mc.group(2))
                 names = [str(c.get("card")) for c in hand]
-                if not any(n.lower() == name or n.lower().startswith(name) for n in names):
+                if not any(_seeker_norm(n) == name or _seeker_norm(n).startswith(name) for n in names):
                     return (
                         f"step {k + 1} {plan[k]!r}: {mc.group(2).strip()} is not in your hand (HAND: "
                         + (", ".join(names) or "empty")
                         + ")"
                     )
             k += 1
-        s = plan[i + 1].strip() if i + 1 < len(plan) and isinstance(plan[i + 1], str) else ""
+        # S350 (step 13 M17, 020 p1: 'activate M4', 'decline', 'charge E7' activated M4, then the charge was refused):
+        # the activation-start answers ('decline' at soul_tethering, a pick, a number) come before the first action
+        # step; that step is the one checked
+        j = i + 1
+        while j < len(plan) and isinstance(plan[j], str) and not PRE_ACT_STEP.match(plan[j].strip()):
+            j += 1
+        s = plan[j].strip() if j < len(plan) and isinstance(plan[j], str) else ""
+        if any(
+            isinstance(x, str) and not re.match(r"^\s*(?:decline|pass|no|skip|do not\b.*|\d+)\s*!?\s*$", x, re.I)
+            for x in plan[i + 1 : j]
+        ):
+            # review fix round (finding 13): a pick at the activation's start (Soul Tethering's ability, a
+            # Necrophage banish) may give the unit the very ability its first action needs: the reach check, made
+            # as if the unit were activated now, cannot know it, so nothing is judged before 'activate'
+            return None
+        i = j - 1  # (the step numbers below name that step)
         sm = None if stale else self._pre_spirit_master(s, i, uid)
         if sm:
             return sm

@@ -161,7 +161,7 @@ describe("S353 M: the main menu's Deck Analyser card", function()
             end
         end
         assert.is_truthy(home:find('onClick="onLandingAnalyser"', 1, true))
-        assert.is_truthy(home:find('text="DECK ANALYSER"', 1, true))
+        assert.is_truthy(home:find('text="DECK WORKSHOP"', 1, true))
         assert.are.equal("function", type(_G.onLandingAnalyser))
     end)
 
@@ -479,9 +479,13 @@ describe("S353 S: the analyser screen", function()
         assert.are.equal("Malediction Stats\nno list yet", writes["engineAnalyserIconLabel_Mine_2.text"])
         assert.are.equal(DecksUI.COLOR.dim, writes["engineAnalyserIconGlyph_Mine_2.color"])
         assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconRing_Mine_1.color"])
-        assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconGlyph_Mine_1.color"])
+        -- AMENDED S383 (owner, 2026-12-28): Official and Custom show pictures (the Malediction mark, the Seeker
+        -- panel's spun logo), not glyphs; the label still carries the gold / muted state
+        assert.are.equal("true", writes["engineAnalyserIconImg_Mine_1.active"])
+        assert.are.equal(DecksUI.ART.logo.image, writes["engineAnalyserIconImg_Mine_1.image"])
         assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconLabel_Mine_1.color"])
-        assert.are.equal(DecksUI.COLOR.muted, writes["engineAnalyserIconGlyph_Mine_3.color"])
+        assert.are.equal(DecksUI.COLOR.muted, writes["engineAnalyserIconLabel_Mine_3.color"])
+        assert.are.equal("engineSeekerPanelArt", writes["engineAnalyserIconImg_Mine_3.image"])
         assert.is_false(A.click_icon("mine", 2, "Red"))
         assert.are.equal("official", A.choice_of("mine").kind)
         -- the counter: Built counter greyed and inert, Malediction Stats picked, Official available
@@ -688,19 +692,23 @@ end)
 -- =========================================================================
 
 describe("S353 E: the enlarged card", function()
-    it("E1. hot seat: the shared panel over the middle column; leaving hides it", function()
+    -- AMENDED S381 (owner, 2026-12-28): beside the hovered card on its column's half (was: over the middle column)
+    it("E1. hot seat: the shared panel beside the card, on its half; leaving hides it", function()
         A.open("Red")
         _G.onAnalyserCardHover_Mine({ color = "Red" }, nil, "engineAnalyserCard_Mine_3")
+        -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
+        _G.onAnalyserCardClick_Mine({ color = "Red" }, "-1", "engineAnalyserCard_Mine_3")
         local e = DeckBuild.lists_for("sigrith").official.entries[3]
         assert.are.equal("true", writes["engineAnalyserBig_All.active"])
         assert.are.equal(e.face.url, writes["engineAnalyserBigImg_All.image"])
         assert.are.equal(tostring(e.face.cols * DecksUI.BIG_W), writes["engineAnalyserBigImg_All.width"])
         local x = tonumber(writes["engineAnalyserBig_All.offsetXY"]:match("^(%-?%d+)"))
-        assert.is_true(x >= A.COL_X.mid and x + DecksUI.BIG_W <= A.COL_X.mid + A.COL_W.mid)
+        assert.is_true(x >= 0 and x + DecksUI.BIG_W + 6 <= A.PANEL_W / 2)
         _G.onAnalyserCardHoverEnd_Mine({ color = "Red" }, nil, "engineAnalyserCard_Mine_3")
         assert.are.equal("false", writes["engineAnalyserBig_All.active"])
         -- the counter's wall too
         _G.onAnalyserCardHover_Counter({ color = "Blue" }, nil, "engineAnalyserCard_Counter_1")
+        _G.onAnalyserCardClick_Counter({ color = "Blue" }, "-1", "engineAnalyserCard_Counter_1")
         local cv = DeckBuild.lists_for("thundersteps").community[1]
         assert.are.equal(cv.entries[1].face.url, writes["engineAnalyserBigImg_All.image"])
         assert.are.equal("true", writes["engineAnalyserBig_All.active"])
@@ -710,6 +718,8 @@ describe("S353 E: the enlarged card", function()
         State.hot_seat = false
         A.open("Red")
         _G.onAnalyserCardHover_Mine({ color = "Blue" }, nil, "engineAnalyserCard_Mine_1")
+        -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
+        _G.onAnalyserCardClick_Mine({ color = "Blue" }, "-1", "engineAnalyserCard_Mine_1")
         assert.are.equal("true", writes["engineAnalyserBig_Blue.active"])
         assert.is_nil(writes["engineAnalyserBig_Red.active"])
         assert.is_nil(writes["engineAnalyserBig_All.active"])

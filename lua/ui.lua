@@ -1206,14 +1206,14 @@ local ENGINE_XML = [[
                 rectAlignment="UpperCenter" offsetXY="0 -22" preserveAspect="true" raycastTarget="false" />
             <Panel rectAlignment="LowerCenter" width="254" height="104" offsetXY="0 4" color="#141012E6"
                 raycastTarget="false">
-                <Text text="DECK ANALYSER" color="#F0C85A" fontStyle="Bold" fontSize="24"
+                <Text text="DECK WORKSHOP" color="#F0C85A" fontStyle="Bold" fontSize="24"
                     rectAlignment="UpperCenter" offsetXY="0 -14" height="36" alignment="MiddleCenter" />
-                <Text text="Your deck, a counter deck, and Claude's view" color="#E8E0D0" fontSize="14"
+                <Text text="Build, Analyse, Battle-test Decks vs AI" color="#E8E0D0" fontSize="13"
                     rectAlignment="LowerCenter" offsetXY="0 10" width="240" height="44" alignment="MiddleCenter"
                     horizontalOverflow="Wrap" />
             </Panel>
             <Button id="engineLandingAnalyserBtn" onClick="onLandingAnalyser"
-                tooltip="Look at a deck beside a counter deck (pairs the Claude desktop app first)"
+                tooltip="Build a deck, see it beside a counter deck, and test it (pairs the Claude desktop app first)"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
     </Panel>

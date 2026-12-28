@@ -218,6 +218,10 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
 ## Sight
 - Units, yours too, block paths and line of sight (not line of effect): a unit behind them
   has no path until they move, nor a shot (`CLOSED IN` names such units).
+- Obscuring terrain (Deathshroud Mire): "Only units on this terrain can trace line of sight through it." A shot or a
+  charge needs line of sight, so from outside a Mire neither crosses it: a unit inside or behind one is usually out
+  of both (FAQ: a charge onto it only with line of sight). Line of effect still passes; the relic Veilpiercer ignores
+  it for ranged attacks.
 
 ## Skills that change the target choice (`rules <skill>` has the text)
 - Protection N: N times per activation (anyone's) the unit may absorb one damage instance dealt to a nearby ally,

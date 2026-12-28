@@ -133,6 +133,10 @@ class TestD3RoutedToward(unittest.TestCase):
         c, ad = core_at(menu(1, opts=opts), toward={"x": 3.0, "z": 3.0, "moved": 5, "closer": False})
         out = c.act(["move toward husk_2"])
         self.assertIn(("toward", {"unit": "M1", "target": "husk_2", "max": None, "all": False}), ad.queries)
+        # S350 (step 13 M16): a landing no nearer the goal stops before it is sent; '!' sends it with the note
+        self.assertEqual(ad.answers, [])
+        self.assertIn("it ends no nearer husk_2", out)
+        out = c.act(["move toward husk_2!"])
         self.assertEqual(ad.answers[0][2], {"action": "move", "destination": [3.0, 1.1, 3.0]})
         self.assertIn("NO CLOSER", out)
 

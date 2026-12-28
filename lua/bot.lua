@@ -39236,7 +39236,8 @@ do
         _say(
             "[Bot] Clash vs Bot ("
                 .. Bot.level_word("player2")
-                .. "): you play Red, the bot plays Blue. Pick Red's seeker and press START GAME"
+                .. "): you play Red, the bot plays Blue. Pick Red's seeker and press "
+                .. ((Setup and Setup.seeker_confirm_label and Setup.seeker_confirm_label()) or "START GAME")
                 .. " (Blue's seeker is picked for the bot unless you choose one).",
             { r = 0.6, g = 0.85, b = 1 }
         )

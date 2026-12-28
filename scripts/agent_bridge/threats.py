@@ -1199,7 +1199,22 @@ def judge(s: dict, row: dict, view: dict, sr: dict, key: str) -> dict:
     if re.search(r"\bback to the attacker\b", text):
         return {"now": None, "why": "only if this unit attacks"}
     if re.search(r"\bengaged with one of those allies\b", text):
-        return {"now": None, "why": "when its spell heals a unit engaged with this one"}
+        # S350 (step 13 M1, C1: Somber Surrender + Essence Burst on an engaged unit was never counted): Essence Burst
+        # ("Whenever one or more allies you own recover health from a spell you play, deal damage equal to that
+        # spell's cost to one enemy engaged with one of those allies") reaches this unit through a WOUNDED unit of
+        # theirs engaged with it (a unit at full health recovers nothing); none such: not now
+        eng = {str(x) for x in row.get("engaged_with") or []}
+        hurt = [
+            str(u.get("id"))
+            for u in _enemy_rows(view)
+            if str(u.get("id")) in eng
+            and isinstance(u.get("hp"), int | float)
+            and isinstance(u.get("max_hp"), int | float)
+            and u["hp"] < u["max_hp"]
+        ]
+        if not hurt:
+            return {"now": False, "why": "no wounded unit of theirs is engaged with it (its heal must heal one)"}
+        return {"now": True, "why": f"a healing spell of theirs on {', '.join(hurt)} (wounded, engaged with it)"}
     m = _POSITION.search(text)
     if m:
         return {"now": None, "why": f"if: {m.group(0)}" + (f"; {unsure}" if unsure else "")}
@@ -1214,7 +1229,7 @@ def amp_now(sr: dict) -> int:
     return max([a.get("bonus") or 0 for a in sr["amp"] if a["kind"] == "table" and not a.get("exhausted")] + [0])
 
 
-def bound(s: dict, sr: dict, deck: dict | None):
+def bound(s: dict, sr: dict, deck: dict | None, view: dict | None = None):
     """(at most, the rule) for a varying amount, from its printed words and public facts; None when no bound is known.
     X damage paid in echo: the enemy's echo (+2 at 6 or more, Liastrum Decimation's words); the cost of a card from its
     deck: the dearest card on its known list; that spell's cost: its dearest healing spell."""
@@ -1223,17 +1238,47 @@ def bound(s: dict, sr: dict, deck: dict | None):
     if re.search(r"\bDeal X damage\b", text) and echo is not None:
         m = re.search(r"If X is (\d+) or greater, deal X\+(\d+)", text)
         e = int(echo)
-        return (e + int(m.group(2)) if m and e >= int(m.group(1)) else e), "X is the echo it pays"
+
+        def dealt(x: int) -> int:
+            return x + int(m.group(2)) if m and x >= int(m.group(1)) else x
+
+        rule = "X is the echo it pays"
+        # S350 (step 13 M1 / A15, 004 p1: X = 7 cost 11 beside Disruptor 4): the seat's Disruptor raises the price of
+        # a cast in its bearer's activation or an enemy's within 3" of it; the most stays the echo (a caster farther
+        # off pays none), the figure under it is said
+        dis = [
+            (lv, str(u.get("id")))
+            for u in (view or {}).get("units") or []
+            if isinstance(u, dict) and u.get("mine") and (lv := _skill_level(u, "Disruptor"))
+        ]
+        if dis:
+            lv, uid = max(dis)
+            rule += (
+                f'; a caster within 3" of {uid} pays Disruptor {lv} more: X up to {max(0, e - lv)} there '
+                f"({dealt(max(0, e - lv))} damage)"
+            )
+        return dealt(e), rule
     if re.search(r"equal to the cost of the banished card", text) and sr.get("known"):
         costs = [_cost(c["card"]) for c in (deck or {}).get("cards") or [] if isinstance(c, dict)]
         costs = [c for c in costs if isinstance(c, int)]
         if costs:
             return max(costs), "the cost of a card from its deck"
     if re.search(r"equal to that spell's cost", text):
-        heals = [x.get("cost") for x in sr["classes"]["heal"] if x["kind"] == "deck" and x.get("spell")]
-        heals = [c for c in heals if isinstance(c, int)]
+        # S350 (step 13 M1): only a healing spell it can play from a pile you see (its discard or yours, through a
+        # reuse effect, within its echo): a copy merely on its list gives no figure (owner question P1, open)
+        echo = sr.get("echo")
+        heals = [
+            (x.get("printed"), x["card"])
+            for x in sr["classes"]["heal"]
+            if x["kind"] == "deck"
+            and x.get("spell")
+            and (x.get("discard") or x.get("yours"))
+            and isinstance(x.get("printed"), int)
+            and (echo is None or not isinstance(x.get("reuse_cost"), int) or x["reuse_cost"] <= echo)
+        ]
         if heals:
-            return max(heals), "the cost of its healing spell"
+            c, card = max(heals)
+            return c, f"the cost of {card}, a healing spell it can play from a discard"
     return None
 
 
@@ -1286,7 +1331,7 @@ def unit_facts(uid: str, deck: dict | None, view: dict | None) -> dict | None:
                 res = hard_reduction(s, d)
                 sh = reduction(s, d) - res
                 if amt is None:
-                    b = bound(s, sr, deck)
+                    b = bound(s, sr, deck, view)
                     s["bound"] = b
                     if b and isinstance(hp, int | float) and b[0] + (amp if s.get("spell") else 0) - res >= hp:
                         f["lethal"].append(s)

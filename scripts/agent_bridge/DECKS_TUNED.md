@@ -149,8 +149,9 @@ Combos (AP / echo costs in brackets):
 - For Hate's Sake (3): an ally attacks; after an opponent's channel this activation it is Quicken and may attack or charge the active enemy. Hunter's Scenthound (Spotter): allies charge and shoot through units at enemies within 6" of it; the Scenthound needs line of effect to that enemy, and husks and walls still block.
 
 Signature combos (suggestions: how to carry them out; never a reason to pass up a better play):
-- Rushdown chains fights: Nimble covers a charge's move, so in a later activation Nar'Tak can Rushdown a second enemy within 16" (20" after Ritual of the Bloodfruit) while still engaged with the first, taking no free hit; a hit unlocks the follow-up attack. Warana counts only when cast before the charge. How: end her charge where a second enemy stays within 16", so her next activation is again two strong hits (about 16 damage); when no such spot is safe, a single charge is still her best attack.
+- Rushdown chains fights: Nimble covers a charge's move, so in a later activation Nar'Tak can Rushdown a second enemy within 16" (20" after Ritual of the Bloodfruit) while still engaged with the first, taking no free hit; a hit unlocks the follow-up attack. Warana counts only when cast before the charge. How: end her charge where a second enemy stays within 16" and in sight, so her next activation is again two strong hits (about 16 damage); where a spell Seeker's units can hit her, a hit also lifts its Liastrum Discharge to 4; when no such spot is safe, a single charge is still her best attack.
 - Not possible: charging the enemy she is engaged with; a move and then a charge in one activation (no card in her deck gives extra AP or a free move). The exception is the relic Boots of Celerity (Dash 1: "During this unit's activation, it may perform a free move."): carrying it, she can make that free move and still charge with her 2 AP.
+- Line of sight: a charge needs line of sight to its target, and a Deathshroud Mire is Obscuring ("Only units on this terrain can trace line of sight through it."), so from outside one an enemy behind or inside it is usually out of her charge.
 
 ## sigrith
 

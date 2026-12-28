@@ -2557,30 +2557,83 @@ do
     -- (a missing bridge answers at once, with status 0, so it never shows it).
     AL.PERMISSION_HINT = "Open Permissions (bottom left) and click Allow for This Mod"
     AL.PERMISSION_HINT_S = 3
+    -- S383 (owner, 2026-12-28): the same request also puts up the deck import's style of wait card over the pairing
+    -- panel (enginePairWait, AL._show_pair_wait); with still no answer after PAIR_TIMEOUT_S (the Decks screen's
+    -- FETCH_TIMEOUT_S) the card goes and the panel's line says so. The request itself keeps waiting: a /pair's
+    -- code may already be in use at the bridge, so its late answer still pairs.
+    AL.PAIR_TIMEOUT_S = 20
+    AL.PAIR_TIMEOUT_LINE = "No answer: check Permissions (bottom left) and the connector"
+    ---The pairing request (its watch id) whose wait card is up, or nil.
+    AL._pair_wait = nil
 
-    ---Watch one pairing request for its reply.
+    ---Watch one pairing request for its reply. `kind` "pair" for a /pair (its timeout lets Pair be pressed again).
     ---@return fun() answered Call it when the reply (any reply) has come.
-    function AL._watch_reply()
+    function AL._watch_reply(kind)
         local id = (AL._watch_id or 0) + 1
         AL._watch_id = id
         AL._watch_open = true
+        AL._watch_kind = kind
         local chain = AL._later("permission_hint", AL.PERMISSION_HINT_S, function()
             AL._permission_hint_check(id)
         end)
+        local tchain = AL._later("pair_timeout", AL.PAIR_TIMEOUT_S, function()
+            AL._pair_timeout_check(id)
+        end)
         return function()
-            -- the reply came: the timer has nothing left to say
+            -- the reply came: the timers have nothing left to say
             if chain and chain.live then
                 AL._chain_end(chain)
+            end
+            if tchain and tchain.live then
+                AL._chain_end(tchain)
+            end
+            -- (S383) this request's card goes; a newer request's card stays
+            if AL._pair_wait == id then
+                AL._end_pair_wait()
+            end
+            if AL._pair_held == id then
+                AL._pair_held = nil
             end
             if AL._watch_id ~= id then
                 return
             end
             AL._watch_open = false
-            if AL.reason == AL.PERMISSION_HINT then
+            if AL.reason == AL.PERMISSION_HINT or AL.reason == AL.PAIR_TIMEOUT_LINE then
                 AL.reason = nil
                 AL._paint_panel()
             end
         end
+    end
+
+    ---S383: the watch's second timer: request `id` still unanswered after PAIR_TIMEOUT_S takes its card down and
+    ---the panel says it had no answer.
+    ---@param id integer
+    ---@return boolean said
+    function AL._pair_timeout_check(id)
+        if AL._watch_id ~= id or not AL._watch_open then
+            return false
+        end
+        if AL.state ~= "unpaired" and AL.state ~= "pairing" then
+            return false
+        end
+        if AL._pair_wait == id then
+            AL._end_pair_wait()
+        end
+        -- (second review, C) the code the player typed stays in its field
+        AL._restore_code()
+        -- (second review, C) a /pair held past its timeout: Pair may be pressed again (which supersedes it: a new
+        -- link generation drops its answer, as Cancel does); until then its answer, if it comes, still pairs
+        if AL._watch_kind == "pair" and AL.state == "pairing" then
+            AL.state = "unpaired"
+            AL._pair_held = id
+        end
+        -- never over a line that says something else (why the panel opened, a wrong code), as the hint
+        if AL.reason ~= nil and AL.reason ~= "pairing..." and AL.reason ~= AL.PERMISSION_HINT then
+            return false
+        end
+        AL.reason = AL.PAIR_TIMEOUT_LINE
+        AL._paint_panel()
+        return true
     end
 
     ---The watch's timer: show the hint when request `id` is still unanswered.
@@ -2593,6 +2646,8 @@ do
         if AL.state ~= "unpaired" and AL.state ~= "pairing" then
             return false
         end
+        -- (S383) the wait card, whatever the line says: the panel steps aside for it
+        AL._show_pair_wait(id)
         -- never over a line that says something else (why the panel opened, a wrong code)
         if AL.reason ~= nil and AL.reason ~= "pairing..." then
             return false
@@ -2621,8 +2676,9 @@ do
         token = nil
         AL.state = "pairing"
         AL.reason = "pairing..."
+        AL._pair_held = nil
         AL._paint_panel()
-        local answered = AL._watch_reply()
+        local answered = AL._watch_reply("pair")
         AL._request("/pair", { code = c, protocol = AL.PROTOCOL }, function(status, r)
             answered()
             if status == 200 and type(r) == "table" and type(r.token) == "string" and #r.token >= 16 then
@@ -2692,10 +2748,10 @@ do
         AL._landing_hidden = false
         local refusal = AL._start_refusal()
         if refusal then
-            AL._say("[Agent] another game was started from the menu meanwhile: the Deck Analyser was not opened.")
+            AL._say("[Agent] another game was started from the menu meanwhile: the Deck Workshop was not opened.")
             return
         end
-        AL._say("[Agent] paired: the Deck Analyser opens.")
+        AL._say("[Agent] paired: the Deck Workshop opens.")
         local A = rawget(_G, "AnalyserUI")
         if A and A.open then
             pcall(A.open, AL.player_color)
@@ -2743,8 +2799,10 @@ do
                 AL.disarm()
                 return
             end
+            local press = (Setup and Setup.seeker_confirm_label) and Setup.seeker_confirm_label() or "START GAME"
             AL._say(
-                "[Agent] paired: the agent plays Blue, you play Red. Pick Red's seeker and press START GAME"
+                "[Agent] paired: the agent plays Blue, you play Red. Pick Red's seeker and press "
+                    .. press
                     .. " (Blue's seeker is picked for the agent unless you choose one)."
             )
         else
@@ -2954,6 +3012,19 @@ do
     ---@param seeker_key string|nil
     ---@param deck table|nil
     ---@return boolean kept
+    ---S384: a style key as players read it (the Decks screen's labels; "official" is the agent's Base style, not the
+    ---game authors' deck). An unknown key is shown as it is, cut short.
+    ---@param key any
+    ---@return string
+    function AL.style_label(key)
+        local D = rawget(_G, "DecksUI")
+        local icon = type(D) == "table" and D.ICONS and D.ICONS["style_" .. tostring(key)] or nil
+        if icon and icon.line1 then
+            return icon.line1
+        end
+        return tostring(key or ""):sub(1, 20)
+    end
+
     function AL.send_setup(style, seeker_key, deck)
         if AL.state == "off" or type(AL.game_id) ~= "string" then
             return false
@@ -3044,9 +3115,9 @@ do
                 if status == 400 then
                     AL._say(
                         "[Agent] The connector does not know the opponent style "
-                            .. body.style:sub(1, 20)
+                            .. AL.style_label(body.style)
                             .. ": the agent plays the "
-                            .. r.style:sub(1, 20)
+                            .. AL.style_label(r.style)
                             .. " style."
                     )
                 elseif AL.setup_state == "failed" then
@@ -3203,6 +3274,11 @@ do
         AL._sink_installed = false
         local reason = AL.reason
         local had = AL.painted
+        -- (S383) a pairing wait card goes with the link
+        if AL._clear_pair_wait then
+            AL._clear_pair_wait()
+        end
+        AL._pair_held = nil
         AL._reset_fields()
         AL.reason = reason
         AL._hide_popup()
@@ -3920,6 +3996,8 @@ do
     ---@param purpose string
     ---@param color string|nil the clicking colour (the menu)
     function AL.open_panel(purpose, color)
+        -- (S383) a wait card of an earlier request goes; the new request has its own
+        AL._clear_pair_wait()
         if AL.menu_purpose(purpose) then
             -- fix round M4: a link left from an earlier game (or a start still pairing) never blocks a new start
             if AL.state ~= "off" then
@@ -3962,12 +4040,26 @@ do
         AL._pair_request()
     end
 
+    ---S383: the pairing panel's title: the Deck Workshop's pairing (purpose "analysis") or a Hard game's (the XML's).
+    ---@return string
+    function AL.panel_title()
+        if AL.purpose == "analysis" then
+            return "Deck Workshop: pair with Claude"
+        end
+        return "Hard: Claude plays Blue"
+    end
+
     function AL._paint_panel()
         if not AL.panel_open then
             return
         end
-        set_attr("engineAgentPanelText", "text", AL.PANEL_LINE)
-        set_attr("engineAgentPanelReason", "text", AL.reason or "")
+        -- (S383) the Deck Workshop's pairing is not a Hard game: the title says which it is
+        set_attr("engineAgentPanelTitle", "text", AL.panel_title())
+        -- (second review, C) the no-answer line takes the panel's top line, seen with the help open or closed
+        local timed_out = AL.reason == AL.PAIR_TIMEOUT_LINE
+        set_attr("engineAgentPanelText", "text", timed_out and AL.PAIR_TIMEOUT_LINE or AL.PANEL_LINE)
+        set_attr("engineAgentPanelText", "color", timed_out and "#FFB060" or "#E8E0D0")
+        set_attr("engineAgentPanelReason", "text", (not timed_out and AL.reason) or "")
         set_attr("engineAgentHelp", "active", AL.help_open and "true" or "false")
         set_attr("engineAgentPanel", "height", tostring(AL.PANEL_HEIGHT[AL.help_open and "help" or "closed"]))
         set_attr("engineAgentHelpBtn", "text", AL.help_open and "Hide help" or "Need help?")
@@ -3981,8 +4073,84 @@ do
     end
 
     function AL.close_panel()
+        AL._clear_pair_wait()
         AL.panel_open = false
         set_attr("engineAgentPanel", "active", "false")
+    end
+
+    -- ---------------------------------------------------------------------
+    -- S383 (owner, 2026-12-28): the pairing's wait card, the deck import's (DecksUI.wait_card_xml) over the pairing
+    -- panel while a request is held for Tabletop Simulator's Permissions prompt. Declared by AL.wait_xml, which
+    -- DecksUI.get_xml installs (main.lua installs that document).
+    -- ---------------------------------------------------------------------
+    AL.WAIT_ID = "enginePairWait"
+
+    ---The card's XML (DecksUI's builder), or "" without DecksUI.
+    ---@return string
+    function AL.wait_xml()
+        local D = rawget(_G, "DecksUI")
+        if type(D) ~= "table" or type(D.wait_card_xml) ~= "function" then
+            return ""
+        end
+        local xml = {}
+        D.wait_card_xml(xml, {
+            id = AL.WAIT_ID,
+            title = "Waiting for the connector...",
+            line = AL.PERMISSION_HINT .. ".",
+            note = "Tabletop Simulator asks once before a mod may reach the connector on this computer.",
+            back_text = "Back to pairing",
+            back_handler = "onPairWaitBack",
+        })
+        return table.concat(xml, "\n")
+    end
+
+    ---Show the card for request `id`: the pairing panel steps aside. Only while the panel is open.
+    ---@return boolean shown
+    function AL._show_pair_wait(id)
+        if not AL.panel_open then
+            return false
+        end
+        AL._pair_wait = id
+        set_attr("engineAgentPanel", "active", "false")
+        set_attr(AL.WAIT_ID, "active", "true")
+        return true
+    end
+
+    ---Take the card down (the caller shows or hides the panel). Nothing to do when it is not up.
+    ---@return boolean was_up
+    function AL._clear_pair_wait()
+        if AL._pair_wait == nil then
+            return false
+        end
+        AL._pair_wait = nil
+        set_attr(AL.WAIT_ID, "active", "false")
+        return true
+    end
+
+    ---The card goes and the pairing panel is back (when it is still open), with the typed code in its field.
+    function AL._end_pair_wait()
+        if AL._clear_pair_wait() and AL.panel_open then
+            AL._restore_code()
+            set_attr("engineAgentPanel", "active", "true")
+        end
+    end
+
+    ---(second review, C, found live) The code field shows what was typed again: TTS draws a panel shown again
+    ---with the field's declared text (empty), so the typed code is written back.
+    function AL._restore_code()
+        if AL.panel_open then
+            set_attr("engineAgentCodeInput", "text", AL.typed or "")
+        end
+    end
+
+    ---"Back to pairing": the panel is back at once; the request keeps waiting and may still answer.
+    ---@return boolean back
+    function AL.pair_wait_back()
+        if AL._pair_wait == nil then
+            return false
+        end
+        AL._end_pair_wait()
+        return true
     end
 
     ---The panel's Cancel. At the menu nothing was armed: the link is dropped whatever its state, a /pair in
@@ -3997,7 +4165,9 @@ do
         AL._landing_hidden = false
         if AL.menu_purpose(AL.purpose) then
             AL.disarm()
-        elseif AL.state == "pairing" then
+        elseif AL.state == "pairing" or AL._pair_held ~= nil then
+            -- (second review, C) a /pair held past its timeout is dropped too
+            AL._pair_held = nil
             AL._new_gen()() -- (round 7, K-A) the old generation's chains end (their outcomes run)
             AL.state = "unpaired"
             AL.reason = nil
@@ -4068,6 +4238,13 @@ do
     _G.onAgentCancel = function(player)
         if AL.may_act(player) then
             AL.cancel()
+        end
+    end
+
+    ---S383: the pairing wait card's "Back to pairing" (the agent panels' colour gate).
+    _G.onPairWaitBack = function(player)
+        if AL.may_act(player) then
+            AL.pair_wait_back()
         end
     end
 

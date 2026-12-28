@@ -1264,6 +1264,9 @@ do
             -- S270 (item 11): the trigger of the seat's last reaction prompt the view built (AB.note_reaction): the
             -- mirror builds the options, so the record is the mirror's own
             _react_tc = "mirror",
+            -- S361 (step 13 M34): the seat's last Runefold pick prompt the view built (AB.options), for the Catalyst
+            -- prompt that follows it: the mirror builds both, so the record is the mirror's own
+            _runefold_seen = "mirror",
             -- S270 second fix round: each target's pending damage (source, dealer, attack result: public, the roll is
             -- announced) and the module's hook flag
             _pending_dmg = "public",

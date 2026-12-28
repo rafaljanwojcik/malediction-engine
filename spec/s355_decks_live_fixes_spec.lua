@@ -369,6 +369,8 @@ describe("S355 C: a LOAD waiting on TTS's Permissions prompt", function()
     it("C5. while the card is up the enlarged card is hidden and a hover shows none", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         _G.onDecksCardHover_Blue({ color = "Blue" }, nil, "engineDecksCard_Blue_1")
+        -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
+        _G.onDecksCardClick_Blue({ color = "Blue" }, "-1", "engineDecksCard_Blue_1")
         assert.are.equal("true", writes["engineDecksBig_All.active"])
         DecksUI.choose("red", "custom")
         DecksUI.load_url("red", "Red", "https://malediction.gg/deck/1/tts")

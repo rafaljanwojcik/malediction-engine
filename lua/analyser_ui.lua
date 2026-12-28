@@ -1,5 +1,6 @@
 -- AnalyserUI: the Deck Analyser screen (S353, stage S4 of the Decks screen build; owner's design of 2026-12-27).
 --
+-- (S383, owner 2026-12-28: players see this screen as the "Deck Workshop"; the code keeps its Analyser names.)
 -- Flow: the main menu's "Deck Analyser" card (lua/ui.lua onLandingAnalyser) -> the connector pairing panel
 -- (AgentLink.open_panel("analysis"); paired, AgentLink opens this screen and starts no game; already paired this
 -- session, the panel is skipped) -> this screen. BACK returns to the main menu.
@@ -72,14 +73,13 @@ do
     A.TILE, A.TILE_GAP, A.TILE_Y = 33, 3, 74
     A.TRACK_W = 300
     A.BAR_W, A.BAR_STEP, A.BAR_MAX = 50, 64, 80
-    ---The enlarged card's place: over the middle column.
-    A.BIG_X = 490 + math.floor((520 - 336) / 2)
-    A.BIG_Y = 60 + 120
+    ---S381: the enlarged card goes beside the hovered card on its column's half of the panel (A.big_xy).
 
     -- session memory (never saved: a reload shows the main menu)
     A.is_open = false
     A.sides = {}
     A.big_shown = {}
+    A.zoom = {} -- S386: viewer -> { side, i, big } (DecksUI.zoom_step)
 
     -- =================================================================
     -- Small helpers
@@ -302,6 +302,11 @@ do
             A.COL_H - 2,
             C.half
         )
+        -- S383 (owner, 2026-12-28): a deck column gets the Seeker panel's section background of its side (yours red,
+        -- the counter's blue: DecksUI.section_art_xml); the analysis column keeps its plain one
+        if key == "mine" or key == "counter" then
+            DecksUI.section_art_xml(xml, (key == "mine") and "red" or "blue", A.COL_W[key] - 2, A.COL_H - 2)
+        end
         xml[#xml + 1] = f(
             '<Panel raycastTarget="false" rectAlignment="UpperCenter" width="%d" height="3" color="%s" />',
             A.COL_W[key],
@@ -447,6 +452,7 @@ do
             gap = A.CARD_GAP,
             hover = "onAnalyserCardHover_" .. cap,
             hover_end = "onAnalyserCardHoverEnd_" .. cap,
+            click = "onAnalyserCardClick_" .. cap,
         })
         xml[#xml + 1] = "</Panel>"
         if side == "mine" then
@@ -685,7 +691,7 @@ do
             C.panel
         )
         xml[#xml + 1] = f(
-            '<Text id="engineAnalyserTitle" raycastTarget="false" text="DECK ANALYSER" rectAlignment="UpperCenter"'
+            '<Text id="engineAnalyserTitle" raycastTarget="false" text="DECK WORKSHOP" rectAlignment="UpperCenter"'
                 .. ' offsetXY="0 -12" width="900" height="40" fontSize="26" fontStyle="Bold" color="%s"'
                 .. ' alignment="MiddleCenter" />',
             C.gold
@@ -700,6 +706,16 @@ do
         A._mid_xml(xml)
         A._side_xml(xml, "counter")
         -- the enlarged card, one per viewer (DecksUI's)
+        -- (S386) the lifted card and its magnifier first, so the full-size card draws over them
+        for _, viewer in ipairs({ "Red", "Blue", "All" }) do
+            DecksUI.lift_panel_xml(
+                xml,
+                A.PREFIX,
+                viewer,
+                math.floor(A.CARD_W * DecksUI.LIFT_SCALE + 0.5),
+                math.floor(A.CARD_H * DecksUI.LIFT_SCALE + 0.5)
+            )
+        end
         for _, viewer in ipairs({ "Red", "Blue", "All" }) do
             DecksUI.big_panel_xml(xml, A.PREFIX, viewer, DecksUI.BIG_W, DecksUI.BIG_H)
         end
@@ -709,20 +725,23 @@ do
     end
 
     ---S356: the card a LOAD shows while TTS 2.0 holds its request for the Permissions prompt (A._show_wait): the
-    ---Decks screen's card (DecksUI._wait_xml: the same size, texts and look), under the ids engineAnalyserWait*,
-    ---its button "Back to analyser" (onAnalyserWaitBack). Beside the analyser panel, not inside it (it shows while
-    ---that panel is hidden; main.lua adds A.get_xml() at the engine document's top level). For everyone.
+    ---Decks screen's card (DecksUI.wait_card_xml: the same size, texts and look), under the ids engineAnalyserWait*,
+    ---its button "Back to workshop" (onAnalyserWaitBack; S383: players know the screen as the Deck Workshop). Beside
+    ---the analyser panel, not inside it (it shows while that panel is hidden; main.lua adds A.get_xml() at the engine
+    ---document's top level). For everyone.
     function A._wait_xml(xml)
-        if not DecksUI._wait_xml then
+        if not DecksUI.wait_card_xml then
             return
         end
-        local card = {}
-        DecksUI._wait_xml(card)
-        local out = table.concat(card, "\n")
-        out = out:gsub("engineDecksWait", "engineAnalyserWait")
-        out = out:gsub("onDecksWaitBack", "onAnalyserWaitBack")
-        out = out:gsub('text="Back to decks"', 'text="Back to analyser"')
-        xml[#xml + 1] = out
+        -- (S383: DecksUI's one builder, with the Decks card's texts, rather than a copy of its XML edited by gsub)
+        DecksUI.wait_card_xml(xml, {
+            id = A.WAIT_ID,
+            title = DecksUI.WAIT_TEXT.title,
+            line = DecksUI.WAIT_TEXT.line,
+            note = DecksUI.WAIT_TEXT.note,
+            back_text = "Back to workshop",
+            back_handler = "onAnalyserWaitBack",
+        })
     end
 
     -- =================================================================
@@ -891,6 +910,7 @@ do
         end
         A.is_open = true
         A.big_shown = {}
+        A.zoom = {}
         -- (S356) a wait card still up goes; the panel is shown below
         A._clear_wait()
         DecksUI._forget()
@@ -1098,7 +1118,7 @@ do
         end
     end
 
-    ---"Back to analyser": the card goes and the analyser is back at once; the request keeps waiting and may still
+    ---"Back to workshop": the card goes and the analyser is back at once; the request keeps waiting and may still
     ---answer. Online only a seat's colour may (a spectator may not), and while your column holds a custom deck private
     ---to a colour only that colour (A.may_change, as the column's other handlers); a scripted call (no colour) and hot
     ---seat (bar the private rule, which is online only) always may.
@@ -1132,7 +1152,7 @@ do
                 A.say_status("mine", "Custom deck refused: the reason is in " .. owner .. "'s chat.")
                 local tell = (rawget(_G, "Bridge") and Bridge.tell) or nil
                 if tell then
-                    pcall(tell, owner, "[Analyser] " .. DecksUI.plain(refusal, 400), { r = 1, g = 0.7, b = 0.4 })
+                    pcall(tell, owner, "[Workshop] " .. DecksUI.plain(refusal, 400), { r = 1, g = 0.7, b = 0.4 })
                 end
             else
                 A.say_status("mine", refusal)
@@ -1173,43 +1193,84 @@ do
     -- The enlarged card
     -- =================================================================
 
+    ---Take every viewer's zoom down (S386: the lift, its magnifier and the full-size card).
     function A._hide_big()
-        for viewer in pairs(A.big_shown or {}) do
+        for viewer in pairs(A.zoom or {}) do
+            DecksUI.hide_lift(A.PREFIX, viewer)
             A._set("engineAnalyserBig_" .. viewer, "active", "false")
         end
+        A.zoom = {}
         A.big_shown = {}
     end
 
-    ---The pointer entered or left a wall card. id: "engineAnalyserCard_<Cap>_<i>". The enlarged card shows over
-    ---the middle column, to the hovering colour only online (DecksUI.viewer_of).
-    function A.hover(side, id, entered, color)
-        local s = A.sides[side]
+    ---S386: the Workshop's places for DecksUI.zoom_step.
+    A.ZOOM_AT = {
+        prefix = "engineAnalyser",
+        lift = function(side, i)
+            return A.lift_rect(side, i)
+        end,
+        mag = function(side, i)
+            return DecksUI.mag_of(A.card_rect(side, i))
+        end,
+        big = function(side, i)
+            return A.big_xy(side, i)
+        end,
+    }
+
+    ---One zoom event on a wall card (DecksUI.zoom_step). id: "engineAnalyserCard_<Cap>_<i>". To the hovering
+    ---colour only online (DecksUI.viewer_of); a private custom deck's cards zoom for its owner only.
+    function A._zoom(side, id, color, step)
         local viewer = DecksUI.viewer_of(color)
         if not viewer then
             return false
         end
+        local s = A.sides[side]
         local i = tonumber(tostring(id or ""):match("^engineAnalyserCard_%a+_(%d+)$"))
         local e = s and i and s.entries and s.entries[i]
-        -- a private custom deck's cards enlarge for its owner only
         local hidden = side == "mine" and A.private_owner() ~= nil and color ~= A.private_owner()
         -- (S356: none while the wait card is up)
-        if not entered or not e or not e.face or not A.is_open or hidden or A._wait_for ~= nil then
-            if A.big_shown[viewer] then
-                A._set("engineAnalyserBig_" .. viewer, "active", "false")
-                A.big_shown[viewer] = nil
-            end
-            return false
-        end
-        DecksUI.show_big_card(
-            A.PREFIX,
-            viewer,
-            e.face,
-            DecksUI.BIG_W,
-            DecksUI.BIG_H,
-            string.format("%d -%d", A.BIG_X, A.BIG_Y)
-        )
-        A.big_shown[viewer] = true
-        return true
+        local ok = A.is_open and not hidden and A._wait_for == nil
+        local shown = DecksUI.zoom_step(A, A.ZOOM_AT, viewer, side, i, e, step, ok)
+        A.big_shown[viewer] = (A.zoom[viewer] ~= nil) or nil
+        return shown
+    end
+
+    ---The pointer entered or left a wall card (S386: entering lifts it a little; leaving closes its zoom).
+    function A.hover(side, id, entered, color)
+        return A._zoom(side, id, color, entered and "enter" or "leave")
+    end
+
+    ---S386: a click on a wall card: its full-size card beside it (A.big_xy), or back to the lift.
+    function A.click_card(side, id, color)
+        return A._zoom(side, id, color, "click")
+    end
+
+    ---S386: slot i's lift (frame included), kept inside its column and the panel.
+    function A.lift_rect(side, i)
+        return DecksUI.lift_of(A.card_rect(side, i), A.COL_X[side], A.COL_X[side] + A.COL_W[side], 8, A.PANEL_H - 8)
+    end
+
+    ---S381: wall slot i of a column as a rectangle in panel pixels from the upper left: { x, y, w, h }.
+    function A.card_rect(side, i)
+        local col = (i - 1) % A.COLS
+        local row = math.floor((i - 1) / A.COLS)
+        return {
+            x = A.COL_X[side] + A.WALL_X + col * (A.CARD_W + A.CARD_GAP),
+            y = A.COL_Y + A.WALL_Y + row * (A.CARD_H + A.CARD_GAP),
+            w = A.CARD_W,
+            h = A.CARD_H,
+        }
+    end
+
+    ---S381: where slot i's enlarged card goes: beside it, on the panel's half its column is on (yours the left, the
+    ---counter's the right: over the middle column when that is where the room is), never over the card itself.
+    ---@return number x
+    ---@return number y
+    function A.big_xy(side, i)
+        local half = A.PANEL_W / 2
+        local area = (side == "mine") and { l = 8, r = half, t = 8, b = A.PANEL_H - 8 }
+            or { l = half, r = A.PANEL_W - 8, t = 8, b = A.PANEL_H - 8 }
+        return DecksUI.big_offset(A.card_rect(side, i), area, DecksUI.BIG_W + 6, DecksUI.BIG_H + 6)
     end
 end
 
@@ -1229,6 +1290,9 @@ for side, cap in pairs(AnalyserUI.CAPS) do
     end
     _G["onAnalyserCardHoverEnd_" .. cap] = function(player, _, id)
         AnalyserUI.hover(side, id, false, player and player.color or nil)
+    end
+    _G["onAnalyserCardClick_" .. cap] = function(player, _, id)
+        AnalyserUI.click_card(side, id, player and player.color or nil)
     end
 end
 
@@ -1256,7 +1320,7 @@ _G.onAnalyserBack = function()
     AnalyserUI.back()
 end
 
----S356: the wait card's "Back to analyser" (a seat's colour online; AnalyserUI.wait_back).
+---S356: the wait card's "Back to workshop" (a seat's colour online; AnalyserUI.wait_back).
 _G.onAnalyserWaitBack = function(player)
     AnalyserUI.wait_back(player and player.color or nil)
 end

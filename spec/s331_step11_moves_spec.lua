@@ -548,13 +548,14 @@ describe("S331 F35 / F36: 'move to reach' through an obstacle names only a neare
         return AV, asked
     end
 
-    it("F36. the point's attack is checked: a legal melee attack is said, never 'no attack on it'", function()
+    -- S361 (step 13 M43, g014p1): the expectation changed. A toward point that the move check and the attack check
+    -- both take is now the reach spot itself (returned as one), no longer only named inside a refusal.
+    it("F36. the point's attack is checked: a legal melee attack there makes it the reach spot", function()
         local AV, asked = board(3.6, true)
         local res = AV.reach_point("m", "e")
-        local t = tostring(res.error)
-        assert.truthy(t:find("'move 3.6,0'", 1, true), t)
-        assert.truthy(t:find("a melee attack on " .. AV.code("e") .. " from there passes the attack check", 1, true), t)
-        assert.is_nil(t:find("no attack on it from there", 1, true), t)
+        assert.is_nil(res.error, tostring(res.error))
+        assert.are.equal("melee", res.attack_type)
+        assert.is_true(math.abs((tonumber(res.x) or 0) - 3.6) < 0.25, AV.json(res))
         assert.is_true(#asked > 0)
     end)
 

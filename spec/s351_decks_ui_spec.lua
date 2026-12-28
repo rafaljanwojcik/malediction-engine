@@ -133,6 +133,11 @@ describe("S351 A: the panel's XML", function()
         for id in src:gmatch('id="([%w_]+)"') do
             declared[id] = true
         end
+        -- AMENDED S383: the wait card is built by DecksUI.wait_card_xml from its id (one builder for three cards), so
+        -- its ids are read out of the XML the panel installs rather than out of the source text
+        for id in DecksUI.get_xml():gmatch('id="([%w_]+)"') do
+            declared[id] = true
+        end
         local n = 0
         for _, writer in ipairs({ "_set", "_paint" }) do
             for id in src:gmatch("D%." .. writer .. '%(%s*"([%w_]+)"%s*,') do
@@ -179,12 +184,12 @@ describe("S351 B: a half painted from the real lists", function()
         local col = e.face.cell % e.face.cols
         local row = math.floor(e.face.cell / e.face.cols)
         assert.are.equal(e.face.url, writes["engineDecksCardImg_Red_1.image"])
-        assert.are.equal(tostring(e.face.cols * DecksUI.CARD_W), writes["engineDecksCardImg_Red_1.width"])
-        assert.are.equal(tostring(e.face.rows * DecksUI.CARD_H), writes["engineDecksCardImg_Red_1.height"])
-        assert.are.equal(
-            string.format("%d %d", -col * DecksUI.CARD_W, row * DecksUI.CARD_H),
-            writes["engineDecksCardImg_Red_1.offsetXY"]
-        )
+        -- AMENDED S389: the card size in use follows the rows the deck needs (DecksUI.card_size)
+        local sz = DecksUI.card_size("red")
+        assert.are.same(DecksUI.card_size_for(#entries), sz)
+        assert.are.equal(tostring(e.face.cols * sz.w), writes["engineDecksCardImg_Red_1.width"])
+        assert.are.equal(tostring(e.face.rows * sz.h), writes["engineDecksCardImg_Red_1.height"])
+        assert.are.equal(string.format("%d %d", -col * sz.w, row * sz.h), writes["engineDecksCardImg_Red_1.offsetXY"])
         assert.are.equal(tostring(e.count), writes["engineDecksCardN_Red_1.text"])
         assert.are.equal(DecksUI.EDGE[e.card_type], writes["engineDecksCardEdge_Red_1.color"])
         local units, channel, swift, items = 0, 0, 0, 0
@@ -346,16 +351,18 @@ describe("S351 E: the Hard opponent's half", function()
         end
     end)
 
-    it("E1. three style icons and their labels; the hint; no Ready, no Custom", function()
+    -- AMENDED S384 (owner, 2026-12-28): the styles are text pills now (spec/s384_hard_style_pills_spec.lua), and
+    -- the style called "Official" is labelled "Base"; the key sent stays "official" (E2..E4)
+    it("E1. three style pills and their labels; the hint; no Ready, no Custom", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         assert.are.equal("agent", DecksUI.sides.blue.role)
         assert.are.equal("HARD OPPONENT - THUNDERSTEPS", writes["engineDecksName_Blue.text"])
         assert.are.equal("choose its style - different styles, not harder levels", writes["engineDecksHint_Blue.text"])
-        assert.are.equal("Official\nplays from the board", writes["engineDecksIconLabel_Blue_1.text"])
+        assert.are.equal("Base", writes["engineDecksStyle_Blue_1.text"])
         -- (the connector ships no notes store and records nothing a later game shows: no "notes", no "learns")
-        assert.are.equal("Strategist\nplans ahead, uses lookups", writes["engineDecksIconLabel_Blue_2.text"])
-        assert.are.equal("Malediction Stats\ntheir deck and strategy", writes["engineDecksIconLabel_Blue_3.text"])
-        assert.are.equal("S", writes["engineDecksIconGlyph_Blue_2.text"])
+        assert.are.equal("Strategist", writes["engineDecksStyle_Blue_2.text"])
+        assert.are.equal("Malediction Stats", writes["engineDecksStyle_Blue_3.text"])
+        assert.are.equal("false", writes["engineDecksIconRing_Blue_2.active"])
         assert.are.equal("false", writes["engineDecksReady_Blue.active"])
         assert.is_false(DecksUI.choose("blue", "custom"))
     end)
@@ -387,7 +394,8 @@ describe("S351 E: the Hard opponent's half", function()
 
     it("E4. a Seeker with no community list: the style icon is greyed and inert", function()
         DecksUI.open({ red = "thundersteps", blue = "sigrith" })
-        assert.are.equal("Malediction Stats\nno list yet", writes["engineDecksIconLabel_Blue_3.text"])
+        -- AMENDED S384: the greyed pill (was the greyed icon's "no list yet" label)
+        assert.are.equal(DecksUI.COLOR.dim, writes["engineDecksStyle_Blue_3.textColor"])
         assert.is_false(DecksUI.click_icon("blue", 3, "Red"))
         onConfirmDecks()
         assert.are.equal("official", sent[1].style)
@@ -507,15 +515,18 @@ describe("S351 F: a custom deck inside the half", function()
 end)
 
 describe("S351 G: the enlarged card", function()
-    it("G1. hot seat: the shared panel, over the other half; leaving hides it", function()
+    -- AMENDED S381 (owner, 2026-12-28): on the hovered card's OWN half, beside it (was: over the other half)
+    it("G1. hot seat: the shared panel, on the card's own half; leaving hides it", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
+        -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
+        _G.onDecksCardClick_Red({ color = "Red" }, "-1", "engineDecksCard_Red_3")
         local e = DeckBuild.lists_for("sigrith").official.entries[3]
         assert.are.equal("true", writes["engineDecksBig_All.active"])
         assert.are.equal(e.face.url, writes["engineDecksBigImg_All.image"])
         assert.are.equal(tostring(e.face.cols * DecksUI.BIG_W), writes["engineDecksBigImg_All.width"])
         local x = tonumber(writes["engineDecksBig_All.offsetXY"]:match("^(%-?%d+)"))
-        assert.is_true(x >= DecksUI.HALF_X.blue)
+        assert.is_true(x >= DecksUI.HALF_X.red and x + DecksUI.BIG_W + 6 <= DecksUI.HALF_X.red + DecksUI.HALF_W)
         _G.onDecksCardHoverEnd_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
         assert.are.equal("false", writes["engineDecksBig_All.active"])
         assert.is_nil(writes["engineDecksBig_Red.active"])
@@ -525,10 +536,13 @@ describe("S351 G: the enlarged card", function()
         State.hot_seat = false
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         _G.onDecksCardHover_Blue({ color = "Blue" }, nil, "engineDecksCard_Blue_1")
+        -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
+        _G.onDecksCardClick_Blue({ color = "Blue" }, "-1", "engineDecksCard_Blue_1")
         assert.are.equal("true", writes["engineDecksBig_Blue.active"])
         assert.is_nil(writes["engineDecksBig_Red.active"])
         assert.is_nil(writes["engineDecksBig_All.active"])
         _G.onDecksCardHover_Red({ color = "White" }, nil, "engineDecksCard_Red_1")
+        _G.onDecksCardClick_Red({ color = "White" }, "-1", "engineDecksCard_Red_1")
         assert.is_nil(writes["engineDecksBig_Red.active"])
         assert.is_nil(writes["engineDecksBig_All.active"])
         -- a hover on an empty slot or a foreign id shows nothing

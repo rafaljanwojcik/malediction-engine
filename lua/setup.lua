@@ -144,6 +144,13 @@ local PORTRAIT_ART = {
     griza = "16070546523732854551/D9FFF1CDFEF0A80617419AEA8E9F8DCD42BCFFA1/",
     liena = "14806027519959458076/0C11E3C909A6579B4FA007990ED72E71E1701EA8/",
 }
+-- S387 (owner, 2026-12-28): the Decks loading card's matchup pictures, one pre-blurred wide picture per Seeker per
+-- side (key -> { red = address, blue = address }, after STEAM_UGC), registered as engineSeekerVs_<key>_red / _blue.
+-- Each is 900 x 830: full height of the loading card, opaque on its outer side and fading to fully transparent at
+-- its inner edge, which lies 150 px past the card's middle (lua/decks_ui.lua D.VS_ART_W). Empty until they are
+-- made; a Seeker without one keeps its portrait on that card.
+local VS_ART = {}
+Setup.VS_ART = VS_ART
 local BADGE_ART = {
     sigrith = "13664591703012575574/89D47877A873B97B818B38D1B75F4B190E6BF7F5/",
     auric = "17539752375840981421/E32000E0692BB22F06BF0E0E2C0ABD703A68FAC5/",
@@ -1830,6 +1837,7 @@ function Setup.start_standard()
     Setup.show_seeker_card("red", nil)
     Setup.show_seeker_card("blue", nil)
     UI.setAttribute("seekerPanel", "active", "true")
+    Setup.paint_seeker_confirm()
     Setup.schedule_seeker_art_retries()
 
     printToAll("Select your seekers!", { r = 0.2, g = 1, b = 0.2 })
@@ -2117,6 +2125,15 @@ function Setup.faction_assets()
         out[#out + 1] = { name = "engineMenu_" .. key, url = STEAM_UGC .. MENU_ART[key] }
     end
     out[#out + 1] = { name = "engineSeekerPanelArt", url = STEAM_UGC .. PANEL_ART }
+    -- (S387) the matchup pictures that exist, in the portraits' order
+    for _, key in ipairs(ART_KEYS) do
+        local vs = VS_ART[key]
+        for _, side in ipairs({ "red", "blue" }) do
+            if type(vs) == "table" and type(vs[side]) == "string" and vs[side] ~= "" then
+                out[#out + 1] = { name = "engineSeekerVs_" .. key .. "_" .. side, url = STEAM_UGC .. vs[side] }
+            end
+        end
+    end
     return out
 end
 
@@ -2736,7 +2753,10 @@ function Setup.init_ui()
         xml,
         '    <Button id="seekerConfirm"'
             .. ' onClick="onConfirmSeekers"'
-            .. ' text="START GAME" textColor="#FFFFFF"'
+            -- (S382: "NEXT: DECKS" when confirming opens the Decks screen; Setup.paint_seeker_confirm keeps it so)
+            .. ' text="'
+            .. Setup.seeker_confirm_label()
+            .. '" textColor="#FFFFFF"'
             .. ' fontSize="18" fontStyle="Bold"'
             .. ' colors="#2d5a27|#3d7a37|#1d4a17|#2d5a2788"'
             .. ' preferredHeight="40" />'
@@ -2804,6 +2824,7 @@ function Setup.select_seeker(player_side, key)
     UI.setAttribute("seeker" .. cap .. "_" .. key, "colors", TINT_PICKED)
     show_name(player_side, key)
     Setup.show_seeker_card(player_side, key)
+    Setup.paint_seeker_confirm()
 end
 
 ---The pointer entered or left a portrait: the seat's pop-out shows that portrait, larger, over its tile, with
@@ -2858,6 +2879,7 @@ function Setup.clear_seeker(player_side)
     seeker_selection[player_side] = nil
     show_name(player_side, nil)
     Setup.show_seeker_card(player_side, nil)
+    Setup.paint_seeker_confirm()
 end
 
 ---S81 (BOT-c): give every BOT seat with nothing picked a random seeker other
@@ -4457,6 +4479,25 @@ function Setup.decks_screen_wanted()
         return false
     end
     return true
+end
+
+---S382 (owner, 2026-12-28): the SELECT YOUR SEEKERS panel's confirm button names what comes next: "NEXT: DECKS"
+---when confirming opens the Decks screen (Setup.decks_screen_wanted), else "START GAME" (the engine switched off, a
+---lesson, the tutorial, a seat on the Deck Importer).
+Setup.SEEKER_CONFIRM_DECKS = "NEXT: DECKS"
+Setup.SEEKER_CONFIRM_START = "START GAME"
+
+---@return string
+function Setup.seeker_confirm_label()
+    local ok, wanted = pcall(Setup.decks_screen_wanted)
+    return (ok and wanted) and Setup.SEEKER_CONFIRM_DECKS or Setup.SEEKER_CONFIRM_START
+end
+
+---Write the confirm button's label (the panel's opening, every pick and take-back). Never throws.
+function Setup.paint_seeker_confirm()
+    if UI and UI.setAttribute then
+        pcall(UI.setAttribute, "seekerConfirm", "text", Setup.seeker_confirm_label())
+    end
 end
 
 ---Confirm Seekers in the new flow: bot seats get their Seeker as before, then the Decks screen opens.
