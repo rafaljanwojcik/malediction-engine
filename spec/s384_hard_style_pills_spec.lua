@@ -2,6 +2,10 @@
 -- choice is a row of text pills headed "OPPONENT PLAY STYLE", with one description line for the chosen style; the
 -- deck rows keep their round icon tabs, headed "DECK". The style the mod calls "official" (its key, and what the
 -- connector is sent) is labelled "Base": "Official" read as the game authors' deck (lua/decks_ui.lua).
+-- AMENDED S407 (owner, 2026-12-29): the pills are gone. The styles (Base, Strategist (Male Lab), Strategist
+-- (Malediction Stats)) are the agent half's round icons, each with its picture above a two-line label
+-- (spec/s407_male_lab_spec.lua); the row header stays. AMENDED S407 round 5: the description line went too; the
+-- chosen icon's credit badges show under the row instead (spec/s407_male_lab_spec.lua R).
 require("spec.tts_mock")
 require("lua.config")
 require("lua.cards")
@@ -60,79 +64,52 @@ after_each(function()
 end)
 
 describe("S384 S: the Hard opponent's play style", function()
-    it(
-        "S1. the XML: three pills, a description line and a row header per half, declared hidden but the header",
-        function()
-            local xml = D.get_xml()
-            for _, cap in ipairs({ "Red", "Blue" }) do
-                for n = 1, 3 do
-                    local tag = xml:match('<Button id="engineDecksStyle_' .. cap .. "_" .. n .. '"[^>]*>')
-                    assert.is_truthy(tag, cap .. n)
-                    assert.are.equal("false", attr(tag, "active"))
-                    assert.are.equal("onDecksStyle_" .. cap .. "_" .. n, attr(tag, "onClick"))
-                    assert.are.equal("function", type(_G["onDecksStyle_" .. cap .. "_" .. n]))
-                end
-                assert.are.equal(
-                    "false",
-                    attr(xml:match('<Text id="engineDecksStyleDesc_' .. cap .. '"[^>]*>'), "active")
-                )
-                assert.are.equal("DECK", attr(xml:match('<Text id="engineDecksRowHead_' .. cap .. '"[^>]*>'), "text"))
-            end
+    it("S1. the XML: no pills, no description line; a badge row and a row header per half, the row hidden", function()
+        local xml = D.get_xml()
+        for _, cap in ipairs({ "Red", "Blue" }) do
+            assert.is_nil(xml:find('id="engineDecksStyle_' .. cap .. "_", 1, true))
+            assert.is_nil(rawget(_G, "onDecksStyle_" .. cap .. "_1"))
+            assert.is_nil(xml:find('id="engineDecksStyleDesc_' .. cap, 1, true))
+            assert.are.equal("false", attr(xml:match('<Panel id="engineDecksBadges_' .. cap .. '"[^>]*>'), "active"))
+            assert.are.equal("DECK", attr(xml:match('<Text id="engineDecksRowHead_' .. cap .. '"[^>]*>'), "text"))
         end
-    )
+    end)
 
-    it("S2. the agent's half: OPPONENT PLAY STYLE pills Base / Strategist / Malediction Stats, no icon tabs", function()
+    it("S2. the agent's half: OPPONENT PLAY STYLE over its three style icons, the chosen one's badges", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
-        -- AMENDED S388: the header is a row above the pills now (one line), no longer a column beside them
         assert.are.equal("OPPONENT PLAY STYLE", writes["engineDecksRowHead_Blue.text"])
         assert.are.equal("DECK", writes["engineDecksRowHead_Red.text"])
-        assert.are.equal("Base", writes["engineDecksStyle_Blue_1.text"])
-        assert.are.equal("Strategist", writes["engineDecksStyle_Blue_2.text"])
-        assert.are.equal("Malediction Stats", writes["engineDecksStyle_Blue_3.text"])
         for n = 1, 3 do
-            assert.are.equal("true", writes["engineDecksStyle_Blue_" .. n .. ".active"])
-            assert.are.equal("false", writes["engineDecksIconRing_Blue_" .. n .. ".active"])
-            assert.are.equal("false", writes["engineDecksIconLabel_Blue_" .. n .. ".active"])
-            -- the human half: icon tabs, no pills
-            assert.are.equal("false", writes["engineDecksStyle_Red_" .. n .. ".active"])
+            assert.are.equal("true", writes["engineDecksIconRing_Blue_" .. n .. ".active"])
             assert.are.equal("true", writes["engineDecksIconRing_Red_" .. n .. ".active"])
         end
-        -- the chosen pill is the gold one; its description line shows
-        assert.are.equal("#1A1410", writes["engineDecksStyle_Blue_1.textColor"])
-        assert.are.equal("true", writes["engineDecksStyleDesc_Blue.active"])
-        assert.are.equal(D.ICONS.style_official.desc, writes["engineDecksStyleDesc_Blue.text"])
-        assert.is_truthy(D.ICONS.style_official.desc:find("base play style", 1, true))
-        assert.are.equal("false", writes["engineDecksStyleDesc_Red.active"])
+        -- AMENDED S407: a half opens on the recommended option (Strategist (Male Lab) for the agent, the third
+        -- style); then Base is picked, and the box deck on the human half
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_3.color"])
+        assert.are.equal("true", writes["engineDecksBadge_Blue_style_strategist.active"])
+        assert.is_true(D.click_style("blue", 1, "Red"))
+        assert.is_true(D.click_icon("red", 1, "Red"))
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_1.color"])
+        assert.are.equal("true", writes["engineDecksBadges_Blue.active"])
+        assert.are.equal("true", writes["engineDecksBadge_Blue_style_base.active"])
+        -- (AMENDED S407 round 5: every half shows its chosen icon's badges, a human half too)
+        assert.are.equal("true", writes["engineDecksBadge_Red_deck_box.active"])
     end)
 
-    it("S3. no style is called Official any more; the other names stay", function()
-        assert.are.equal("Base", D.ICONS.style_official.line1)
-        assert.are.equal("Strategist", D.ICONS.style_strategist.line1)
-        assert.are.equal("Malediction Stats", D.ICONS.style_mstats.line1)
+    it("S3. no style is called Official; the key sent for Base stays official", function()
         for _, key in ipairs(D.STYLES) do
             assert.is_nil(D.ICONS[key].line1:find("Official", 1, true), key)
+            assert.is_nil(D.ICONS[key].line2:find("Official", 1, true), key)
         end
-    end)
-
-    it("S4. a pill click picks the style; the key sent to the connector is unchanged (official)", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.is_true(D.click_style("blue", 2, "Red"))
-        assert.are.equal(D.ICONS.style_strategist.desc, writes["engineDecksStyleDesc_Blue.text"])
-        assert.are.equal("#1A1410", writes["engineDecksStyle_Blue_2.textColor"])
-        assert.are_not.equal("#1A1410", writes["engineDecksStyle_Blue_1.textColor"])
-        _G.onDecksStyle_Blue_1({ color = "Red" })
+        assert.is_true(D.click_style("blue", 3, "Red"))
+        assert.are.equal("true", writes["engineDecksBadge_Blue_style_strategist.active"])
+        assert.is_true(D.click_icon("blue", 1, "Red"))
         onConfirmDecks()
         assert.are.equal("official", sent[1].style)
     end)
 
-    it("S5. a Seeker with no community list: the Malediction Stats pill is greyed and inert", function()
-        D.open({ red = "thundersteps", blue = "sigrith" })
-        assert.are.equal(D.COLOR.dim, writes["engineDecksStyle_Blue_3.textColor"])
-        assert.is_false(D.click_style("blue", 3, "Red"))
-        assert.are.equal("official", D.sides.blue.style)
-    end)
-
-    it("S6. pills belong to an agent half only; online the human's colour clicks them", function()
+    it("S6. styles belong to an agent half only; online the human's colour clicks them", function()
         State.bot_players = {}
         State.remote_players = {}
         D.open({ red = "sigrith", blue = "thundersteps" })
@@ -146,15 +123,14 @@ describe("S384 S: the Hard opponent's play style", function()
         assert.is_true(D.click_style("blue", 2, "Red"))
     end)
 
-    it("S7. every pill label fits its pill and every description its line (0.5 em a character)", function()
+    it("S7. every style label fits its label box (0.5 em a character)", function()
         local xml = D.get_xml()
-        local pill = xml:match('<Button id="engineDecksStyle_Red_1"[^>]*>')
-        local desc = xml:match('<Text id="engineDecksStyleDesc_Red"[^>]*>')
+        local label = xml:match('<Text id="engineDecksIconLabel_Red_1"[^>]*>')
         for _, key in ipairs(D.STYLES) do
             local icon = D.ICONS[key]
-            assert.is_true(#icon.line1 * 0.55 * tonumber(attr(pill, "fontSize")) <= tonumber(attr(pill, "width")))
-            -- two lines at most
-            assert.is_true(#icon.desc * 0.5 * tonumber(attr(desc, "fontSize")) <= 2 * tonumber(attr(desc, "width")))
+            for _, line in ipairs({ icon.line1, icon.line2 }) do
+                assert.is_true(#line * 0.5 * tonumber(attr(label, "fontSize")) <= tonumber(attr(label, "width")), key)
+            end
         end
     end)
 end)

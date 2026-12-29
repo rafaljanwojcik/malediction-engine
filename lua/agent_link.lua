@@ -3013,14 +3013,15 @@ do
     ---@param deck table|nil
     ---@return boolean kept
     ---S384: a style key as players read it (the Decks screen's labels; "official" is the agent's Base style, not the
-    ---game authors' deck). An unknown key is shown as it is, cut short.
+    ---game authors' deck). S407: the style's `label` ("Strategist (Male Lab)": two styles share the first label
+    ---line). An unknown key is shown as it is, cut short.
     ---@param key any
     ---@return string
     function AL.style_label(key)
         local D = rawget(_G, "DecksUI")
         local icon = type(D) == "table" and D.ICONS and D.ICONS["style_" .. tostring(key)] or nil
-        if icon and icon.line1 then
-            return icon.line1
+        if icon and (icon.label or icon.line1) then
+            return icon.label or icon.line1
         end
         return tostring(key or ""):sub(1, 20)
     end
@@ -3232,7 +3233,8 @@ do
     end
 
     ---S3: THE HOOK the Decks screen calls when the Hard opponent's half is Ready (lua/decks_ui.lua, stage S2): the
-    ---style, the opponent's Seeker key and its deck ({ kind = "official" | "community" | "custom", name }). Setup's
+    ---style (S407: "official" | "malelab" | "mstats"), the opponent's Seeker key and its deck ({ kind = "official" |
+    ---"community" | "malelab" | "ranked" | "custom", name }). Setup's
     ---box-deck fallback calls it again for the same game (U21): the later call replaces the style wanted.
     AL.on_hard_style_ready = function(style, seeker_key, deck)
         return AL.send_setup(style, seeker_key, deck)

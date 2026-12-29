@@ -1,0 +1,63 @@
+{
+  "_about": "The Male Lab pick per Seeker key (owner's decision 2026-12-29): the deck the Decks screen's Male Lab option plays and the Hard opponent's Strategist (Male Lab) style plays. Male Lab is the owner's channel; the pick is the best community deck found for the Seeker, tuned on AI vs AI games. `source` names the file the list is read from: mstats = community_decks.json (Malediction Stats lists), ranked = ranked_decks.json (the malediction.gg listing); `list` is the list's key there; `why` is one line on why it is the pick. Read by scripts/gen_deck_lists.py (lua/data/deck_lists.lua `malelab`) and by the connector (core.malelab_pick): one source of truth for both sides.",
+  "sigrith": {
+    "source": "ranked",
+    "list": "muie",
+    "why": "Top-ranked list of the malediction.gg listing (read 2026-12-28); no Malediction Stats list for this Seeker yet"
+  },
+  "auric": {
+    "source": "ranked",
+    "list": "equipment-ranged",
+    "why": "Top-ranked list of the malediction.gg listing (read 2026-12-28); no Malediction Stats list for this Seeker yet"
+  },
+  "thundersteps": {
+    "source": "mstats",
+    "list": "veloma-oct-2026",
+    "why": "Malediction Stats list: +9.0 mean margin over the box deck in 24 AI vs AI games (2026-12-29), all Seekers pooled"
+  },
+  "ingor": {
+    "source": "ranked",
+    "list": "try-and-deck-me-out",
+    "why": "Top-ranked list of the malediction.gg listing (read 2026-12-28); no Malediction Stats list for this Seeker yet"
+  },
+  "nartak": {
+    "source": "mstats",
+    "list": "guide-built",
+    "why": "Malediction Stats list: +9.0 mean margin over the box deck in 24 AI vs AI games (2026-12-29), all Seekers pooled"
+  },
+  "vorendal": {
+    "source": "ranked",
+    "list": "pile-jpg",
+    "why": "Top-ranked list of the malediction.gg listing (read 2026-12-28); no Malediction Stats list for this Seeker yet"
+  },
+  "morrida": {
+    "source": "mstats",
+    "list": "price-of-devotion-article",
+    "why": "Malediction Stats list: +9.0 mean margin over the box deck in 24 AI vs AI games (2026-12-29), all Seekers pooled"
+  },
+  "polinore": {
+    "source": "mstats",
+    "list": "player4-oct-2026",
+    "why": "Malediction Stats list: +9.0 mean margin over the box deck in 24 AI vs AI games (2026-12-29), all Seekers pooled"
+  },
+  "londriel": {
+    "source": "ranked",
+    "list": "the-deck",
+    "why": "Top-ranked list of the malediction.gg listing (read 2026-12-28); no Malediction Stats list for this Seeker yet"
+  },
+  "jonru": {
+    "source": "mstats",
+    "list": "guide",
+    "why": "Malediction Stats list: +9.0 mean margin over the box deck in 24 AI vs AI games (2026-12-29), all Seekers pooled"
+  },
+  "griza": {
+    "source": "mstats",
+    "list": "pat-sept-2026",
+    "why": "Malediction Stats list: +9.0 mean margin over the box deck in 24 AI vs AI games (2026-12-29), all Seekers pooled"
+  },
+  "liena": {
+    "source": "ranked",
+    "list": "karmacontrol",
+    "why": "Top-ranked list of the malediction.gg listing (read 2026-12-28); no Malediction Stats list for this Seeker yet"
+  }
+}

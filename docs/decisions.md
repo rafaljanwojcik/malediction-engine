@@ -2816,6 +2816,86 @@ finishes; "Does that mean I can then place it at the bottom of the deck afterwar
   in `lua/effects/spells.lua`; Whispers from the Epitaph's look in `lua/effects/jonru_spells.lua`).
 - `lua/effects/legacies.lua` (`Legacies._look_drawn_by_arks_vision`), `spec/s286_warding_insight_after_arks_vision_spec.lua`.
 
+## Deck options and Hard styles: Box deck, Male Lab, Base and the two Strategists (2026-12-29, S407)
+
+The owner's decision of 2026-12-29 (his words condensed). Code: `lua/decks_ui.lua` (`D.ICONS`, `D.ROLE_ICONS`),
+`scripts/agent_bridge/malelab_decks.json`, `scripts/gen_deck_lists.py` (`malelab`), `core.STYLES` /
+`core.content_path`; specs `spec/s407_male_lab_spec.lua`, `scripts/agent_bridge/tests/test_s407_styles.py`.
+
+- **"Base", not "Official", for the style.** The Hard opponent's default style is not made by the game's company;
+  it is how we instruct the model. The first deck icon reads "Official Box Deck" on one line (owner's look at the
+  live captures: "Box deck / the deck from the box" read repetitive).
+- **The Strategist is ours; the deck and the advice are credited apart.** The badge row (below) shows the play
+  style as its own badge, beside the deck's and the advice's sources, so the Strategist reads as part of the mod's
+  AI connector, not as Malediction Stats' work.
+- **One order everywhere: Malediction Stats before Male Lab** (owner, 2026-12-29, final: theirs is the original,
+  ours is built on it). Player half: Official Box Deck / Malediction Stats / Male Lab pick / Custom; bot half the
+  first three; Hard half Base / Strategist (Malediction Stats) / Strategist (Male Lab pick).
+- **A row of credit badges, not a description line** (owner, 2026-12-29, round 5: the long line and the cut-off
+  label lines read ugly). Under every half's icons (player, bot, Hard), for the chosen icon, centred groups, each a
+  grey word then 36 px badges: Deck [box | mstats | mgg | custom], Advice [one per creator], Tuned [malelab], Play
+  style [base | strategist]. Official Box Deck: Deck box; Malediction Stats: Deck mstats; Male Lab pick: Deck mstats
+  or mgg (by the pick's `from`), Tuned malelab; Custom: Deck custom (hidden while the link row shows); Base: Deck
+  box, Play style base; Strategist (Malediction Stats): Deck mstats, Advice mstats, Play style strategist;
+  Strategist (Male Lab pick): Deck mstats or mgg, Advice per the generated `malelab_advice_keys` (mstats, sotm),
+  Tuned malelab, Play style strategist. Each badge has one short hover text ABOVE it ("Deck: a top-ranked list from
+  malediction.gg", "Advice: Seekers of the Malediction videos", ...). A tooltip shows only when DECLARED in the XML
+  (one written at run time never showed, live), so every (group, badge) is its own element with a fixed text. The
+  icons themselves carry no popup; a list's title and author stay on the half's source line. The second label
+  lines are short enough for the label box ("from a top-ranked list", "same as Stats list").
+- **Clear bands, and a link from the row to its icon** (owner, rounds 6-8, after the live captures: the rows
+  overlapped, then a light band read as a slab). Top to bottom: the labels (two 15 px lines in a 44 px box), 16 px,
+  the frame round the badge row (5 px round the 36 px row), the count line, the wall (its bottom stays above READY;
+  its cards are a little smaller). The link is six plain panels that take no pointer (`DecksUI.LINK_PARTS`,
+  `DecksUI.link_rects`): a dark grey, slightly visible band behind the row (`#10101266`), a 2 px darker frame round
+  the whole row (`#0A0A0BA0`) and a line of the same stroke from just under the chosen icon's label text down to the
+  frame. While the pointer is over the badge row the frame and the line grow to 3 px and turn light grey
+  (`#B4B4B8D0`; `onDecksLinkHover_<Red|Blue>` / `onDecksLinkHoverEnd_<Red|Blue>`). With Custom picked the frame and
+  line stay, round the link row. There is no tab and no switch between looks.
+- **Every half opens on the option we recommend** (owner, 2026-12-29: "so player uses the one we want, but still
+  can switch"; "we want to encourage players to play with best decks"). `DecksUI.DEFAULT_ORDER`: the first
+  available of Male Lab pick, Malediction Stats, Official Box Deck on a player's and a scripted bot's half (a Male
+  Lab pick greyed as the same cards opens on the Malediction Stats list, which is that deck); Strategist (Male Lab
+  pick), Strategist (Malediction Stats), Base on the Hard half. One fixed order for all Seekers, from the pooled
+  AI vs AI results, not a win rate per Seeker. Nothing is locked: any other icon can be clicked. A driver that
+  confirms the screen without choosing (`onConfirmDecks()`) now plays these decks; one that needs the box deck
+  calls `DecksUI.choose(side, "official")` first.
+- **Credits come from the data.** `scripts/gen_deck_lists.py` maps COMMUNITY_PLAN.json's source files to creator
+  keys (`mstats`, `sotm`) in one table and fails on a file it cannot map; it writes each Seeker's
+  `malelab_advice_keys` and each list's `credit` into `lua/data/deck_lists.lua`. Never a file name on screen.
+- **The same deck twice is one option, on a deck half only.** On a player's or a bot's half the Male Lab pick is
+  greyed ("same as Malediction Stats list") while its cards are the Malediction Stats list's, by cards, so it comes
+  back the day our tuning changes a card; on the Hard half both Strategists stay, as their advice differs.
+- **Male Lab pick, in place of Top ranked.** Male Lab is the owner's channel. Its deck option is the best
+  community deck per Seeker (`malelab_decks.json`, one table read by both the mod's generated data and the
+  connector), shown with the channel's icon. Start: the Seeker's first Malediction Stats list where there is one
+  (six Seekers: +9.0 mean margin over the box deck in 24 AI vs AI games, all Seekers pooled), else its top-ranked
+  malediction.gg list. Tuned continuously on AI vs AI games. The top-ranked lists stay in the data for the Deck Workshop's counter pick, whose
+  column still shows "Top ranked".
+- **The Hard styles: Base, Strategist (Malediction Stats), Strategist (Male Lab pick)**, each an icon with its picture
+  above a two-line label (no pills). Both Strategists play WITH the Strategist (game plan, lookups, notes) as the
+  measured `community_plan_deck` arm did: Male Lab with the Male Lab pick and our community advice (the mixed
+  community files), Malediction Stats with their first list and only their guidelines (the `*_MSTATS.*` files, each
+  falling back to its community file while missing). The box-deck Strategist and the Top ranked style left the
+  menu.
+- **Wire names**: `official` (Base), `malelab`, `mstats`. An older mod's `mstats` (with its community deck) now gets
+  the Strategist (Malediction Stats) on the same list; an older mod's `strategist` keeps its meaning (box deck,
+  plan and lookups). A new mod's `malelab` on an older connector is refused with a 400 and plays Base.
+- **No Seeker is barer than its Base seat.** Malediction Stats' authors assume the reader knows the game, so where
+  their guidance is thin or absent the Strategist seat still reads everything a Base seat reads: the Base handbook
+  (less the five passages the content set's swaps replace) and the Seeker's Base deck guide (less only the lines on
+  box cards the played list does not hold, S350), with the advice stacked on top. Tested for all twelve Seekers.
+- **A "Malediction Stats" list we built from their guide is fine** (Nar'Tak's `guide-built`: their guide prints no
+  full list; its credit reads "Built from the card choices in the Malediction Stats Nar'Tak guide (the guide prints
+  no full list)"). Every other Malediction Stats list is published by them.
+- **Nar'Tak's timing serves the guide's goal, in both sets** (owner: "I would correct it in both, probably we take
+  it too strictly in theirs"). AI-vs-AI games showed the agent holding her back to round 3 and missing the round-2
+  kill. The guide (article and deep-dive video) plans to win by round 3; her timing line now leads with that goal:
+  round 3 at the latest, round 2 when a kill is lined up for her, the caution only for an early deploy with no kill
+  lined up (COMMUNITY_PLAN.json / MSTATS_PLAN.json `seeker_timing`, DECKS_COMMUNITY.md / DECKS_MSTATS.md).
+- **No comparison run of the two Strategists** (owner, 2026-12-29): the eval arm `mstats_plan_deck` stays in the
+  harness but is not run.
+
 ## The Decks screen, the Start button and the Deck Analyser (2026-12-27)
 
 The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_build.lua`, `lua/analyser_ui.lua`,
@@ -2831,13 +2911,15 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
   that is neither seat's (a spectator) is refused. No bot or agent reveals the board for a human: the decision
   belongs to Red unless only Red is a bot seat (`State.setup_ready_owner`).
 - **Layout: a half per side.** Each half: the Seeker's portrait and name; round icons with a small label under
-  each (Official / Malediction Stats / Top ranked / Custom; four since 2026-12-28, see below); a wall of card
+  each (Official / Malediction Stats / Top ranked / Custom; four since 2026-12-28, see below; since 2026-12-29 Official
+  Box Deck / Malediction Stats / Male Lab pick / Custom, see the S407 entry above); a wall of card
   pictures with a count on each (the pointer on a card enlarges it; a coloured bottom edge by card type); a READY
   button. A player clicks only in their own half (hot
   seat: anyone). A greyed icon means there is no list for that Seeker.
 - **Against Hard** the opponent's half shows STYLE icons instead: Official (the box deck, plays from the
   board), Strategist (experimental: plan, lookups and notes, box deck), Malediction Stats powered (their deck and
-  their strategy), and since 2026-12-28 Top ranked (the top-ranked deck with the Official advice). The style goes
+  their strategy), and since 2026-12-28 Top ranked (the top-ranked deck with the Official advice); since 2026-12-29
+  Base / Strategist (Malediction Stats) / Strategist (Male Lab pick), see the S407 entry above. The style goes
   to the connector in a new mod-to-connector message sent at READY (not in `/hello`, which leaves at pairing, before
   the Seekers are picked); an older connector ignores it.
 - **Against Easy / Normal** the bot's half shows its deck, and the human may pick Official, Malediction Stats or

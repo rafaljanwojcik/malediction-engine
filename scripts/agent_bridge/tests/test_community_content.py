@@ -1163,7 +1163,8 @@ class TestAdviceIsWeighedNotObeyed(unittest.TestCase):
         self.assertRegex(t, NEITHER_RX)
         self.assertEqual(PLAN["nartak"]["seeker_round"], 3)
         for line in _bullets((HERE / "DECKS_COMMUNITY.md").read_text(encoding="utf-8")):
-            if line.startswith("- Nar'Tak usually arrives"):
+            # (AMENDED S407, owner 2026-12-29: the line now leads with the guide's goal, "win by round 3")
+            if line.startswith("- Nar'Tak serves"):
                 for fact in ("round 3", "round 2", "behind", "more units on the table", "alone", "schedule"):
                     self.assertIn(fact, line)
                 self.assertRegex(line, NEITHER_RX)
@@ -1182,7 +1183,7 @@ class TestReview12ContentFixes(unittest.TestCase):
         return next(x for x in _bullets(self.DECKS) if x.startswith(start))
 
     def test_p7_the_relic_sentence_has_its_trade_off(self):
-        line = self.nartak_line("- Nar'Tak usually arrives")
+        line = self.nartak_line("- Nar'Tak serves")  # (AMENDED S407: the line's new opening)
         relic = next(x for x in SENTENCE_RX.split(line) if "relics off her" in x)
         self.assertTrue(_weighed(relic), relic)
         self.assertIn("a relic makes her a bigger target", relic)

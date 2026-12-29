@@ -74,7 +74,7 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
 3. **Deck analysis inside the mod (the Deck Workshop), before any release (owner, 2026-12-28)** (possibly a fourth main branch of the menu): analyse the player's deck, build a
    counter to it, play a game against the counter. Detail under "a deck analyser and builder" below.
    Built on 2026-12-29 (detail: `docs/decisions.md`, the Deck Workshop entry): the fourth deck option "Top
-   ranked" (malediction.gg lists), a deck builder in the Workshop (Seeker row, a row per rank with one "+" tile,
+   ranked" (malediction.gg lists; since S407 the Male Lab pick in its place, `docs/decisions.md`), a deck builder in the Workshop (Seeker row, a row per rank with one "+" tile,
    the card pool, the legality check with the faction rule), an analysis from the deck's cards, the counter pick
    from the Malediction Stats and top-ranked lists, the agent's comment, suggested swaps and adapted counter over
    the connector, a test game against the counter on Normal or Hard, and the deck building guide the agent reads

@@ -212,9 +212,23 @@ def plan_games(
 # S393: "community_plan_deck" (label cpd): exactly the community_plan seat, and it plays its Seeker's first community
 # deck list with that list's advice (the community_deck arm's --deck-seat / --deck-list: the handbook's YOUR DECK LIST
 # block with its LIST ADVICE)
-COMMUNITY_ARMS = ("community_general", "community_seeker", "community_deck", "community_plan", "community_plan_deck")
+# S407 (owner's decision 2026-12-29): "mstats_plan_deck" (label mpd): exactly the community_plan_deck seat, with the
+# Malediction Stats content set (`serve --content-set mstats`: the *_MSTATS.* files, each falling back to its community
+# file while missing; core.content_path): the Strategist (Malediction Stats) style as the cpd seat is the Strategist
+# (Male Lab) one. Its list: the Seeker's first Malediction Stats list (community_decks.json), as cpd's
+COMMUNITY_ARMS = (
+    "community_general",
+    "community_seeker",
+    "community_deck",
+    "community_plan",
+    "community_plan_deck",
+    "mstats_plan_deck",
+)
 # the community arms whose treated seat is shown the notes (--notes-file required); the others take none
-COMMUNITY_NOTES_ARMS = ("community_plan", "community_plan_deck")
+COMMUNITY_NOTES_ARMS = ("community_plan", "community_plan_deck", "mstats_plan_deck")
+# S407: each arm's content set where it is not the default "community" (`serve --content-set`)
+CONTENT_SET_OF = {"mstats_plan_deck": "mstats"}
+CONTENT_SET_FLAG = "--content-set"
 # each community arm's --community-mode
 COMMUNITY_MODE_OF = {
     "community_general": "general",
@@ -222,6 +236,7 @@ COMMUNITY_MODE_OF = {
     "community_deck": "seeker",
     "community_plan": "plan",
     "community_plan_deck": "plan",
+    "mstats_plan_deck": "plan",
 }
 # S393: the deck alone: the treated seat is the released seat of the community arms (no community advice, no plan, no
 # notes, no lookups; the tuned guide) playing a deck list in place of its box deck, without the list's advice:
@@ -229,7 +244,7 @@ COMMUNITY_MODE_OF = {
 # of ranked_decks.json (--deck-file)
 DECK_ONLY_ARMS = ("deck_only", "ranked_deck")
 # the arms whose treated seat plays a deck list in place of its box deck
-DECK_ARMS = ("community_deck", "community_plan_deck", *DECK_ONLY_ARMS)
+DECK_ARMS = ("community_deck", "community_plan_deck", "mstats_plan_deck", *DECK_ONLY_ARMS)
 ARMS = ("plan", "notes", "full", "tuned", *COMMUNITY_ARMS, *DECK_ONLY_ARMS)
 # the arms played against the released seat, and the ones whose treated seat is shown no notes (--notes-file refused)
 RELEASED_ARMS = ("tuned", *COMMUNITY_ARMS, *DECK_ONLY_ARMS)
@@ -253,6 +268,7 @@ ARM_PAIRINGS = {
     ("community_deck", "released"): "community_deck_vs_released",
     ("community_plan", "released"): "community_plan_vs_released",
     ("community_plan_deck", "released"): "community_plan_deck_vs_released",
+    ("mstats_plan_deck", "released"): "mstats_plan_deck_vs_released",
     ("deck_only", "released"): "deck_only_vs_released",
     ("ranked_deck", "released"): "ranked_deck_vs_released",
 }
@@ -269,6 +285,7 @@ ARM_WORDS = {
     "community_deck_vs_released": "csd",
     "community_plan_vs_released": "cpr",
     "community_plan_deck_vs_released": "cpd",
+    "mstats_plan_deck_vs_released": "mpd",
     "deck_only_vs_released": "dko",
     "ranked_deck_vs_released": "rdk",
 }
@@ -468,6 +485,9 @@ def serve_args(
         if arm in DECK_ARMS:
             # S393 (cpd): and the treated seat plays its Seeker's first community list, with its advice
             out += _deck_flags(row, seat, arm)
+        if arm in CONTENT_SET_OF:
+            # S407 (mpd): the host reads the arm's content set (only the treated seat reads community content)
+            out += [CONTENT_SET_FLAG, CONTENT_SET_OF[arm]]
     elif arm in DECK_ONLY_ARMS:
         # S393: the treated seat is the released seat (the tuned guide; no plan, notes, lookups or community advice:
         # --community-seat none, so both seats' community mode is "off", as the other community arms' released seat)
@@ -710,7 +730,7 @@ def game_id(row: dict) -> str:
     return f"{row['p1']}_{row['p2']}_s{row['seed']}_{_arm_word(row)}{row['plan_seat']}"
 
 
-ARM_WORD_RX = "plan|notes|pvn|fvb|fvs|tvr|cgr|csr|csd|cpr|cpd|dko|rdk"
+ARM_WORD_RX = "plan|notes|pvn|fvb|fvs|tvr|cgr|csr|csd|cpr|cpd|mpd|dko|rdk"
 
 
 def pair_of(gid: str) -> str:
@@ -739,7 +759,7 @@ def manifest(rows: list, lessons_dir: str, brief_dir: str | None = None, **kw) -
     seat_arms = {"treated": arm, "other": against}
     # Step 12, fix round 3 (R2, decision 10): the cpr arm's treatment is four content files the treated seat reads
     # from the repository: their sha256 now, recorded per game and checked by `analyze`
-    community_files = _community_files_now() if arm in COMMUNITY_NOTES_ARMS else None
+    community_files = _community_files_now(CONTENT_SET_OF.get(arm)) if arm in COMMUNITY_NOTES_ARMS else None
     for r in rows:
         r = {**r, "arm": arm, "against": against}
         args = serve_args(r, lessons=lessons_dir is not None, lessons_dir=lessons_dir, **kw)
@@ -846,6 +866,14 @@ CONTENT_FILES = (
     "scripts/agent_bridge/COMMUNITY_PLAN.json",
     "scripts/agent_bridge/MATCHUPS_COMMUNITY.json",
     "scripts/agent_bridge/notes_community.json",
+    # S407: the Malediction Stats content set and the Male Lab pick
+    "scripts/agent_bridge/HANDBOOK_MSTATS.md",
+    "scripts/agent_bridge/DECKS_MSTATS.md",
+    "scripts/agent_bridge/COMBOS_MSTATS.json",
+    "scripts/agent_bridge/MSTATS_PLAN.json",
+    "scripts/agent_bridge/MATCHUPS_MSTATS.json",
+    "scripts/agent_bridge/notes_mstats.json",
+    "scripts/agent_bridge/malelab_decks.json",
     "scripts/agent_bridge/STRATEGY.json",
     "scripts/agent_bridge/COUNTER_RULES.json",
     "docs/reference/game_rules.md",
@@ -1039,6 +1067,9 @@ ARM_TEXT = {
     "community_plan_deck": "as community_plan, and it plays its Seeker's first community deck list "
     "(community_decks.json) instead of the box deck, its handbook with the list and its advice (--deck-seat X "
     "--deck-list NAME)",
+    "mstats_plan_deck": "as community_plan_deck, with the Malediction Stats content set: the advice, the plan seed, "
+    "the plays, the matchup notes and the community notes read from the *_MSTATS.* files (each falling back to its "
+    "community file while missing; --content-set mstats)",
     "deck_only": "the released seat's configuration (no community advice, no plan, no notes, no combo sheet, no "
     "lookups; the tuned guide), playing its Seeker's first community deck list (community_decks.json) instead of the "
     "box deck: its handbook with the list, without the list's advice (--community-seat none --deck-seat X --deck-list "
@@ -1095,7 +1126,7 @@ HOST_FLAG_ENV = {
     "--lookups": ("AGENT_BRIDGE_LOOKUPS", "1"),
     "--strategy": ("AGENT_BRIDGE_STRATEGY", "1"),
 }
-HOST_VALUE_ENV = {"--community": "AGENT_BRIDGE_COMMUNITY"}
+HOST_VALUE_ENV = {"--community": "AGENT_BRIDGE_COMMUNITY", "--content-set": "AGENT_BRIDGE_CONTENT_SET"}
 
 
 def _flag(args: list, name: str):
@@ -1169,13 +1200,27 @@ def check_deck_handbooks(game: dict) -> None:
             )
 
 
-def _community_files_now() -> dict:
+def _community_files_now(cset: str | None = None) -> dict:
     """Step 12, fix round 3 (R2): {file name: sha256} of the four community content files as they are now
     (core.community_files_sha, read afresh); a file that cannot be read is a ValueError (the arm would run without its
-    treatment)."""
+    treatment). S407: `cset` the arm's content set (AGENT_BRIDGE_CONTENT_SET while they are read; None: the
+    default)."""
+    import os
+
     import core as C
 
-    got = C.community_files_sha(fresh=True)
+    saved = os.environ.get(C.CONTENT_SET_ENV)
+    try:
+        if cset:
+            os.environ[C.CONTENT_SET_ENV] = cset
+        else:
+            os.environ.pop(C.CONTENT_SET_ENV, None)
+        got = C.community_files_sha(fresh=True)
+    finally:
+        if saved is None:
+            os.environ.pop(C.CONTENT_SET_ENV, None)
+        else:
+            os.environ[C.CONTENT_SET_ENV] = saved
     missing = [n for n, s in got.items() if not s]
     if missing:
         raise ValueError(f"the community_plan arm needs its content files; missing: {', '.join(missing)}")
@@ -1553,7 +1598,7 @@ def _files_diff(want: dict, got) -> str:
 
 # S393: the arms whose mined seats must carry the deck they played (mine_games `deck`); a community_deck game mined
 # before mine_games recorded it is still read (its deck unchecked, as before)
-DECK_RECORD_REQUIRED = ("community_plan_deck", *DECK_ONLY_ARMS)
+DECK_RECORD_REQUIRED = ("community_plan_deck", "mstats_plan_deck", *DECK_ONLY_ARMS)
 
 
 def deck_mismatch(m: dict, seat: str, mined: dict) -> str | None:
@@ -1779,6 +1824,8 @@ AP_TEXT = {
     "against today's default",
     "community_plan_deck_vs_released": "community plan with the community deck (plan, notes and lookups with the "
     "community content, playing the Seeker's first community deck list with its advice) against today's default",
+    "mstats_plan_deck_vs_released": "Malediction Stats plan with their deck (plan, notes and lookups with the "
+    "Malediction Stats content, playing the Seeker's first Malediction Stats list) against today's default",
     "deck_only_vs_released": "the community deck alone (today's default playing the Seeker's first community deck "
     "list, no advice) against today's default on the box deck",
     "ranked_deck_vs_released": "the ranked deck alone (today's default playing the Seeker's first ranked deck list, no "
@@ -2534,7 +2581,8 @@ def main(argv=None) -> int:
         "(the tuned deck guide and the notes), community_general or community_seeker (today's default with the "
         "community advice; no notes), community_deck (community_seeker playing the Seeker's first community list), "
         "community_plan (plan, notes and lookups with the community content inside them), community_plan_deck "
-        "(community_plan playing the Seeker's first community list with its advice; --notes-file), deck_only (the "
+        "(community_plan playing the Seeker's first community list with its advice; --notes-file), mstats_plan_deck "
+        "(community_plan_deck with the Malediction Stats content set; --notes-file), deck_only (the "
         "released seat playing the Seeker's first community list, no advice), ranked_deck (the released seat playing "
         "the Seeker's first list of ranked_decks.json, no advice)",
     )
@@ -2550,13 +2598,14 @@ def main(argv=None) -> int:
         choices=AGAINST,
         help="what the other seat gets: control (nothing; default), notes (--arm plan), bare or sheets (--arm full), "
         "released (--arm tuned, community_general, community_seeker, community_deck, community_plan, "
-        "community_plan_deck, deck_only, ranked_deck)",
+        "community_plan_deck, mstats_plan_deck, deck_only, ranked_deck)",
     )
     dz.add_argument(
         "--notes-file",
         default=None,
-        help="the notes store the treated seat is shown (required, but the community arms other than community_plan "
-        "and community_plan_deck, and deck_only and ranked_deck, take none); copied into --workdir-base, its hash in "
+        help="the notes store the treated seat is shown (required, but the community arms other than community_plan, "
+        "community_plan_deck and mstats_plan_deck, and deck_only and ranked_deck, take none); copied into "
+        "--workdir-base, its hash in "
         "the manifest",
     )
     dz.add_argument(

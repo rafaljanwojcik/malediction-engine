@@ -1,0 +1,313 @@
+{
+ "about": "Malediction Stats notes (their articles, guides, meta reports and podcast only, used with permission), in the notes-store shape; written notes (no evidence to measure), each shown at its `when`. Ids are the advice ids; a split advice item gets a suffix. Every when.cond tag is one notes_view.cond_known knows and every keys.effects tag one notes_view makes (effects_for, community_effects); community_content.validate checks both against the running code. `excludes`: the note ids left out of a decision where this note is due. `sources`: file names of the community material.",
+ "notes": [
+  {
+   "id": "S13",
+   "text": "The guides time a counter for the enemy's key play (the Adrenaline Rush that starts a Cleave chain, Polinore's key channel), which this small threat may not be, unless it costs you a husk or a kill.",
+   "keys": {
+    "own": "any",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "swift"
+    ],
+    "cond": [
+     "swift_vs_small"
+    ]
+   },
+   "sources": [
+    "article_8_lessons.txt",
+    "video_polinore_ingor.md"
+   ]
+  },
+  {
+   "id": "S14-echo",
+   "text": "Early on, an enemy unit with Pray builds the enemy's echo every round: the guides name such an echo-making unit (an 8-health Priest) as a realistic round-2 kill.",
+   "keys": {
+    "own": "any",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation"
+    ],
+    "rounds": [
+     1,
+     2
+    ],
+    "cond": [
+     "enemy_skill:Pray"
+    ]
+   },
+   "sources": [
+    "article_nartak_guide.txt",
+    "video_nartak_deep_dive.md"
+   ]
+  },
+  {
+   "id": "S14-exposed",
+   "text": "An expensive enemy unit stands alone within your reach: the guides go after such a unit early, with a spell if needed, since its whole cost is mastery for you if it falls.",
+   "keys": {
+    "own": "any",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation"
+    ],
+    "rounds": [
+     1,
+     3
+    ],
+    "cond": [
+     "enemy_key_unsupported:6"
+    ]
+   },
+   "sources": [
+    "video_positioning_mistakes.md"
+   ]
+  },
+  {
+   "id": "S15-charge",
+   "text": "A blowout the guides describe: a relic-carrying Seeker charges in alone, the damage is prevented and it is swarmed, a 10-echo Seeker and a relic lost at once. Consider a charge your units can follow.",
+   "keys": {
+    "own": "any",
+    "enemy": "any",
+    "effects": [
+     "enemy:damage_prevent"
+    ]
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation"
+    ],
+    "cond": [
+     "active_melee_seeker_charge",
+     "own_seeker_carrier",
+     "charge_lands_alone"
+    ]
+   },
+   "sources": [
+    "article_8_lessons.txt",
+    "video_tips_new_players.md"
+   ]
+  },
+  {
+   "id": "S15-relics",
+   "text": "Nar'Tak may end this move where she must claim a husk: her guide keeps relics off her so she attacks freely; if no other unit can take a husk that needs a body soon, the claim may be worth it.",
+   "keys": {
+    "own": "nartak",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation"
+    ],
+    "cond": [
+     "own_seeker_can_claim"
+    ]
+   },
+   "sources": [
+    "article_nartak_guide.txt",
+    "video_nartak_deep_dive.md"
+   ]
+  },
+  {
+   "id": "P-nartak-9-early",
+   "text": "An enemy Seeker or high-cost Unique stands alone, with no unit beside it to reinforce off: the guide's named case for deploying Nar'Tak in round 2 (Rushdown hits twice, then a spell adds more).",
+   "keys": {
+    "own": "nartak",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "deploy"
+    ],
+    "rounds": [
+     2,
+     2
+    ],
+    "cond": [
+     "own_seeker_undeployed",
+     "enemy_key_alone:7"
+    ]
+   },
+   "sources": [
+    "article_nartak_guide.txt",
+    "video_nartak_deep_dive.md"
+   ]
+  },
+  {
+   "id": "P-nartak-9-behind",
+   "text": "Behind: the guide says consider not playing Nar'Tak at all; she lacks the longevity to turn a losing game; a couple of units or a sturdier Unique might. A kill or husk in her reach may change that.",
+   "keys": {
+    "own": "nartak",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "deploy"
+    ],
+    "rounds": [
+     2,
+     13
+    ],
+    "cond": [
+     "own_seeker_undeployed",
+     "behind"
+    ]
+   },
+   "sources": [
+    "article_nartak_guide.txt",
+    "video_nartak_deep_dive.md"
+   ]
+  },
+  {
+   "id": "P-thundersteps-16",
+   "text": "A Primal Totem you hold is the guide's Relentless Surge discard: it never moves, so it counts as a spell, not a body.",
+   "keys": {
+    "own": "thundersteps",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation"
+    ],
+    "rounds": [
+     2,
+     13
+    ],
+    "cond": [
+     "in_hand:Primal Totem"
+    ]
+   },
+   "sources": [
+    "article_thundersteps_guide.txt"
+   ]
+  },
+  {
+   "id": "P-thundersteps-23",
+   "text": "The guide takes Consume Carcass out of the list: it does not push the plan forward, and slowing down to heal gives the enemy room to stabilise.",
+   "keys": {
+    "own": "thundersteps",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation",
+     "swift"
+    ],
+    "cond": [
+     "in_hand:Consume Carcass"
+    ]
+   },
+   "sources": [
+    "article_thundersteps_guide.txt"
+   ]
+  },
+  {
+   "id": "P-frenzied",
+   "text": "Your Frenzied unit activates first next round: the guide keeps terrain or one of your units in front of it, so no bad charge is legal for it.",
+   "keys": {
+    "own": "any",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "activation"
+    ],
+    "cond": [
+     "own_skill:Frenzied"
+    ]
+   },
+   "sources": [
+    "article_thundersteps_guide.txt"
+   ]
+  },
+  {
+   "id": "P-frenzied-deploy",
+   "text": "Paxos Gorehorn (Frenzied) must activate first and charge if able: the guide deploys it with terrain or one of your units in front of it, so no bad charge is legal.",
+   "keys": {
+    "own": "any",
+    "enemy": "any",
+    "effects": []
+   },
+   "kind": "play",
+   "status": "live",
+   "source": "written",
+   "origin": "written",
+   "community": true,
+   "when": {
+    "decision": [
+     "deploy"
+    ],
+    "cond": [
+     "payable:Paxos Gorehorn"
+    ]
+   },
+   "sources": [
+    "article_thundersteps_guide.txt"
+   ]
+  }
+ ]
+}

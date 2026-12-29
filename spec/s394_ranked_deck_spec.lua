@@ -5,6 +5,10 @@
 -- icon between Malediction Stats and Custom (human halves; a bot half's third icon) and as a fourth play style for the
 -- Hard opponent (the ranked deck with the Base advice). Where a Seeker's ranked list is the very list of its first
 -- Malediction Stats one, the two are one option: the Top ranked icon is greyed for it.
+-- AMENDED S407 (owner, 2026-12-29): the Male Lab pick took Top ranked's place on the Decks screen (deck icon and Hard
+-- style; spec/s407_male_lab_spec.lua). The ranked lists stay in the data for the Deck Workshop's counter pick, whose
+-- column still shows the Top ranked icon (greyed where it is the Malediction Stats list); a kind "ranked" from an
+-- older caller or the Workshop still builds. The Decks-screen tests of the icon and the style left with them.
 require("config")
 require("cards")
 require("card_id_map_overrides")
@@ -58,13 +62,10 @@ local KEYS = {
     "liena",
 }
 
-local writes, sent, unpacked
+local sent, unpacked
 
 local function record()
-    writes = {}
-    rawset(UI, "setAttribute", function(id, attr, value)
-        writes[id .. "." .. attr] = value
-    end)
+    rawset(UI, "setAttribute", function() end)
 end
 
 local function attr(tag, name)
@@ -100,17 +101,6 @@ local function total(cards)
         n = n + c
     end
     return n
-end
-
-local function import_from(key)
-    local cv = DeckBuild.lists_for(key).community[1]
-    return {
-        seeker_name = DECK_LISTS[key].seeker,
-        seeker_key = key,
-        cards = DeckBuild.copy_cards(cv.cards),
-        unknown = {},
-        faces = {},
-    }
 end
 
 before_each(function()
@@ -240,18 +230,16 @@ describe("S394 R: the ranked lists (lua/data/deck_lists.lua)", function()
     end)
 end)
 
-describe("S394 I: the Top ranked icon", function()
-    it("I1. the icon orders: human official/mstats/ranked/custom, bot three, the agent four styles", function()
-        assert.are.same({ "official", "mstats", "ranked", "custom" }, D.ROLE_ICONS.human)
-        assert.are.same({ "official", "mstats", "ranked" }, D.ROLE_ICONS.bot)
-        assert.are.same({ "style_official", "style_strategist", "style_mstats", "style_ranked" }, D.ROLE_ICONS.agent)
+describe("S394 I: the Top ranked icon (AMENDED S407: the Deck Workshop's counter column only)", function()
+    it("I1. no Decks-screen half offers it; the Workshop's icon keeps its label and picture", function()
+        for _, role in ipairs({ "human", "bot", "agent" }) do
+            for _, key in ipairs(D.ROLE_ICONS[role]) do
+                assert.are_not.equal("ranked", key)
+                assert.are_not.equal("style_ranked", key)
+            end
+        end
         assert.are.equal("Top ranked", D.ICONS.ranked.line1)
         assert.are.equal("malediction.gg list", D.ICONS.ranked.line2)
-        assert.are.equal("Top ranked", D.ICONS.style_ranked.line1)
-        assert.are.equal(
-            "Plays the top-ranked malediction.gg deck with its default strategy.",
-            D.ICONS.style_ranked.desc
-        )
         assert.are.equal("engineMenu_ranked", D.RANKED_ICON_URL)
         assert.are.equal(D.RANKED_ICON_URL, D.ICONS.ranked.image)
     end)
@@ -276,60 +264,10 @@ describe("S394 I: the Top ranked icon", function()
         end
     end)
 
-    it("I3. four style pills per half, apart, inside the half, centred, level with the rings", function()
-        local xml = D.get_xml()
-        local ring = box(tag_of(xml, "Panel", "engineDecksIconRing_Red_1"))
-        local prev_right, lo, hi = 0, nil, nil
-        for n = 1, 4 do
-            local tag = tag_of(xml, "Button", "engineDecksStyle_Red_" .. n)
-            local p = box(tag)
-            assert.is_true(p.x >= prev_right and p.x + p.w <= D.HALF_W - 14 and p.x >= 14, "pill " .. n)
-            prev_right = p.x + p.w
-            lo, hi = lo or p.x, p.x + p.w
-            assert.is_true(math.abs((p.y + p.h / 2) - (ring.y + ring.h / 2)) <= 1)
-            assert.are.equal("function", type(_G["onDecksStyle_Red_" .. n]))
-            local fs = tonumber(attr(tag, "fontSize"))
-            for _, key in ipairs(D.STYLES) do
-                assert.is_true(#D.ICONS[key].line1 * 0.55 * fs <= p.w, key)
-            end
-        end
-        assert.is_true(math.abs((lo + hi) / 2 - D.HALF_W / 2) <= 1, "pills not centred")
-    end)
-
-    it("I4. a human picks Top ranked: its cards on the wall, the count line, its source on the hint line", function()
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.is_true(D.click_icon("red", 3, "Red"))
-        local rl = DECK_LISTS.sigrith.ranked[1]
-        local c = D.choice_of("red")
-        assert.are.equal("ranked", c.kind)
-        assert.are.equal(rl.name, c.name)
-        assert.is_true(same(rl.cards, c.cards))
-        assert.are.equal("ranked", D.picked_icon(D.sides.red))
-        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Red_3.color"])
-        assert.are.equal(D.COLOR.frame, writes["engineDecksIconRing_Red_1.color"])
-        local entries = D.entries_of("red")
-        local n = 0
-        for _, e in ipairs(entries) do
-            n = n + e.count
-        end
-        assert.are.equal(total(rl.cards), n)
-        assert.truthy(writes["engineDecksCount_Red.text"]:find("^" .. n .. " cards"))
-        assert.are.equal("true", writes["engineDecksCard_Red_1.active"])
-        assert.are.equal(D.source_line(rl.source), writes["engineDecksHint_Red.text"])
-        assert.truthy(writes["engineDecksHint_Red.text"]:find('"MUI', 1, true))
-        assert.truthy(writes["engineDecksHint_Red.text"]:find("73.3% over 15 games", 1, true))
-        assert.are.equal("Top ranked\nmalediction.gg list", writes["engineDecksIconLabel_Red_3.text"])
-        -- Custom moved to the fourth slot
-        assert.is_true(D.click_icon("red", 4, "Red"))
-        assert.are.equal("custom", D.sides.red.choice)
-    end)
-
     it("I5. a long source keeps its numbers on the hint line: the read date goes first", function()
-        D.open({ red = "thundersteps", blue = "sigrith" })
-        assert.is_true(D.choose("red", "ranked"))
         local src = DECK_LISTS.thundersteps.ranked[1].source
         assert.is_true(#src > 90)
-        local hint = writes["engineDecksHint_Red.text"]
+        local hint = D.source_line(src)
         assert.is_true(#hint <= 90, hint)
         assert.truthy(hint:find("over 7 games", 1, true), hint)
         -- a cut never splits a two-byte character
@@ -337,129 +275,27 @@ describe("S394 I: the Top ranked icon", function()
         assert.are.equal(string.rep("a", 86) .. "...", D.source_line(s))
     end)
 
-    it("I6. Griza: the ranked list is the Malediction Stats one, so the icon is greyed and inert", function()
+    it("I6. Griza: the ranked list is the Malediction Stats one, so the Workshop's icon is greyed", function()
         D.open({ red = "griza", blue = "thundersteps" })
         assert.is_false(D.icon_available(D.sides.red, "ranked"))
-        assert.is_false(D.click_icon("red", 3, "Red"))
-        assert.are.equal("official", D.sides.red.choice)
-        assert.are.equal("Top ranked\nsame as Stats list", writes["engineDecksIconLabel_Red_3.text"])
-        assert.are.equal(D.COLOR.dim, writes["engineDecksIconLabel_Red_3.color"])
+        assert.are.equal("same as Stats list", D.off_line2(D.sides.red, "ranked"))
         -- Thundersteps' differs: offered
         assert.is_true(D.icon_available(D.sides.blue, "ranked"))
-    end)
-
-    it("I7. U18: after a custom deck switched the Seeker, Top ranked brings the picked Seeker back", function()
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        D.choose("red", "custom")
-        assert.is_true(D.apply_import("red", import_from("griza")))
-        assert.are.equal("griza", D.sides.red.seeker)
-        -- Griza's own ranked list is its Stats one, but the picked Seeker's (Sigrith's) is what the icon offers
-        assert.is_true(D.icon_available(D.sides.red, "ranked"))
-        assert.is_true(D.choose("red", "ranked"))
-        assert.are.equal("sigrith", D.sides.red.seeker)
-        assert.is_truthy(writes["engineDecksStatus_Red.text"]:find("Seeker back to Sigrith", 1, true))
-        assert.is_true(same(DECK_LISTS.sigrith.ranked[1].cards, D.choice_of("red").cards))
-    end)
-
-    it("I8. a bot half: three icons, centred on the half; the fourth slot hidden", function()
-        State.bot_players = { player2 = true }
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        local sum = 0
-        for n = 1, 3 do
-            assert.are.equal("true", writes["engineDecksIconRing_Blue_" .. n .. ".active"])
-            local x = tonumber(writes["engineDecksIconRing_Blue_" .. n .. ".offsetXY"]:match("^(%-?%d+)"))
-            local lx = tonumber(writes["engineDecksIconLabel_Blue_" .. n .. ".offsetXY"]:match("^(%-?%d+)"))
-            assert.are.equal(lx + D.ICON_STEP / 2, x + D.ICON_SIZE / 2)
-            sum = sum + x + D.ICON_SIZE / 2
-        end
-        assert.are.equal(D.HALF_W / 2, sum / 3)
-        assert.are.equal("false", writes["engineDecksIconRing_Blue_4.active"])
-        assert.is_true(D.click_icon("blue", 3, "Red"))
-        assert.are.equal("ranked", D.choice_of("blue").kind)
-        -- the human half's four sit where the XML put them
-        local xml = D.get_xml()
-        for n = 1, 4 do
-            local id = "engineDecksIconRing_Red_" .. n
-            assert.are.equal(attr(tag_of(xml, "Panel", id), "offsetXY"), writes[id .. ".offsetXY"])
-        end
-    end)
-
-    it("I9. the picture: a drawn stand-in until engineMenu_ranked is a registered asset, then the picture", function()
-        local function registered()
-            for _, a in ipairs(Setup.faction_assets()) do
-                if a.name == "engineMenu_ranked" then
-                    return true
-                end
-            end
-            return false
-        end
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        if not registered() then
-            assert.are.equal("false", writes["engineDecksIconImg_Red_3.active"])
-            assert.are.equal("true", writes["engineDecksIconGlyph_Red_3.active"])
-            assert.are.equal(D.ICONS.ranked.glyph, writes["engineDecksIconGlyph_Red_3.text"])
-        end
-        -- the Malediction Stats logo (registered) still shows as a picture
-        assert.are.equal("engineMenu_mstats", writes["engineDecksIconImg_Red_2.image"])
-        assert.are.equal("true", writes["engineDecksIconImg_Red_2.active"])
-        -- once registered, the picture shows
-        local real = Setup.faction_assets
-        Setup.faction_assets = function()
-            local out = real()
-            out[#out + 1] = { name = "engineMenu_ranked", url = "https://example/ranked.png" }
-            return out
-        end
-        D.reset()
-        record()
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        Setup.faction_assets = real
-        assert.are.equal("engineMenu_ranked", writes["engineDecksIconImg_Red_3.image"])
-        assert.are.equal("true", writes["engineDecksIconImg_Red_3.active"])
-        assert.are.equal("false", writes["engineDecksIconGlyph_Red_3.active"])
-    end)
-end)
-
-describe("S394 H: the Hard opponent's Top ranked style", function()
-    before_each(function()
-        State.bot_players = { player2 = true }
-        State.remote_players = { player2 = true }
-    end)
-
-    it("H1. the fourth pill picks the ranked deck; the connector gets the Base style and the ranked deck", function()
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.are.equal("Top ranked", writes["engineDecksStyle_Blue_4.text"])
-        assert.are.equal("true", writes["engineDecksStyle_Blue_4.active"])
-        assert.is_true(D.click_style("blue", 4, "Red"))
-        assert.are.equal("style_ranked", D.picked_icon(D.sides.blue))
-        assert.are.equal(D.ICONS.style_ranked.desc, writes["engineDecksStyleDesc_Blue.text"])
-        assert.are.equal("#1A1410", writes["engineDecksStyle_Blue_4.textColor"])
-        local rl = DECK_LISTS.thundersteps.ranked[1]
-        local c = D.choice_of("blue")
-        assert.are.equal("ranked", c.kind)
-        assert.are.equal("official", c.style)
-        assert.is_true(same(rl.cards, c.cards))
-        onConfirmDecks()
-        assert.are.equal(1, #sent)
-        assert.are.equal("official", sent[1].style)
-        assert.are.same({ kind = "ranked", name = rl.name }, sent[1].deck)
-    end)
-
-    it("H2. Griza: the Top ranked pill is greyed and inert (it is the Malediction Stats list)", function()
-        D.open({ red = "sigrith", blue = "griza" })
-        assert.are.equal(D.COLOR.dim, writes["engineDecksStyle_Blue_4.textColor"])
-        assert.is_false(D.click_style("blue", 4, "Red"))
-        assert.are.equal("official", D.sides.blue.style)
+        assert.is_nil(D.off_line2(D.sides.blue, "ranked"))
     end)
 end)
 
 describe("S394 S: Setup plays the ranked list", function()
-    it("S1. the confirm records kind ranked and builds the list in place of the box deck", function()
+    it("S1. a confirm of kind ranked (an older caller, the Workshop) records it and builds the list", function()
         Setup.select_seeker("red", "sigrith")
         Setup.select_seeker("blue", "thundersteps")
         onConfirmSeekers()
-        assert.is_true(D.choose("red", "ranked"))
-        onConfirmDecks()
         local rl = DeckBuild.lists_for("sigrith").ranked[1]
+        local bx = DeckBuild.lists_for("thundersteps").official
+        assert.is_true(Setup.confirm_decks({
+            red = { seeker = "sigrith", kind = "ranked", name = rl.name, cards = rl.cards },
+            blue = { seeker = "thundersteps", kind = "official", name = "Official", cards = bx.cards },
+        }))
         assert.are.same(
             { kind = "ranked", name = rl.name, seeker = "sigrith", cards = rl.cards },
             State.players.player1.deck_source

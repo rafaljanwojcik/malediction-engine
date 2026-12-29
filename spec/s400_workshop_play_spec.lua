@@ -370,15 +370,19 @@ describe("S400 T: the test game against the counter deck", function()
             assert.is_true((calls.cancel or 0) >= 1)
             assert.are.equal("agent", D.sides.blue.role)
             assert.are.equal("choose", D.stage)
-            -- the agent half: its style lit and locked, the Workshop's line under the pills
+            -- the agent half: its style lit and locked; (AMENDED S407 round 5) its badges credit the counter deck
             local style = D.PRESET_STYLE[counter.kind]
             assert.are.equal(style, D.sides.blue.style)
-            assert.are.equal(D.PRESET_DESC[counter.kind], writes["engineDecksStyleDesc_Blue.text"])
+            local deck_badge = (counter.kind == "malelab") and nil or D.PRESET_BADGE[counter.kind]
+            if deck_badge then
+                assert.are.equal("true", writes["engineDecksBadge_Blue_deck_" .. deck_badge .. ".active"])
+            end
             assert.is_false(D.click_style("blue", 1, nil))
             assert.is_true(D.click_ready("red", nil))
             assert.are.equal(1, #calls.styles)
             local told = calls.styles[1]
-            assert.are.equal(D.SENT_STYLE[style] or style, told.style)
+            -- (AMENDED S407: the style is sent as it is; no D.SENT_STYLE map any more)
+            assert.are.equal(style, told.style)
             assert.are.equal(counter.seeker, told.seeker)
             assert.are.same({ kind = counter.kind, name = counter.name }, told.deck)
             assert.are.equal("hard", P.last.level)
@@ -531,43 +535,49 @@ describe("S400 T: the test game against the counter deck", function()
         assert.is_truthy(table.concat(calls.chat, "\n"):find("[Workshop]", 1, true))
     end)
 
-    it("T8. the menu's own starts are untouched: no preset, the halves unlocked, Official by default", function()
-        stub_bot()
-        Bot.setup_vs_bot(nil, "hard")
-        Setup.select_seeker("red", "sigrith")
-        Setup.select_seeker("blue", "griza")
-        assert.is_true(Setup.open_decks())
-        for _, side in ipairs({ "red", "blue" }) do
-            assert.is_nil(D.sides[side].preset)
-            assert.is_nil(D.sides[side].locked)
-            assert.are.equal("official", D.choice_of(side).kind)
+    it(
+        "T8. the menu's own starts are untouched: no preset, the halves unlocked, the recommended option by default",
+        function()
+            stub_bot()
+            Bot.setup_vs_bot(nil, "hard")
+            Setup.select_seeker("red", "sigrith")
+            Setup.select_seeker("blue", "griza")
+            assert.is_true(Setup.open_decks())
+            -- AMENDED S407: a half opens on the recommended option (was: Official): Sigrith's Male Lab pick; Griza's
+            -- Male Lab pick is its Malediction Stats list, so the bot half opens on that list
+            local want = { red = "malelab", blue = "community" }
+            for _, side in ipairs({ "red", "blue" }) do
+                assert.is_nil(D.sides[side].preset)
+                assert.is_nil(D.sides[side].locked)
+                assert.are.equal(want[side], D.choice_of(side).kind, side)
+            end
+            assert.are_not.equal(D.PRESET_LINE, writes["engineDecksHint_Red.text"])
+            assert.is_true(D.choose("blue", "mstats"))
+            -- a preset is forgotten by the next open
+            assert.is_true(D.preset({
+                red = { seeker = "sigrith", kind = "custom", cards = DeckBuild.lists_for("sigrith").official.cards },
+                blue = { seeker = "griza", kind = "official", cards = DeckBuild.lists_for("griza").official.cards },
+            }))
+            assert.is_true(D.sides.red.locked)
+            -- a counter that is not its Seeker's first list: that very list plays, and its wall shows
+            local pol = DeckBuild.lists_for("polinore").community
+            assert.is_true(#pol >= 2)
+            D.open({ red = "sigrith", blue = "polinore" })
+            assert.is_true(D.preset({
+                red = { seeker = "sigrith", kind = "custom", cards = DeckBuild.lists_for("sigrith").official.cards },
+                blue = { seeker = "polinore", kind = "community", name = pol[2].name, cards = pol[2].cards },
+            }))
+            assert.are.equal(pol[2].name, D.choice_of("blue").name)
+            assert.are.same(pol[2].cards, D.choice_of("blue").cards)
+            assert.are.same(DeckBuild.entries(pol[2].cards), D.entries_of("blue"))
+            assert.are_not.same(DeckBuild.entries(pol[1].cards), D.entries_of("blue"))
+            D.open({ red = "sigrith", blue = "griza" })
+            assert.is_nil(D.sides.red.preset)
+            assert.is_false(D.preset({ red = {} }))
+            D.close()
+            assert.is_false(D.preset({ red = {}, blue = {} }))
         end
-        assert.are_not.equal(D.PRESET_LINE, writes["engineDecksHint_Red.text"])
-        assert.is_true(D.choose("blue", "mstats"))
-        -- a preset is forgotten by the next open
-        assert.is_true(D.preset({
-            red = { seeker = "sigrith", kind = "custom", cards = DeckBuild.lists_for("sigrith").official.cards },
-            blue = { seeker = "griza", kind = "official", cards = DeckBuild.lists_for("griza").official.cards },
-        }))
-        assert.is_true(D.sides.red.locked)
-        -- a counter that is not its Seeker's first list: that very list plays, and its wall shows
-        local pol = DeckBuild.lists_for("polinore").community
-        assert.is_true(#pol >= 2)
-        D.open({ red = "sigrith", blue = "polinore" })
-        assert.is_true(D.preset({
-            red = { seeker = "sigrith", kind = "custom", cards = DeckBuild.lists_for("sigrith").official.cards },
-            blue = { seeker = "polinore", kind = "community", name = pol[2].name, cards = pol[2].cards },
-        }))
-        assert.are.equal(pol[2].name, D.choice_of("blue").name)
-        assert.are.same(pol[2].cards, D.choice_of("blue").cards)
-        assert.are.same(DeckBuild.entries(pol[2].cards), D.entries_of("blue"))
-        assert.are_not.same(DeckBuild.entries(pol[1].cards), D.entries_of("blue"))
-        D.open({ red = "sigrith", blue = "griza" })
-        assert.is_nil(D.sides.red.preset)
-        assert.is_false(D.preset({ red = {} }))
-        D.close()
-        assert.is_false(D.preset({ red = {}, blue = {} }))
-    end)
+    )
 end)
 
 -- =====================================================================================================================
@@ -859,18 +869,22 @@ end)
 
 -- =====================================================================================================================
 describe("S400 I: the Top ranked icon's picture (registered 2026-12-29)", function()
-    it("I1. the Workshop's counter slot 3 and the Decks screen's Top ranked show the picture, not '#1'", function()
-        local registered = false
-        for _, a in ipairs(Setup.faction_assets()) do
-            registered = registered or a.name == D.RANKED_ICON_URL
+    -- AMENDED S407: the Decks screen's third icon is Male Lab now (its own picture); Top ranked is the Workshop's
+    it(
+        "I1. the Workshop's counter slot 3 shows the Top ranked picture; the Decks screen's slot 3 Male Lab's",
+        function()
+            local registered = false
+            for _, a in ipairs(Setup.faction_assets()) do
+                registered = registered or a.name == D.RANKED_ICON_URL
+            end
+            assert.is_true(registered, "MENU_ART registers the ranked picture")
+            workshop_with("sigrith")
+            assert.are.equal("false", writes["engineAnalyserIconGlyph_Counter_3.active"])
+            assert.are.equal("true", writes["engineAnalyserIconImg_Counter_3.active"])
+            assert.are.equal(D.RANKED_ICON_URL, writes["engineAnalyserIconImg_Counter_3.image"])
+            D.open({ red = "sigrith", blue = "thundersteps" })
+            assert.are.equal("true", writes["engineDecksIconImg_Red_3.active"])
+            assert.are.equal(D.MALELAB_ICON_URL, writes["engineDecksIconImg_Red_3.image"])
         end
-        assert.is_true(registered, "MENU_ART registers the ranked picture")
-        workshop_with("sigrith")
-        assert.are.equal("false", writes["engineAnalyserIconGlyph_Counter_3.active"])
-        assert.are.equal("true", writes["engineAnalyserIconImg_Counter_3.active"])
-        assert.are.equal(D.RANKED_ICON_URL, writes["engineAnalyserIconImg_Counter_3.image"])
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.are.equal("true", writes["engineDecksIconImg_Red_3.active"])
-        assert.are.equal(D.RANKED_ICON_URL, writes["engineDecksIconImg_Red_3.image"])
-    end)
+    )
 end)
