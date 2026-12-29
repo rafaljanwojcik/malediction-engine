@@ -73,23 +73,23 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
      test game), so adding it later does not mean rebuilding the screen.
 3. **Deck analysis inside the mod (the Deck Workshop), before any release (owner, 2026-12-28)** (possibly a fourth main branch of the menu): analyse the player's deck, build a
    counter to it, play a game against the counter. Detail under "a deck analyser and builder" below.
-   Its screen is built together with the Decks screen of item 2, with placeholder content in the analysis
-   panel; the real statistics and the counter building follow (owner, 2026-12-27).
-   Agreed on 2026-12-28, in this order (detail and the figures behind it:
-   `docs/dev/community_content_test_plan.md`, "Next: a base of best decks per Seeker"):
-   - **A base of best decks per Seeker**: the decks with the best record, gathered from every public source. Today
-     only six Seekers have a Malediction Stats list and none was chosen by win rate.
-   - **A fourth deck option** on the Decks screen for the best deck (one option where it equals the Malediction
-     Stats list).
-   - **Measure it** against what exists: the deck alone, the advice alone, and both. The Seekers, decks and game
-     counts are confirmed with the owner before the games start.
-   - **The counter** is then picked from the Malediction Stats lists and the best decks; later the agent adapts
-     it to the player's list.
-   - **A deck building rules document** from the community's notes, statistics and content creators' guidelines.
-   - **Building a deck inside the Workshop**: today a mock ("Build here (preview)"). To build: a Seeker row, then
-     a row per card rank (Basic, Elite, Unique); each row shows its cards and one empty card with a plus after
-     them, which moves right until the row is full.
+   Built on 2026-12-29 (detail: `docs/decisions.md`, the Deck Workshop entry): the fourth deck option "Top
+   ranked" (malediction.gg lists), a deck builder in the Workshop (Seeker row, a row per rank with one "+" tile,
+   the card pool, the legality check with the faction rule), an analysis from the deck's cards, the counter pick
+   from the Malediction Stats and top-ranked lists, the agent's comment, suggested swaps and adapted counter over
+   the connector, a test game against the counter on Normal or Hard, and the deck building guide the agent reads
+   (`scripts/agent_bridge/DECK_BUILDING.md`). Checked live once on Normal.
+   Still to do:
+   - The owner's look at the Workshop screen and its wording.
+   - A Hard test game against an agent-adapted counter: the agent is not told that deck's cards up front (it
+     learns them as it draws). Send the list with the setup.
+   - The faction table (`data/seeker_sigils.json`) rests on the shipped lists for seven Seekers' second faction,
+     and the card data holds one faction per card and none for 22 cards: confirm against the printed cards.
+   - Matchup figures per Seeker pair are read from Malediction Stats pages copied on 2026-12-26; some pairs have
+     none.
+   - Measure the options: results of the three arms are in `docs/dev/community_content_test_plan.md`.
    - The Deck Workshop is for solo play against the bot, not for online games.
+
 4. **Release.** A short video that documents every improvement since the last update; a report for the people
    behind Malediction Stats with an overview of everything explored with their material; then the Workshop update.
    The Workshop update waits until the deck analyser (item 3) is fully built (owner, 2026-12-27).

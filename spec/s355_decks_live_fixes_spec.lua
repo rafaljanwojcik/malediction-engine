@@ -80,7 +80,7 @@ describe("S355 B: every icon label fits its box", function()
     local function label_tags(cap)
         local xml = DecksUI.get_xml()
         local tags = {}
-        for n = 1, 3 do
+        for n = 1, DecksUI.ICON_SLOTS do
             tags[n] = xml:match('<Text id="engineDecksIconLabel_' .. cap .. "_" .. n .. '"[^>]*>')
             assert.is_truthy(tags[n], cap .. " " .. n)
         end
@@ -92,8 +92,10 @@ describe("S355 B: every icon label fits its box", function()
         local w = tonumber(attr(tag, "width"))
         local px = EM * tonumber(attr(tag, "fontSize"))
         local n = 0
+        -- AMENDED S394 (four icons, 170 px labels): the agent half's styles are pills, never labels (S384); their
+        -- fit is s384 S7's and s394 I3's
         for role, keys in pairs(DecksUI.ROLE_ICONS) do
-            for _, key in ipairs(keys) do
+            for _, key in ipairs(role ~= "agent" and keys or {}) do
                 local icon = DecksUI.ICONS[key]
                 for _, line in ipairs({ icon.line1, icon.line2, icon.off_line2 or "" }) do
                     n = n + 1
@@ -104,14 +106,14 @@ describe("S355 B: every icon label fits its box", function()
                 end
             end
         end
-        assert.is_true(n >= 24)
+        assert.is_true(n >= 21)
     end)
 
     it("B2. the label boxes do not overlap one another and stay inside the half; the ring is centred", function()
         for _, cap in ipairs({ "Red", "Blue" }) do
             local tags = label_tags(cap)
             local prev_right = 0
-            for n = 1, 3 do
+            for n = 1, DecksUI.ICON_SLOTS do
                 local x = tonumber(attr(tags[n], "offsetXY"):match("^(%-?%d+)"))
                 local w = tonumber(attr(tags[n], "width"))
                 assert.is_true(x >= prev_right, cap .. " " .. n .. " overlaps its neighbour")

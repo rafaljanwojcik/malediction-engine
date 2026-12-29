@@ -163,7 +163,8 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
   unless its card prints one ("within 6 inches", "nearby").
 - A unit that defeats itself with a spell (Gift of Flesh, Corpse Explosion on itself) ends its activation at once:
   no swift or Quicken window follows. Single Minded: no charge, no shift, never both a move and an attack in one
-  activation (FAQ); Speak no Evil stops spells and abilities that cost AP (Teleport), not Single Minded's free attack.
+  activation (FAQ), plus one free action of the kind it does (a third move or a third attack on 2 AP); Speak no
+  Evil stops spells and abilities that cost AP (Teleport), not Single Minded's free attack.
   Dreadheart's Presence: that activation the enemy makes no attack of any kind (no retaliation, Divine Retribution,
   Cleave or granted attack).
 - Persist: on a lethal hit, exhaust the unit to survive at 1 hp. Only a refreshed unit can, and it spends its
@@ -219,9 +220,12 @@ set a seat timeout and you do not answer in time, the built-in bot answers that 
 - Units, yours too, block paths and line of sight (not line of effect): a unit behind them
   has no path until they move, nor a shot (`CLOSED IN` names such units).
 - Obscuring terrain (Deathshroud Mire): "Only units on this terrain can trace line of sight through it." A shot or a
-  charge needs line of sight, so from outside a Mire neither crosses it: a unit inside or behind one is usually out
-  of both (FAQ: a charge onto it only with line of sight). Line of effect still passes; the relic Veilpiercer ignores
-  it for ranged attacks.
+  charge needs line of sight (FAQ: a charge onto it only with line of sight). From a unit not on a Mire, a target is
+  seen only along a line to some point of its base that does not cross the Mire: a unit wholly inside one is never
+  seen, a unit only partly inside can be seen at its part outside, and a unit behind one is seen only if a line
+  passes round it. A unit with any part of its base on a Mire traces line of sight through that piece (out of it,
+  and to units inside it), but not through another Mire (FAQ). Line of effect still passes; the relic Veilpiercer
+  ignores it for ranged attacks.
 
 ## Skills that change the target choice (`rules <skill>` has the text)
 - Protection N: N times per activation (anyone's) the unit may absorb one damage instance dealt to a nearby ally,

@@ -470,8 +470,32 @@ end
 ---@param on_windows_closed fun() runs once the triggers resolved
 function Actions._fire_activation_start(unit_id, async_ok, on_windows_closed)
     local payload = { unit_id = unit_id, continuations = async_ok and {} or nil }
+    -- Check-games item 4 (planeval14 000 p1: "3 damage when its next activation starts" read at the Relentless Surge
+    -- prompt, whose activation had started): the Hazardous slots this fire claims (terrain.lua: the tick is queued
+    -- at the fire, unowned, after every owned trigger) are kept with the drain while it runs, so a reader can say the
+    -- tick is still to land (Actions._start_drain). Bookkeeping only: nothing reads it to decide play.
+    local act = State.current_activation
+    local before = {}
+    for k in pairs(type(act) == "table" and act.hazardous_applied or {}) do
+        before[k] = true
+    end
     Events.fire_ordered("on_activation_start", payload)
     if payload.continuations then
+        local claimed = {}
+        for k in pairs(type(act) == "table" and act.hazardous_applied or {}) do
+            if not before[k] then
+                claimed[k] = true
+            end
+        end
+        local mark = { act = act, unit_id = unit_id, hazard_keys = claimed }
+        Actions._start_drain = mark
+        local tail = on_windows_closed
+        on_windows_closed = function(...)
+            if Actions._start_drain == mark then
+                Actions._start_drain = nil
+            end
+            return tail(...)
+        end
         Events.drain_continuations(payload.continuations, on_windows_closed, "on_activation_start")
         return
     end
@@ -1108,6 +1132,58 @@ function Actions.everkeep_attack_offers(unit_ids, on_finished)
     step()
 end
 
+-- S392 (check games item 5): Reload -- "This unit can perform only one ranged attack per activation." (SKILL_DB);
+-- July / December 2026 FAQ, RELOAD: "Can a unit with this ability perform a ranged attack during another unit's
+-- activation? (Such as gaining an attack by playing the Valorous Command spell). A: Yes." The limit is the Reload
+-- unit's OWN ranged attacks in the activation in progress. The active unit's count stays `ranged_attacks` (as
+-- before; the bot reads it); any other unit's is `ranged_by[unit_id]`. Counted at the doors a unit performs a ranged
+-- attack through: the basic attack (perform_attack), a granted attack and a granted-AP attack. The free attacks
+-- (Overwatch, the Fang's, a reactive charge's, Tempest Scepter's path attacks: December 2026 FAQ TEMPEST SCEPTER +
+-- RELOAD) are neither counted nor gated, as before.
+
+---The ranged attacks `unit_id` has performed in the activation in progress (0 outside one).
+---@param unit_id string
+---@return number
+function Actions.ranged_attacks_of(unit_id)
+    local act = State.current_activation
+    if type(act) ~= "table" then
+        return 0
+    end
+    if act.unit_id == unit_id then
+        return act.ranged_attacks or 0
+    end
+    return (type(act.ranged_by) == "table" and act.ranged_by[unit_id]) or 0
+end
+
+---Count one ranged attack of `unit_id` in the activation in progress (`n`: -1 takes one back; default 1).
+---@param unit_id string
+---@param n number|nil
+function Actions.note_ranged_attack(unit_id, n)
+    local act = State.current_activation
+    if type(act) ~= "table" then
+        return
+    end
+    n = n or 1
+    if act.unit_id == unit_id then
+        act.ranged_attacks = math.max(0, (act.ranged_attacks or 0) + n)
+        return
+    end
+    act.ranged_by = act.ranged_by or {}
+    act.ranged_by[unit_id] = math.max(0, (act.ranged_by[unit_id] or 0) + n)
+end
+
+---Has Reload unit `unit_id` performed its one ranged attack of this activation? false for a unit without Reload.
+---@param unit_id string
+---@return boolean
+function Actions.reload_spent(unit_id)
+    if not (EffectRegistry and EffectRegistry.has_skill and EffectRegistry.has_skill(unit_id, "Reload")) then
+        return false
+    end
+    return Actions.ranged_attacks_of(unit_id) >= 1
+end
+
+Actions.RELOAD_REASON = "Reload: only one ranged attack per activation"
+
 ---Perform a full attack action (async due to dice rolling).
 ---@param attacker_id string Must be the currently activated unit
 ---@param target_id string
@@ -1195,13 +1271,13 @@ function Actions.perform_attack(attacker_id, target_id, attack_type, callback, o
         return
     end
 
-    -- Reload: max 1 ranged attack per activation
+    -- Reload: max 1 ranged attack per activation (S392: the attacker's own count, its granted shots included)
     if attack_type == "ranged" and EffectRegistry and EffectRegistry.has_skill(attacker_id, "Reload") then
-        if (State.current_activation.ranged_attacks or 0) >= 1 then
+        if Actions.reload_spent(attacker_id) then
             if not free then
                 State.current_activation.ap = State.current_activation.ap + Config.AP_COST_ATTACK
             end
-            callback({ valid = false, reason = "Reload: only one ranged attack per activation" })
+            callback({ valid = false, reason = Actions.RELOAD_REASON })
             return
         end
     end
@@ -3239,12 +3315,21 @@ function Actions.execute_granted_attack(unit_id, target_id, attack_type, callbac
         callback({ valid = false, reason = pre.reason })
         return
     end
+    -- S392 (check games item 5): Reload is the unit's own one ranged attack per activation, a granted one included;
+    -- refused before the grant is consumed (it stays open for a melee answer)
+    if attack_type == "ranged" and Actions.reload_spent(unit_id) then
+        callback({ valid = false, reason = Actions.RELOAD_REASON })
+        return
+    end
 
     -- Consume the grant, then delegate to the shared free-attack core.
     local ga = Spells.consume_granted_action(unit_id, "attack")
     if not ga then
         callback({ valid = false, reason = "no granted attack available" })
         return
+    end
+    if attack_type == "ranged" then
+        Actions.note_ranged_attack(unit_id) -- S392: declared from here on
     end
 
     -- S138 (owner ruling 2026-11-16, round 7 U-15; FAQ p11 "Can units make
@@ -4252,8 +4337,26 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
             callback({ valid = false, reason = validation.reason })
             return
         end
+        -- S392 (check games item 5): Reload counts the unit's granted-AP shots too
+        if attack_type == "ranged" and Actions.reload_spent(unit_id) then
+            refund_grant()
+            callback({ valid = false, reason = Actions.RELOAD_REASON })
+            return
+        end
+        local refund_attack = refund_grant
+        if attack_type == "ranged" then
+            Actions.note_ranged_attack(unit_id)
+            local counted_in = State.current_activation
+            -- a refund (no die could be rolled: no attack) takes the count back too
+            refund_attack = function()
+                refund_grant()
+                if State.current_activation == counted_in then
+                    Actions.note_ranged_attack(unit_id, -1)
+                end
+            end
+        end
 
-        _granted_action_attack(unit_id, params.target_id, attack_type, refund_grant, callback, "granted attack")
+        _granted_action_attack(unit_id, params.target_id, attack_type, refund_attack, callback, "granted attack")
     elseif sub_action == "move" then
         -- S80 (CP-j): the same bound as Actions.execute_granted_move -- the
         -- grant's cap if it carries one (none does today), else SPD.
@@ -5137,6 +5240,7 @@ function Actions.reset()
     Actions.reset_attack_window_depth()
     State.current_activation = nil
     Actions._saved_activation = nil
+    Actions._start_drain = nil
     State.activation_order = {
         last_player = nil,
         -- D5: the initiative holder's "who activates first" answer. Listed

@@ -1,0 +1,64 @@
+{
+  "_about": "The faction sigils each Seeker bears, for the deck-building faction rule (docs/reference/game_rules.md s18, line 718; RB p26 via docs/reference/rules_july2026_diff.md row 37 and item 15): a card bearing faction sigils goes in a deck only if the Seeker bears ALL of them; a card bearing none goes in any deck. Faction names are data/card_database.json's `faction` strings. How the table was obtained: the rule texts name only Auric's sigils (RB p26: Order of the Shattered Throne and Primal Blood). For every other Seeker the table is the set of factions of the deck cards in every list the mod ships for it (the box deck in data/card_effect_tags.json \"decks\", scripts/agent_bridge/community_decks.json, scripts/agent_bridge/ranked_decks.json), checked against the Seeker card's own faction in data/card_database.json and the statements listed per Seeker under `evidence`. Where a Seeker's second sigil rests on list evidence only, `basis` is \"lists\"; \"text\" means a rule or product text names the sigils; \"card\" means the Seeker card's own faction and every list agree on one sigil. lua/setup.lua SEEKER_LIST `faction` is the menu badge's colour key (one per Seeker, \"neutral\" for Griza and Kar-Mamok) and was not used as sigil evidence. Limits: data/card_database.json holds ONE faction per card, so a card that bears two sigils (the printed Jonru's Collector shows both, docs/decisions.md:1570) reads as one, and the rule's 'ALL those sigils' cannot be checked for it; and a factionless row may be a scraping gap rather than a card without a sigil (scripts/agent_bridge/DECK_BUILDING.md section 8).",
+  "_factionless": "A card with no faction (`faction` absent or null in data/card_database.json) is allowed in every deck: 'Factionless cards (no sigils) go in any deck' (game_rules.md:718); 'If a card bears no faction sigil, it means that it is not associated with any faction and can be included in any deck' (RB p26, rules_july2026_diff.md:191).",
+  "auric": {
+    "sigils": ["Order of the Shattered Throne", "Primal Blood"],
+    "basis": "text",
+    "evidence": "RB p26: 'Decks using Auric Evenhand as a Seeker can include cards from the Order of the Shattered Throne, Primal Blood, and cards that belong to both Order and Primal' (rules_july2026_diff.md:67). Seeker card: Order. Lists: Order and Primal (box, ranked)."
+  },
+  "griza": {
+    "sigils": ["Order of the Shattered Throne", "Legion of the Fallen"],
+    "basis": "text",
+    "evidence": "Official product overview: 'a DUAL-FACTION seeker: spirits of the Legion of the Fallen AND holy knights of the Order of the Shattered Throne' (docs/dev/seeker_notes/griza_community.md:6). Seeker card: no faction in DB. Lists: Order and Legion (box, community, ranked)."
+  },
+  "ingor": {
+    "sigils": ["Primal Blood", "Legion of the Fallen"],
+    "basis": "lists",
+    "evidence": "Seeker card: Primal. Legion rests on the lists only (box deck and ranked list)."
+  },
+  "jonru": {
+    "sigils": ["Conclave of the Spheres", "Legion of the Fallen"],
+    "basis": "lists",
+    "evidence": "Seeker card: Conclave. Legion rests on the lists (box, community, ranked); the printed Jonru's Collector shows both marks (docs/decisions.md:1570), which a Conclave-only Seeker could not take."
+  },
+  "liena": {
+    "sigils": ["Conclave of the Spheres", "Primal Blood"],
+    "basis": "lists",
+    "evidence": "Key liena is the Seeker Kar-Mamok (Liena, Who Dreams is the Legacy). Seeker card: no faction in DB. Both sigils rest on the lists only (box deck and ranked list)."
+  },
+  "londriel": {
+    "sigils": ["Conclave of the Spheres", "Order of the Shattered Throne"],
+    "basis": "lists",
+    "evidence": "Seeker card: Conclave. Order rests on the lists only (box deck and ranked list)."
+  },
+  "morrida": {
+    "sigils": ["Legion of the Fallen", "Conclave of the Spheres"],
+    "basis": "lists",
+    "evidence": "Seeker card: Legion. Conclave rests on the lists only (box, community, ranked)."
+  },
+  "nartak": {
+    "sigils": ["Order of the Shattered Throne", "Primal Blood"],
+    "basis": "lists",
+    "evidence": "Seeker card: Primal. Order rests on the lists only (box, community, ranked)."
+  },
+  "polinore": {
+    "sigils": ["Conclave of the Spheres"],
+    "basis": "card",
+    "evidence": "Seeker card: Conclave. Lists: Conclave only, plus factionless items (box, community, ranked)."
+  },
+  "sigrith": {
+    "sigils": ["Order of the Shattered Throne"],
+    "basis": "card",
+    "evidence": "Seeker card: Order. Lists: Order only, plus factionless items (box, ranked)."
+  },
+  "thundersteps": {
+    "sigils": ["Primal Blood"],
+    "basis": "card",
+    "evidence": "Seeker card: Primal. Lists: Primal only, plus factionless items (box, community, ranked)."
+  },
+  "vorendal": {
+    "sigils": ["Legion of the Fallen"],
+    "basis": "card",
+    "evidence": "Seeker card: Legion. Lists: Legion only, plus a factionless item (box, ranked)."
+  }
+}

@@ -36,7 +36,7 @@ representatives; the game, its cards, its rules and the original mod belong to t
 | **Opponents at three levels** | **Easy** to learn against, **Normal** for regular play, and **Hard**, the real fight: an AI model that plays the other seat from its own chat window and can talk about its moves. |
 | **Lessons and a guided game** | Step-by-step lessons on a scripted game (a pointer shows every click and drag), then a guided first game with a tip for every step. |
 | **Your own way to play** | Hot seat and online 1v1 both work, on Windows and Mac; online, each player sees only their own hand and prompts. One switch on the menu turns the engine off, and the table is the official mod again, played by hand. |
-| **Your deck, your way** | Before each game, pick each side's deck: the box deck, a Malediction Stats community list, or your own deck from a deck-builder link. |
+| **Your deck, your way** | Before each game, pick each side's deck: the box deck, a Malediction Stats community list, the top-ranked malediction.gg list for that Seeker, or your own deck from a deck-builder link. |
 
 <div align="center">
 <table>

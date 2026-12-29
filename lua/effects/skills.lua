@@ -1294,6 +1294,32 @@ local function _attack_riders(attacker_id, target_id, attack_type, result)
     return 0
 end
 
+---S403: the skill whose extra damage a skill attack adds, by its printed name: `opts.bonus_name`, else the die
+---prompt's `reason` ("focused_blast" -> "Focused Blast") when that is a skill the engine defines; nil otherwise (the
+---roll line then calls the extra "modifiers", as before).
+---@param opts table _run_skill_attack's opts
+---@return string|nil
+local function _skill_attack_word(opts)
+    if type(opts) ~= "table" then
+        return nil
+    end
+    if type(opts.bonus_name) == "string" and opts.bonus_name ~= "" then
+        return opts.bonus_name
+    end
+    if type(opts.reason) ~= "string" or opts.reason == "" then
+        return nil
+    end
+    local words = {}
+    for w in opts.reason:gmatch("[^_]+") do
+        words[#words + 1] = w:sub(1, 1):upper() .. w:sub(2)
+    end
+    local name = table.concat(words, " ")
+    if (APSkills.DEFINITIONS and APSkills.DEFINITIONS[name]) or (SKILL_DB and SKILL_DB[name]) then
+        return name
+    end
+    return nil
+end
+
 ---Apply skill-attack damage through the full combat damage pipeline (so
 ---on_damage_about_to_be_dealt reactions — Distract, Protection, Resistance,
 ---Vexillum — fire on skill hits exactly as on a basic attack) and commit the
@@ -1313,12 +1339,22 @@ end
 ---@param after fun(absorber_defeated: boolean|nil, absorber_nearby: boolean|nil, absorbed_by: string|nil)
 ---@param absorber_id string|nil
 ---@param attack_type string "melee"|"ranged" (S261: the damage's source_context and the pre-damage event carry it)
-local function _apply_skill_attack_damage(attacker_id, target_id, amount, result, after, absorber_id, attack_type)
+local function _apply_skill_attack_damage(
+    attacker_id,
+    target_id,
+    amount,
+    result,
+    after,
+    absorber_id,
+    attack_type,
+    named
+)
     State.clear_undo()
     -- S99 F3: a skill attack had no chat line (live: Smite defeated its target
     -- and the chat showed only the die). `amount` carries the skill's bonus.
+    -- S403: `named` names that bonus on the line (Combat.damage_note).
     if Combat.announce_attack then
-        Combat.announce_attack(attacker_id, target_id, result, "skill attack", amount)
+        Combat.announce_attack(attacker_id, target_id, result, "skill attack", amount, named)
     end
     local function apply()
         if not State.units[target_id] then
@@ -1525,20 +1561,25 @@ local function _run_skill_attack(unit_id, target_id, attack_type, opts, callback
                 end
                 dealt = true
                 local amount = result.damage
+                -- S403 (planeval15 game 013): the skill's own extra damage by name on the roll line
+                local named = {}
+                local skill_word = _skill_attack_word(opts)
                 if opts.bonus ~= nil or extra ~= nil then
                     local bonus = (opts.bonus or 0) + (tonumber(extra) or 0)
                     -- S166 E1: on every class, kept on a Distract graze.
                     result.extra_damage = bonus
                     amount = amount + bonus
+                    named[#named + 1] = { name = skill_word, amount = bonus }
                 end
                 -- read after the hit window: a Disembody graze is no hit
                 local rt = result.result_type
                 if opts.hit_bonus and (rt == "hit" or rt == "crit_hit") then
                     amount = amount + opts.hit_bonus
+                    named[#named + 1] = { name = skill_word, amount = opts.hit_bonus }
                 end
                 _apply_skill_attack_damage(unit_id, target_id, amount, result, function(ad, an, ab)
                     _skill_attack_tail(a, ad, an, ab)
-                end, absorber_id, attack_type)
+                end, absorber_id, attack_type, (skill_word and #named > 0) and named or nil)
             end
             if opts.before_damage then
                 opts.before_damage(result, deal)

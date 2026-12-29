@@ -43,7 +43,8 @@ do
     D.ROW_HEAD_Y, D.ROW_HEAD_H = 84, 14
     D.ICON_SIZE, D.ICON_Y = 84, 106
     D.LABEL_Y, D.LABEL_H, D.LABEL_FONT = 194, 36, 15
-    D.PILL_H, D.PILL_FONT = 54, 19
+    -- (S394: 18, was 19: four pills of 170 px hold "Malediction Stats" bold)
+    D.PILL_H, D.PILL_FONT = 54, 18
     D.CUSTOM_Y, D.CUSTOM_H = 236, 28
     D.COUNT_Y, D.COUNT_H = 266, 20
     D.WALL_Y, D.WALL_BOTTOM = 290, 704
@@ -103,6 +104,10 @@ do
     ---The Malediction Stats logo's address, when there is one (nil: the icon draws its stand-in letters). Fill this
     ---one constant in to give the icon its logo; nothing else changes.
     D.MSTATS_LOGO_URL = "engineMenu_mstats"
+    ---S394: the Top ranked icon's picture: a custom UI asset name. Until lua/setup.lua registers it (MENU_ART +
+    ---MENU_ART_KEYS "ranked", which Setup.faction_assets turns into "engineMenu_ranked"), the icon draws its glyph
+    ---(D.icon_picture: an asset name no registered asset bears is not shown).
+    D.RANKED_ICON_URL = "engineMenu_ranked"
 
     ---THE ICON TABLE: every icon's look in one place. `image` is a picture (D.ART's `image` kind: an asset name or an
     ---address) shown whole; `crop` cuts a square out of a D.ART picture instead ({ art, span = the source pixels the
@@ -125,6 +130,17 @@ do
             line1 = "Malediction Stats",
             line2 = "community list",
             off_line2 = "no list yet",
+        },
+        -- S394: the Seeker's top-ranked list of the malediction.gg deck listing
+        -- (scripts/agent_bridge/ranked_decks.json)
+        ranked = {
+            glyph = "#1",
+            image = D.RANKED_ICON_URL,
+            line1 = "Top ranked",
+            line2 = "malediction.gg list",
+            off_line2 = "no list yet",
+            -- (the greyed line when the ranked list is the Malediction Stats one: the two are one option)
+            same_line2 = "same as Stats list",
         },
         -- the spun logo of the Seeker panel: its vortex on the half's own colour (centres measured)
         custom = {
@@ -159,6 +175,16 @@ do
             off_line2 = "no list yet",
             desc = "Malediction Stats powered: their community deck and the strategy written for it.",
         },
+        -- S394: the top-ranked deck with the Base advice (the connector is sent the "official" style, D.SENT_STYLE)
+        style_ranked = {
+            glyph = "#1",
+            image = nil,
+            line1 = "Top ranked",
+            line2 = "malediction.gg list",
+            off_line2 = "no list yet",
+            same_line2 = "same as Stats list",
+            desc = "Plays the top-ranked malediction.gg deck with its default strategy.",
+        },
         -- S353: the Deck Analyser's counter deck (lua/analyser_ui.lua); not built yet, so always greyed
         counter_built = {
             glyph = "C",
@@ -168,14 +194,36 @@ do
             off_line2 = "not built yet",
         },
     }
-    ---Which icon each of the three slots shows, by the half's role ("bot": no Custom).
+    ---Which icon each slot shows, by the half's role ("bot": no Custom). S394: four slots (Top ranked third).
     D.ROLE_ICONS = {
-        human = { "official", "mstats", "custom" },
-        bot = { "official", "mstats" },
-        agent = { "style_official", "style_strategist", "style_mstats" },
+        human = { "official", "mstats", "ranked", "custom" },
+        bot = { "official", "mstats", "ranked" },
+        agent = { "style_official", "style_strategist", "style_mstats", "style_ranked" },
     }
-    ---The style key an agent icon stands for (AgentLink.on_hard_style_ready's first argument).
-    D.STYLE_OF = { style_official = "official", style_strategist = "strategist", style_mstats = "mstats" }
+    ---S394: the icon slots a half declares (the longest ROLE_ICONS row).
+    D.ICON_SLOTS = 4
+    ---The style key an agent icon stands for (a half's s.style).
+    D.STYLE_OF = {
+        style_official = "official",
+        style_strategist = "strategist",
+        style_mstats = "mstats",
+        style_ranked = "ranked",
+    }
+    ---S394: the style the connector is sent for a half's style, where they differ (AgentLink.on_hard_style_ready's
+    ---first argument): Top ranked plays its deck with the Base advice, a style the connector already knows.
+    D.SENT_STYLE = { ranked = "official" }
+    ---S400: a Deck Workshop test game's preset halves (D.preset): the line they show, the style an agent half plays a
+    ---preset deck with (a Malediction Stats list with its strategy; any other deck with the Base advice), the icon
+    ---shown picked, and the agent half's style line.
+    D.PRESET_LINE = "Deck Workshop test game"
+    D.PRESET_STYLE = { community = "mstats", ranked = "ranked", custom = "official", official = "official" }
+    D.PRESET_ICON = { community = "mstats", ranked = "ranked", custom = "custom", official = "official" }
+    D.PRESET_DESC = {
+        community = "Plays the Workshop's counter deck, a Malediction Stats list, with the strategy written for it.",
+        ranked = "Plays the Workshop's counter deck, a top-ranked list, with the Base advice.",
+        custom = "Plays the counter deck built in the Workshop, with the Base advice.",
+        official = "Plays the Workshop's counter deck, the box deck, with the Base advice.",
+    }
     ---S384: the Hard opponent's play styles, in pill order. (ROLE_ICONS.agent keeps naming them, so a driver's
     ---click_icon on an agent half still picks a style; the agent half paints pills, never icons.)
     D.STYLES = D.ROLE_ICONS.agent
@@ -361,15 +409,66 @@ do
         return s and s.lists and s.lists.community and s.lists.community[1] or nil
     end
 
+    ---S394: the top-ranked list a half would play (the first), or nil.
+    function D.ranked_view(s)
+        return s and s.lists and s.lists.ranked and s.lists.ranked[1] or nil
+    end
+
+    ---S394: is the half's ranked list the very list of its first community one (then the two are one option, and
+    ---Top ranked is greyed)?
+    function D.ranked_is_community(s)
+        local r, c = D.ranked_view(s), D.community_view(s)
+        if not (r and c and r.cards and c.cards) then
+            return false
+        end
+        for name, n in pairs(r.cards) do
+            if c.cards[name] ~= n then
+                return false
+            end
+        end
+        for name in pairs(c.cards) do
+            if r.cards[name] == nil then
+                return false
+            end
+        end
+        return true
+    end
+
+    ---The lists an icon of a half offers: the half's own, or (U18) after a custom deck switched the Seeker, the
+    ---picked Seeker's (a list icon brings the picked Seeker back). An agent half has no custom deck.
+    function D._offer_view(s, icon)
+        if
+            (icon == "mstats" or icon == "ranked")
+            and s.choice == "custom"
+            and s.picked
+            and s.picked.seeker ~= s.seeker
+        then
+            return { lists = s.picked.lists }
+        end
+        return s
+    end
+
+    ---The second label line of a greyed icon, when it is not the icon's off_line2 (S394: Top ranked that is the
+    ---Malediction Stats list).
+    function D.off_line2(s, icon)
+        if (icon == "ranked" or icon == "style_ranked") and s then
+            local view = D._offer_view(s, icon)
+            if D.ranked_view(view) and D.ranked_is_community(view) then
+                return D.ICONS[icon].same_line2
+            end
+        end
+        return nil
+    end
+
     ---Is the icon available in this half (a greyed icon is inert)?
     function D.icon_available(s, icon)
         if icon == "mstats" or icon == "style_mstats" then
             -- (U18) after a custom deck switched the Seeker, Malediction Stats goes back to the picked Seeker's list
-            local view = s
-            if icon == "mstats" and s.choice == "custom" and s.picked and s.picked.seeker ~= s.seeker then
-                view = { lists = s.picked.lists }
-            end
-            return D.community_view(view) ~= nil
+            return D.community_view(D._offer_view(s, icon)) ~= nil
+        end
+        if icon == "ranked" or icon == "style_ranked" then
+            local view = D._offer_view(s, icon)
+            return D.ranked_view(view) ~= nil and not D.ranked_is_community(view)
         end
         if icon == "custom" then
             return s.role == "human"
@@ -396,14 +495,29 @@ do
         if not s then
             return nil
         end
-        local kind = s.choice
-        if s.role == "agent" then
-            kind = (s.style == "mstats") and "community" or "official"
+        -- (S400) a Deck Workshop test game's half plays its preset deck, whatever the icons would pick
+        if s.preset then
+            local p = s.preset
+            local pstyle = nil
+            if s.role == "agent" then
+                pstyle = D.SENT_STYLE[s.style] or s.style or "official"
+            end
+            return { seeker = s.seeker, kind = p.kind, name = p.name, cards = p.cards, faces = p.faces, style = pstyle }
         end
-        local out = { seeker = s.seeker, style = (s.role == "agent") and (s.style or "official") or nil }
+        local kind = s.choice
+        local style = nil
+        if s.role == "agent" then
+            kind = (s.style == "mstats") and "community" or (s.style == "ranked") and "ranked" or "official"
+            style = s.style or "official"
+            style = D.SENT_STYLE[style] or style
+        end
+        local out = { seeker = s.seeker, style = style }
         local cv = D.community_view(s)
+        local rv = D.ranked_view(s)
         if kind == "community" and cv then
             out.kind, out.name, out.cards = "community", cv.name, cv.cards
+        elseif kind == "ranked" and rv then
+            out.kind, out.name, out.cards = "ranked", rv.name, rv.cards
         elseif kind == "custom" and s.custom then
             out.kind, out.name, out.cards, out.faces =
                 "custom", s.custom.name or "Custom", s.custom.cards, s.custom.faces
@@ -420,11 +534,16 @@ do
         if not c then
             return {}
         end
+        if D.sides[side].preset then
+            return D.sides[side].preset.entries
+        end
         if c.kind == "custom" then
             return (DeckBuild and DeckBuild.entries) and DeckBuild.entries(c.cards, c.faces) or {}
         end
         local s = D.sides[side]
-        local view = (c.kind == "community") and D.community_view(s) or (s.lists and s.lists.official)
+        local view = (c.kind == "community") and D.community_view(s)
+            or (c.kind == "ranked") and D.ranked_view(s)
+            or (s.lists and s.lists.official)
         return (view and view.entries) or {}
     end
 
@@ -432,13 +551,27 @@ do
     -- The XML (installed once by main.lua's onLoad)
     -- =================================================================
 
-    ---S355: the three icons' spacing, which is also each label's width. 170, not 140: at 12 px a character is about
+    ---S355: the icons' spacing, which is also each label's width. 170, not 140: at 12 px a character is about
     ---6 px, and "plans ahead, uses lookups" (25 characters, 150 px) was cut in a 140 px box.
     ---S388: 210 (was 170), for the larger icons and their 15 px labels.
-    D.ICON_STEP = 210
+    ---S394: 170 (was 210), for four icons: the four label boxes take 680 of the half's 720. The longest label line a
+    ---deck half shows is "malediction.gg list" (19 characters, about 143 px at 15 px).
+    D.ICON_STEP = 170
 
-    function D._icon_x(n)
-        return math.floor((D.HALF_W - 3 * D.ICON_STEP) / 2) + (n - 1) * D.ICON_STEP
+    ---Slot n's left edge (its label box's; the ring is centred in it) in a row of `count` slots (default
+    ---D.ICON_SLOTS) centred on the half.
+    function D._icon_x(n, count)
+        count = count or D.ICON_SLOTS
+        return math.floor((D.HALF_W - count * D.ICON_STEP) / 2) + (n - 1) * D.ICON_STEP
+    end
+
+    ---S394: the Hard opponent's style pills: PILL_W wide, PILL_GAP apart, the row centred on the half.
+    D.PILL_W, D.PILL_GAP = 170, 4
+
+    function D._pill_x(n)
+        local count = #D.STYLES
+        return math.floor((D.HALF_W - (count * D.PILL_W + (count - 1) * D.PILL_GAP)) / 2)
+            + (n - 1) * (D.PILL_W + D.PILL_GAP)
     end
 
     ---Slot i's upper left in its half, for the card size `sz` (D.card_size_for; default the 4-row size).
@@ -597,10 +730,37 @@ do
                 offset = string.format("%d %d", r(win / 2 - cx * k), r(cy * k - win / 2)),
             }
         end
-        if icon.image then
+        if icon.image and D.image_known(icon.image) then
             return { image = icon.image, w = tostring(win), h = tostring(win), offset = "0 0" }
         end
         return nil
+    end
+
+    ---S394: may an icon show this picture? An address always; a custom UI asset name only when Setup registers an
+    ---asset of that name (Setup.faction_assets; without Setup to ask, yes, as before). Never throws.
+    ---@param image string
+    ---@return boolean
+    function D.image_known(image)
+        if type(image) ~= "string" or image == "" then
+            return false
+        end
+        if image:find("://", 1, true) then
+            return true
+        end
+        local setup = rawget(_G, "Setup")
+        if type(setup) ~= "table" or type(setup.faction_assets) ~= "function" then
+            return true
+        end
+        local ok, rows = pcall(setup.faction_assets)
+        if not ok or type(rows) ~= "table" then
+            return true
+        end
+        for _, row in ipairs(rows) do
+            if type(row) == "table" and row.name == image then
+                return true
+            end
+        end
+        return false
     end
 
     ---S383 (owner, 2026-12-28): a section's background, as the SELECT YOUR SEEKERS panel draws each side: its
@@ -731,7 +891,8 @@ do
     end
 
     ---Paint one icon: `key` an ICONS key (nil: the slot is hidden), `on` available (greyed when not), `picked`.
-    function D.paint_icon_slot(prefix, cap, n, key, on, picked)
+    ---(S394: `off_text`, when given, is a greyed icon's second line in place of its off_line2.)
+    function D.paint_icon_slot(prefix, cap, n, key, on, picked, off_text)
         local C = D.COLOR
         local id = cap .. "_" .. n
         local ring = prefix .. "IconRing_" .. id
@@ -763,7 +924,7 @@ do
             D._paint(glyph, "color", tint)
             D._paint(glyph, "active", "true")
         end
-        local line2 = (not on and icon.off_line2) or icon.line2
+        local line2 = (not on and (off_text or icon.off_line2)) or icon.line2
         D._paint(label, "text", icon.line1 .. "\n" .. line2)
         D._paint(label, "color", tint)
     end
@@ -1296,9 +1457,9 @@ do
                 C.muted
             )
         )
-        -- the three icons
+        -- the icons (S394: four; a bot half's three are moved to the middle when painted, D._paint_icon)
         local first = D.ROLE_ICONS.human
-        for n = 1, 3 do
+        for n = 1, D.ICON_SLOTS do
             local bx = D._icon_x(n)
             D.icon_xml(xml, {
                 prefix = "engineDecks",
@@ -1330,7 +1491,8 @@ do
                 C.gold
             )
         )
-        -- S384: the Hard opponent's play style: three text pills and the chosen one's description (agent half only)
+        -- S384: the Hard opponent's play style: text pills (S394: four) and the chosen one's description (agent half
+        -- only)
         for n = 1, #D.STYLES do
             add(
                 f(
@@ -1342,9 +1504,9 @@ do
                     cap,
                     n,
                     D.ICONS[D.STYLES[n]].line1,
-                    D._icon_x(n) + 6,
+                    D._pill_x(n),
                     D.ICON_Y + math.floor((D.ICON_SIZE - D.PILL_H) / 2),
-                    D.ICON_STEP - 12,
+                    D.PILL_W,
                     D.PILL_H,
                     D.PILL_FONT,
                     C.text
@@ -1359,7 +1521,7 @@ do
                 cap,
                 D._icon_x(1),
                 D.LABEL_Y,
-                3 * D.ICON_STEP,
+                D.ICON_SLOTS * D.ICON_STEP,
                 D.LABEL_H,
                 D.LABEL_FONT,
                 C.text
@@ -1663,14 +1825,32 @@ do
         local s = D.sides[side]
         -- (S384) an agent half shows its play style as pills (D._paint_styles), never as icon tabs
         local key = (s.role ~= "agent") and D.ROLE_ICONS[s.role][n] or nil
-        D.paint_icon_slot(
-            "engineDecks",
-            D.CAPS[side],
-            n,
-            key,
-            key and D.icon_available(s, key),
-            key and D.picked_icon(s) == key
-        )
+        if key and s.locked and s.preset then
+            -- (S400) a locked half: its deck's icon picked, the others greyed with their own labels (inert: D.choose)
+            local picked = D.PRESET_ICON[s.preset.kind] == key
+            D.paint_icon_slot("engineDecks", D.CAPS[side], n, key, picked, picked, D.ICONS[key].line2)
+        else
+            D.paint_icon_slot(
+                "engineDecks",
+                D.CAPS[side],
+                n,
+                key,
+                key and D.icon_available(s, key),
+                key and D.picked_icon(s) == key,
+                key and D.off_line2(s, key)
+            )
+        end
+        -- (S394) the row of this half's icons centred on the half: a bot half's three sit in the middle
+        if key then
+            local id = D.CAPS[side] .. "_" .. n
+            local bx = D._icon_x(n, #D.ROLE_ICONS[s.role])
+            D._paint(
+                "engineDecksIconRing_" .. id,
+                "offsetXY",
+                string.format("%d -%d", bx + math.floor((D.ICON_STEP - D.ICON_SIZE) / 2), D.ICON_Y)
+            )
+            D._paint("engineDecksIconLabel_" .. id, "offsetXY", string.format("%d -%d", bx, D.LABEL_Y))
+        end
     end
 
     ---The count line: "30 cards | Units 17 | Channel 9 | Swift 4" (Items when there are any). `slots`: the wall's
@@ -1775,18 +1955,41 @@ do
         return who .. " - " .. D.short_upper(s.seeker)
     end
 
+    ---A list's source credit as the hint line shows it: at most 90 characters. S394: a longer one first drops its
+    ---closing "(read ...)" date, then says "malediction.gg:" for "malediction.gg ranked decks:", so a ranked list
+    ---keeps its win rate and game count; a cut never splits a UTF-8
+    ---character (a list's name may carry one: "MUIE" with an accent).
+    function D.source_line(source, max)
+        local src = tostring(source)
+        max = max or 90
+        if #src > max then
+            src = src:gsub("%s*%(read [^)]*%)%s*$", "")
+        end
+        if #src > max then
+            src = src:gsub("^malediction%.gg ranked decks: ", "malediction.gg: ")
+        end
+        if #src > max then
+            local cut = max - 3
+            while cut > 0 and (src:byte(cut + 1) or 0) >= 0x80 and (src:byte(cut + 1) or 0) < 0xC0 do
+                cut = cut - 1
+            end
+            src = src:sub(1, cut) .. "..."
+        end
+        return src
+    end
+
     function D.hint_of(side)
         local s = D.sides[side]
+        if s.preset then
+            return D.PRESET_LINE
+        end
         if s.role == "agent" then
             return "choose its style - different styles, not harder levels"
         end
-        local cv = D.community_view(s)
-        if D.choice_of(side).kind == "community" and cv and cv.source then
-            local src = tostring(cv.source)
-            if #src > 90 then
-                src = src:sub(1, 87) .. "..."
-            end
-            return src
+        local kind = D.choice_of(side).kind
+        local cv = (kind == "community") and D.community_view(s) or (kind == "ranked") and D.ranked_view(s) or nil
+        if cv and cv.source then
+            return D.source_line(cv.source)
         end
         return (s.role == "bot") and "choose its deck" or "choose your deck"
     end
@@ -1798,7 +2001,8 @@ do
         local ready = "engineDecksReady_" .. cap
         if s.role ~= "human" then
             D._paint(ready, "active", "false")
-            D._paint("engineDecksStatus_" .. cap, "text", D.plain(s.status or ("set by " .. D.color_of(D.OTHER[side]))))
+            local set_by = s.locked and "set in the Deck Workshop" or ("set by " .. D.color_of(D.OTHER[side]))
+            D._paint("engineDecksStatus_" .. cap, "text", D.plain(s.status or set_by))
             return
         end
         D._paint(ready, "active", "true")
@@ -1812,11 +2016,11 @@ do
             D._paint(ready, "textColor", "#1A1410")
         end
         local who = D.color_of(side)
-        D._paint(
-            "engineDecksStatus_" .. cap,
-            "text",
-            D.plain(s.status or (who .. (s.ready and " is ready" or " is choosing")))
-        )
+        local line = who .. (s.ready and " is ready" or " is choosing")
+        if s.locked and not s.ready then
+            line = "Your deck from the Deck Workshop: press READY"
+        end
+        D._paint("engineDecksStatus_" .. cap, "text", D.plain(s.status or line))
     end
 
     ---S384: a half's row header, and the Hard opponent's style pills and description (an agent half only; the pills
@@ -1831,8 +2035,9 @@ do
         for n, key in ipairs(D.STYLES) do
             local id = "engineDecksStyle_" .. cap .. "_" .. n
             if agent then
-                local on = D.icon_available(s, key)
                 local chosen = picked == key
+                -- (S400) a locked half: only its style lit, the others greyed (inert: D.choose)
+                local on = (s.locked and chosen) or (not s.locked and D.icon_available(s, key))
                 D._paint(id, "text", D.ICONS[key].line1)
                 D._paint(
                     id,
@@ -1848,7 +2053,11 @@ do
         end
         local desc = "engineDecksStyleDesc_" .. cap
         if agent then
-            D._paint(desc, "text", (D.ICONS[picked] and D.ICONS[picked].desc) or "")
+            local line = (D.ICONS[picked] and D.ICONS[picked].desc) or ""
+            if s.locked and s.preset then
+                line = D.PRESET_DESC[s.preset.kind] or line
+            end
+            D._paint(desc, "text", line)
             D._paint(desc, "active", "true")
         else
             D._paint(desc, "active", "false")
@@ -1865,12 +2074,12 @@ do
         D._paint("engineDecksPortrait_" .. cap, "image", "engineSeekerPortrait_" .. tostring(s.seeker))
         D._paint("engineDecksName_" .. cap, "text", D.title_of(side))
         D._paint("engineDecksHint_" .. cap, "text", D.hint_of(side))
-        for n = 1, 3 do
+        for n = 1, D.ICON_SLOTS do
             D._paint_icon(side, n)
         end
         D._paint_styles(side)
         local custom_row = "engineDecksCustom_" .. cap
-        if s.role == "human" and s.choice == "custom" then
+        if s.role == "human" and s.choice == "custom" and not s.locked then
             D._paint(custom_row, "visibility", (State and State.hot_seat == false) and D.color_of(side) or "")
             D._paint(custom_row, "active", "true")
         else
@@ -2026,6 +2235,58 @@ do
         return true
     end
 
+    ---S400: a Deck Workshop test game (lua/workshop_play.lua): both halves of the open screen take the decks chosen in
+    ---the Workshop and are locked (no icon, style pill or link changes them; READY / UNDO READY stays), with the line
+    ---"Deck Workshop test game". `p` = { red = d, blue = d }, d = { seeker, kind = "custom" | "community" | "ranked" |
+    ---"official", name, cards, faces, built }. A half's Seeker becomes the deck's; an agent half plays a Malediction
+    ---Stats list with its strategy and any other deck with the Base advice (D.PRESET_STYLE). Nothing is ready: the
+    ---player presses READY, and D.confirm runs as for any game. The next D.open or D.reset forgets the preset.
+    ---@return boolean set
+    ---@return string|nil why
+    function D.preset(p)
+        if D.stage ~= "choose" or type(p) ~= "table" then
+            return false, "the Decks screen is not open"
+        end
+        for _, side in ipairs({ "red", "blue" }) do
+            local d = p[side]
+            if not D.sides[side] or type(d) ~= "table" or type(d.seeker) ~= "string" or type(d.cards) ~= "table" then
+                return false, "no deck for " .. D.CAPS[side]
+            end
+        end
+        for _, side in ipairs({ "red", "blue" }) do
+            local s, d = D.sides[side], p[side]
+            local kind = d.kind
+            if kind ~= "community" and kind ~= "ranked" and kind ~= "custom" then
+                kind = "official"
+            end
+            if s.seeker ~= d.seeker then
+                D._put_seeker(s, d.seeker, (DeckBuild and DeckBuild.lists_for) and DeckBuild.lists_for(d.seeker) or nil)
+            end
+            s.picked = { seeker = s.seeker, lists = s.lists }
+            local cards = (DeckBuild and DeckBuild.copy_cards) and DeckBuild.copy_cards(d.cards) or d.cards
+            local faces = type(d.faces) == "table" and d.faces or {}
+            s.preset = {
+                kind = kind,
+                name = tostring(d.name or ((kind == "custom") and "Custom" or kind)),
+                cards = cards,
+                faces = faces,
+                built = d.built == true,
+                entries = (DeckBuild and DeckBuild.entries) and DeckBuild.entries(cards, faces) or {},
+            }
+            s.locked = true
+            s.choice = kind
+            s.custom = (kind == "custom") and { cards = cards, faces = faces, name = s.preset.name, seeker = s.seeker }
+                or nil
+            s.style = D.PRESET_STYLE[kind]
+            s.ready = false
+            s.status = nil
+        end
+        for _, side in ipairs({ "red", "blue" }) do
+            D.paint_side(side)
+        end
+        return true, nil
+    end
+
     ---Any choice changed: the half is not ready any more.
     function D._changed(side)
         local s = D.sides[side]
@@ -2049,14 +2310,15 @@ do
         s.lists = lists
     end
 
-    ---Pick an icon by its key (official | mstats | custom | style_official | style_strategist | style_mstats). No
-    ---colour check (the click handler makes it). An unavailable icon changes nothing.
+    ---Pick an icon by its key (official | mstats | ranked | custom | style_official | style_strategist | style_mstats |
+    ---style_ranked). No colour check (the click handler makes it). An unavailable icon changes nothing.
     ---S351 fix round (U18): Official or Malediction Stats after a custom deck switched the Seeker brings the picked
     ---Seeker back (and says so); Custom again brings the custom deck's Seeker back.
     ---@return boolean changed
     function D.choose(side, key)
         local s = D.sides[side]
-        if not D._fresh() or not s then
+        -- (S400) a Deck Workshop test game's halves are locked: the decks were chosen in the Workshop
+        if not D._fresh() or not s or s.locked then
             return false
         end
         local allowed = false
@@ -2131,7 +2393,7 @@ do
     function D.set_url(side, value, color)
         D._fresh()
         local s = D.sides[side]
-        if s and D.can_click(side, color) then
+        if s and not s.locked and D.can_click(side, color) then
             s.url = tostring(value or "")
         end
     end
@@ -2154,7 +2416,7 @@ do
             return false
         end
         local s = D.sides[side]
-        if not s or s.role ~= "human" or not D.can_click(side, color) then
+        if not s or s.locked or s.role ~= "human" or not D.can_click(side, color) then
             return false
         end
         if url ~= nil then
@@ -2796,7 +3058,7 @@ end
 
 for _, side in ipairs({ "red", "blue" }) do
     local cap = DecksUI.CAPS[side]
-    for n = 1, 3 do
+    for n = 1, DecksUI.ICON_SLOTS do
         _G["onDecksIcon_" .. cap .. "_" .. n] = function(player)
             DecksUI.click_icon(side, n, player and player.color or nil)
         end

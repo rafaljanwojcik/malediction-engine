@@ -231,6 +231,8 @@ local MENU_ART = {
     workshop = "10174508317127926980/4C2ABAE4987951342F66CD8FAD80B0E5BDC25D7A/",
     -- the Malediction Stats logo (used with their permission) and the card magnifier of the deck screens
     mstats = "9602339457764116068/4B92ADA6F9C059B30E32357209BF1D6E58E273BD/",
+    -- the Top ranked deck icon: a card with rising bars, drawn for the engine (2026-12-29)
+    ranked = "17446178854760287872/44315A6CA122FCD60629BBAD3FC9CB9B8DB44174/",
     zoom = "14359529208525420735/6D42366F3BE63ACB3E28494C8A694BF9C6B22204/",
 }
 -- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
@@ -238,7 +240,7 @@ local MENU_ART = {
 -- that shades from red to blue across the middle (lines across the middle were tried and refused).
 -- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
 local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
-local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "mstats", "normal", "workshop", "zoom" }
+local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "mstats", "normal", "ranked", "workshop", "zoom" }
 local TILE_SIZE = 76
 local TILE_GAP = 6
 local TILE_FRAME = 3
@@ -4638,7 +4640,8 @@ function Setup.confirm_decks(choices)
         if seeker_selection[seat.side] ~= c.seeker then
             Setup.select_seeker(seat.side, c.seeker)
         end
-        local kind = (c.kind == "community" or c.kind == "custom") and c.kind or "official"
+        -- (S394: "ranked", the Decks screen's Top ranked list, is built as a community list is)
+        local kind = (c.kind == "community" or c.kind == "ranked" or c.kind == "custom") and c.kind or "official"
         local cards = (DeckBuild and DeckBuild.copy_cards) and DeckBuild.copy_cards(c.cards) or c.cards
         seat.cards = cards
         if type(c.style) == "string" then

@@ -1,0 +1,305 @@
+{
+  "_about": "Top-ranked public deck lists per Seeker from the malediction.gg Play Network deck listing (read 2026-12-28): win rate weighted by the number of games (lower bound of the win-rate range; within 0.05 the list with more games). Where a Seeker has no well-tested list, the best there is. Main deck only. Same shape as community_decks.json.",
+  "sigrith": {
+    "muie": {
+      "name": "MUIÉ",
+      "source": "malediction.gg ranked decks: \"MUIÉ\" by Samuel Amparo, 73.3% over 15 games (read 2026-12-28)",
+      "cards": {
+        "Brighthold Custodian": 3,
+        "Knight of Astaris": 2,
+        "Valcarist Priest": 3,
+        "Citadel Crossbowman": 3,
+        "Truestone Exemplar": 2,
+        "Warfront Commander": 2,
+        "Herald of Salvation": 1,
+        "Rogarth, the Breaker": 1,
+        "Rush of Salvation": 2,
+        "Echo of Sarstan": 1,
+        "Valorous Command": 2,
+        "Healing Light": 2,
+        "Ward of Valcaris": 2,
+        "Rites of Healing": 1,
+        "Shield of Andravos": 1,
+        "Enforce Balance": 1,
+        "Umberland Lantern": 1
+      }
+    }
+  },
+  "auric": {
+    "equipment-ranged": {
+      "name": "Equipment - Ranged",
+      "source": "malediction.gg ranked decks: \"Equipment - Ranged\" by Federico Defago, 100% over 3 games (read 2026-12-28)",
+      "cards": {
+        "Siro, Hand of Law": 1,
+        "Striga Hunter": 2,
+        "Valcarist Priest": 3,
+        "Citadel Crossbowman": 3,
+        "Warfront Commander": 2,
+        "Sek'Takar, Scarred Arsonist": 1,
+        "Ka'Raa, Eyes of Avakra": 1,
+        "Spirit Shaman": 3,
+        "Farsight Ambusher": 2,
+        "Call to Arms": 2,
+        "Barter": 3,
+        "Decree of Valcaris": 1,
+        "Triumph Over Weakness": 1,
+        "Shadow Shroud": 2,
+        "Hunter's Bow": 2,
+        "Horned Helmet": 2,
+        "Sacred Prayerbook": 1,
+        "Expiatrine Scourge": 2,
+        "Intemerate Charm": 1
+      }
+    }
+  },
+  "thundersteps": {
+    "full-agro-tournament": {
+      "name": "Thundersteps Full Agro Win tournament",
+      "source": "malediction.gg ranked decks: \"Thundersteps Full Agro Win tournament\" by Belwar, 100% over 7 games (read 2026-12-28)",
+      "cards": {
+        "Paxos Gorehorn": 2,
+        "Tarok Beast": 3,
+        "Spirit Shaman": 3,
+        "Primal Totem": 1,
+        "Cabra Mauler": 3,
+        "Boneclaw Raider": 2,
+        "Bloodfrenzy Berserker": 2,
+        "Bloodfeast Raptor": 1,
+        "Trial of Stone": 2,
+        "Heartstab Blast": 3,
+        "Adrenaline Rush": 2,
+        "Retribution": 2,
+        "Cataclysmic Blast": 1,
+        "Thunderous Devastation": 1,
+        "Scout's Boots": 2
+      }
+    }
+  },
+  "ingor": {
+    "try-and-deck-me-out": {
+      "name": "Try and Deck me out",
+      "source": "malediction.gg ranked decks: \"Try and Deck me out\" by Brendon Atwood, 75% over 4 games (read 2026-12-28)",
+      "cards": {
+        "Disgraced Kinship": 3,
+        "Dead-at-Arms": 3,
+        "Deadeye Archer": 3,
+        "Fleshripper": 2,
+        "Soulwhisperer": 2,
+        "Thrice Murdered": 1,
+        "Tarok Beast": 3,
+        "Spirit Shaman": 3,
+        "Muq'Tovor, Bodybreaker": 1,
+        "Bloodfeast Raptor": 1,
+        "Cursehost Boar": 3,
+        "Corpse Explosion": 3,
+        "Unmake": 1,
+        "Ravenous Swarm": 2,
+        "Choice of Brutality": 1,
+        "Hunter's Sense": 3,
+        "Adrenaline Rush": 3,
+        "Cataclysmic Blast": 1
+      }
+    }
+  },
+  "vorendal": {
+    "pile-jpg": {
+      "name": "Pile.jpg",
+      "source": "malediction.gg ranked decks: \"Pile.jpg\" by Ty Crump, 83.3% over 6 games (read 2026-12-28)",
+      "cards": {
+        "Mashr": 3,
+        "Masarin Deathsinger": 2,
+        "Champion of Drav": 1,
+        "Stitched Corpse": 3,
+        "Dead-at-Arms": 3,
+        "Deadeye Archer": 3,
+        "Fleshripper": 2,
+        "Thrice Murdered": 1,
+        "Horrific Archery": 3,
+        "Forced March": 2,
+        "Brutal Outburst": 2,
+        "Death's Call": 1,
+        "Unmake": 1,
+        "Dreadheart's Presence": 1,
+        "Shadow Shroud": 2
+      }
+    }
+  },
+  "morrida": {
+    "countess-fight-pit": {
+      "name": "Countess fight pit",
+      "source": "malediction.gg ranked decks: \"Countess fight pit\" by Zack, 81.8% over 11 games (read 2026-12-28)",
+      "cards": {
+        "Disgraced Kinship": 3,
+        "Masarin Deathsinger": 2,
+        "Stitched Corpse": 3,
+        "Dead-at-Arms": 3,
+        "Deadeye Archer": 3,
+        "Thrice Murdered": 1,
+        "Umberland Shade": 3,
+        "Telekinesis": 2,
+        "Neutralizing Ward": 2,
+        "Disembody": 2,
+        "Spell Plunder": 2,
+        "Corpse Explosion": 1,
+        "Dark Bindings": 2,
+        "Death's Call": 1,
+        "Unmake": 1,
+        "Ring of Vitality": 1
+      }
+    }
+  },
+  "griza": {
+    "ponza-griza": {
+      "name": "Ponza Griza - Seekers Of The Malediction",
+      "source": "malediction.gg ranked decks: \"Ponza Griza - Seekers Of The Malediction\" by Patrick Quast, 100% over 4 games (read 2026-12-28)",
+      "cards": {
+        "Tragedy of Greed": 3,
+        "Mashr": 3,
+        "Masarin Deathsinger": 2,
+        "Stitched Corpse": 2,
+        "Dead-at-Arms": 3,
+        "Thrice Murdered": 1,
+        "Brighthold Custodian": 3,
+        "Siro, Hand of Law": 1,
+        "Valcarist Priest": 3,
+        "Herald of Salvation": 1,
+        "Pact of Demise": 1,
+        "Drown in Oblivion": 2,
+        "Unmake": 1,
+        "Rush of Salvation": 2,
+        "Triumvirate Liturgy": 1,
+        "Rites of Healing": 1
+      }
+    }
+  },
+  "jonru": {
+    "mad-jonru-victusdrake": {
+      "name": "Mad Jonru",
+      "source": "malediction.gg ranked decks: \"Mad Jonru\" by VictusDrake, 50% over 6 games (read 2026-12-28)",
+      "cards": {
+        "Chimer Fleshgrafter": 2,
+        "Experiment 2, Alekia": 1,
+        "Spellbound Devourer": 1,
+        "Barrow Defiler": 1,
+        "Jonru's Collector": 3,
+        "Stitched Corpse": 3,
+        "Fleshripper": 2,
+        "Soulwhisperer": 2,
+        "Duskwood Prowler": 2,
+        "Thrice Murdered": 1,
+        "Umberland Shade": 3,
+        "Rippling Potential": 1,
+        "Pact of Demise": 1,
+        "Choice of Malady": 1,
+        "Body Harvest": 2,
+        "Whispers from the Epitaph": 2,
+        "Expropriate": 1,
+        "Unmake": 1
+      }
+    }
+  },
+  "nartak": {
+    "ranked-7a7eb": {
+      "name": "Nar'Tak Bluebane #7a7eb",
+      "source": "malediction.gg ranked decks: \"Nar'Tak Bluebane #7a7eb\" by anonymous ranked list, 60% over 15 games (read 2026-12-28)",
+      "cards": {
+        "Hunter's Scenthound": 3,
+        "Striga Hunter": 2,
+        "Helena, Bane of the Striga": 1,
+        "Anga Pummeler": 3,
+        "Anga Ravager": 2,
+        "Ka'Raa, Eyes of Avakra": 1,
+        "Knight of the Takras": 3,
+        "Break the Striga": 3,
+        "Speak no Evil": 2,
+        "For Hate's Sake": 1,
+        "Warana": 3,
+        "Ritual of the Bloodfruit": 2,
+        "Triumph Over Weakness": 1,
+        "Intemerate Charm": 1,
+        "Anga-Kith Fangs": 2
+      }
+    }
+  },
+  "polinore": {
+    "polinore-deck-demigra": {
+      "name": "Polinore Deck",
+      "source": "malediction.gg ranked decks: \"Polinore Deck\" by Demigra, 85.7% over 7 games (read 2026-12-28)",
+      "cards": {
+        "Nariev, Master of the Grotesque": 1,
+        "Liastrum Accumulator": 3,
+        "Thaumite Mercenary": 2,
+        "Athan, Prime Decimator": 1,
+        "Conclave Scholar": 3,
+        "Momentum Weaver": 2,
+        "Spellbound Devourer": 1,
+        "Liastrum Stride": 2,
+        "Liastrum Discharge": 2,
+        "Neutralizing Ward": 2,
+        "Amblis Transposition": 1,
+        "Demanifest": 1,
+        "Runefold Ward": 1,
+        "Liastrum Decimation": 1,
+        "Twin Flames": 2,
+        "Shatter": 2,
+        "Hunter's Bow": 1,
+        "Horned Helmet": 1,
+        "Myrkosian Magnifier": 1
+      }
+    }
+  },
+  "londriel": {
+    "the-deck": {
+      "name": "THE Deck",
+      "source": "malediction.gg ranked decks: \"THE Deck\" by Luke Murphy, 100% over 3 games (read 2026-12-28)",
+      "cards": {
+        "Akhenzan Shieldmage": 1,
+        "Gateway Guardian": 1,
+        "Brighthold Custodian": 3,
+        "Valcarist Priest": 3,
+        "Truestone Exemplar": 2,
+        "Herald of Salvation": 1,
+        "Rewrite Destiny": 3,
+        "Telekinesis": 2,
+        "Neutralizing Ward": 2,
+        "Demanifest": 1,
+        "Duplicate": 1,
+        "Runefold Ward": 1,
+        "Reversion": 2,
+        "Resonant Guard": 2,
+        "Rush of Salvation": 1,
+        "Echo of Sarstan": 1,
+        "Convoke": 1,
+        "Ward of Valcaris": 2,
+        "Rites of Healing": 1,
+        "Shield of Andravos": 1
+      }
+    }
+  },
+  "liena": {
+    "karmacontrol": {
+      "name": "KarmaControl",
+      "source": "malediction.gg ranked decks: \"KarmaControl\" by Luis Potes, 100% over 4 games (read 2026-12-28)",
+      "cards": {
+        "Arcane Sentinel": 3,
+        "Nariev, Master of the Grotesque": 1,
+        "Liastrum Accumulator": 3,
+        "Athan, Prime Decimator": 1,
+        "Conclave Artillerist": 2,
+        "Akhenzan Shieldmage": 2,
+        "Gateway Guardian": 1,
+        "Woe-Caster Shaman": 2,
+        "Spirit Shaman": 2,
+        "Primal Totem": 2,
+        "Demanifest": 1,
+        "Liastrum Decimation": 1,
+        "Twin Flames": 3,
+        "Trial of Stone": 2,
+        "Ymirian Rage": 1,
+        "Cataclysmic Blast": 1,
+        "Endless Rage": 1,
+        "Seal of the Nexi": 1
+      }
+    }
+  }
+}

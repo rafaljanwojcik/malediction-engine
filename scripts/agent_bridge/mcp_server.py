@@ -9,7 +9,7 @@ versions 2025-11-25 / 2025-06-18 / 2025-03-26 / 2024-11-05) and `notifications/i
 stdout, nothing else on stdout (logs go to stderr); the server exits when stdin closes.
 
 Tools: start_game, start_mod_game and pair (Blue in a live TTS game), wait_for_turn, act, state, reach, orders, the helpers (threats, odds, combos, husks,
-kill_plan), deck, rules, handbook, concede. Resources: the handbook and the deck
+kill_plan), deck, rules, handbook, concede, workshop (S399, the Deck Workshop). Resources: the handbook and the deck
 guides. Prompt: `briefing` (how to play a turn).
 """
 
@@ -37,7 +37,11 @@ INSTRUCTIONS = (
     "plans); the EVENTS lines give their actions since your last view. A live TTS game starts with start_mod_game. "
     "From round 1 read the deck clock: if your deck runs short first (or both at once "
     "while you are not ahead on mastery), you are the side that must score; the handbook's 'scoreless middle' section "
-    "says how to push, and what a waiting position must still do."
+    "says how to push, and what a waiting position must still do. "
+    # S399 (the Deck Workshop)
+    "The player may also open the Deck Workshop in TTS (paired the same way, no game): its requests for a deck "
+    "analysis and a counter deck arrive through wait_for_turn as WORKSHOP REQUEST; answer with the workshop tool. "
+    "After answering, keep calling wait_for_turn: the player may ask for another counter or start a game."
 )
 
 TOOLS = [
@@ -214,6 +218,26 @@ TOOLS = [
         "description": "End the game now (the harness) and return the session's counters. In a TTS game it only "
         "disconnects (the player can switch Blue to the bot).",
         "inputSchema": {"type": "object", "additionalProperties": False},
+    },
+    # S399 (the Deck Workshop): the verbs workshop.py's texts name
+    {
+        "name": "workshop",
+        "title": "Deck Workshop",
+        "description": "The Deck Workshop (a WORKSHOP REQUEST from wait_for_turn). args: 'guide' (how to do it and the "
+        "deck-building knowledge; once per chat), 'request' (the player's deck, the mod's analysis, the candidate "
+        "counters), 'pool <seeker>' (a Seeker's card pool), 'cards <name>; <name>' (whole card texts), 'answer "
+        "<json>' (or args 'answer' with the JSON object in `answer`): it is checked and says 'accepted' with what the "
+        "player now sees, or the problems to fix (three refused answers close the request). Suggestions only, never "
+        "orders. Then call wait_for_turn again.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "args": {"type": "string"},
+                "answer": {"type": "object", "description": "the answer, when args is 'answer'"},
+            },
+            "required": ["args"],
+            "additionalProperties": False,
+        },
     },
 ]
 
@@ -431,6 +455,109 @@ class Server:
             "waits until the code is typed. Do not ask the player to tell you when they have typed it."
         )
 
+    # ------------------------------------------------------------------ S399: the Deck Workshop
+    def _workshop_adapter(self):
+        """The TTS link's adapter when it serves the Workshop (an HttpAdapter), else None."""
+        ad = getattr(self.session.core, "adapter", None) if self.session.core is not None else None
+        return ad if callable(getattr(ad, "workshop_submit", None)) else None
+
+    def workshop_bounce(self, connected_ok: bool = False) -> str | None:
+        """A Deck Workshop request the agent has not been told of: the text a wait_for_turn begins with (no game
+        connected), or None. With `connected_ok` (a game is connected) the line a reply ends with instead: the news
+        never ends a wait of a game, and the game goes first."""
+        ad = self._workshop_adapter()
+        if ad is None:
+            return None
+        rid = ad.take_workshop_news(connected_ok=connected_ok)
+        if rid is None:
+            return None
+        if connected_ok and ad.connected():
+            return (
+                f"NOTICE: WORKSHOP REQUEST {rid} came from the Deck Workshop while a game is connected. The game goes "
+                "first: read it (workshop with args 'request') only when no decision of yours is open."
+            )
+        return (
+            f"WORKSHOP REQUEST {rid} (no game is running): the player opened the Deck Workshop and asks for a deck "
+            "analysis and a counter deck. Call workshop with args 'guide' once per chat, then 'request', then answer. "
+            "After answering, call wait_for_turn again: the player may ask for another counter."
+        )
+
+    def workshop(self, args: dict) -> str:
+        """The `workshop` tool: guide | request | pool <seeker> | cards <a>; <b> | answer <json> (or `answer`)."""
+        import workshop as W
+
+        raw = args.get("args")
+        if not isinstance(raw, str):
+            raise ValueError("args must be a text: guide, request, pool <seeker>, cards <a>; <b>, answer <json>")
+        verb, _, rest = raw.strip().partition(" ")
+        verb, rest = verb.lower(), rest.strip()
+        ad = self._workshop_adapter()
+        if ad is not None and verb in ("guide", "pool", "cards"):
+            ad._seen()
+        if verb == "guide":
+            return W.guide_text()
+        if verb == "pool":
+            return W.pool_text(rest.lower())
+        if verb == "cards":
+            return W.cards_text(rest)
+        if verb == "request":
+            if ad is None:
+                return "There is no Workshop request now: the TTS link is not started (start_mod_game pairs it)."
+            return W.request_text(ad.workshop_current())
+        if verb == "answer":
+            answer = args.get("answer") if args.get("answer") is not None else rest
+            if answer in ("", None):
+                return "send the answer: workshop with args 'answer <json>', or args 'answer' and the object in answer"
+            if ad is None:
+                return "There is no Workshop request to answer: the TTS link is not started."
+            ok, problems, st = ad.workshop_submit(answer)
+            return self._workshop_verdict(ok, problems, st)
+        return (
+            "workshop args: 'guide', 'request', 'pool <seeker>', 'cards <name>; <name>', 'answer <json>' "
+            f"(not {raw.strip()[:40]!r})"
+        )
+
+    @staticmethod
+    def _workshop_verdict(ok: bool, problems: list, st: dict) -> str:
+        rid = st.get("req_id")
+        if ok:
+            ans = st.get("answer") or {}
+            seen = []
+            a = ans.get("analysis")
+            if a:
+                seen.append(
+                    f"your analysis ({len(a.get('well') or [])} well, {len(a.get('open') or [])} open"
+                    + (", a comment" if a.get("comment") else "")
+                    + (f", {len(a['swaps'])} swaps" if a.get("swaps") else "")
+                    + ")"
+                )
+            c = ans.get("counter")
+            if c:
+                seen.append(
+                    f"your counter deck {c.get('name')!r} for {c.get('seeker')} ({sum((c.get('cards') or {}).values())}"
+                    " cards), built on the candidate it names, with your why-lines"
+                )
+            return (
+                f"accepted: request {rid} is answered. The player now sees "
+                + (" and ".join(seen) or "your answer")
+                + " in the Deck Workshop (the mod checks the decks again before it uses them). Call wait_for_turn "
+                "again: the player may ask for another counter."
+            )
+        lines = "\n".join(f"- {p}" for p in problems)
+        state = st.get("state")
+        if state == "refused":
+            return (
+                f"REFUSED: request {rid} is closed after three refused answers; the player sees the mod's own analysis "
+                f"only. The last problems:\n{lines}\nCall wait_for_turn: a new request may come."
+            )
+        if state == "pending":
+            n = st.get("attempts", 0)
+            return (
+                f"refused (answer {n} of 3 for request {rid}; the player still sees the mod's own analysis). Fix these "
+                f"and send workshop answer again:\n{lines}"
+            )
+        return "not taken:\n" + lines
+
     def unpaired_status(self, text: str) -> str:
         """A wait that ended with no game yet: the core's status line says "the opponent is playing; call
         wait_for_turn again", which is wrong before the first decision and contradicts the adapter's notice when the
@@ -557,10 +684,21 @@ class Server:
                     text = "no TTS game: call start_mod_game first"
                 elif name == "wait_for_turn" and (bounce := self.unshown_code()) is not None:
                     text = bounce
+                elif name == "wait_for_turn" and (bounce := self.workshop_bounce()) is not None:
+                    # S399: a Workshop request the agent has not been told of: said at once, no wait
+                    text = bounce
+                elif name == "workshop":
+                    text = self.workshop(args)
                 else:
                     text = self.session.call("concede" if name == "concede" else name, args)
                     if name == "wait_for_turn":
                         text = self.unpaired_status(text)
+                        # S399: a Workshop request that ended this wait (no game) leads the reply; during a game it
+                        # ends the reply instead, once
+                        if (bounce := self.workshop_bounce()) is not None:
+                            text = bounce + "\n\n" + text
+                        elif (late := self.workshop_bounce(connected_ok=True)) is not None:
+                            text = text + "\n" + late
                 text = self.style_news(text)
                 self.result(mid, {"content": [{"type": "text", "text": text}], "isError": False})
             except Exception as e:  # a tool execution error the model can read

@@ -84,6 +84,42 @@ class Files(unittest.TestCase):
                 ):
                     self.assertNotIn(form, text, f"{name}.py imports {other}.py, which the bundle does not hold")
 
+    # AMENDED S399: the Deck Workshop's files, and every data file a shipped module names (core.resolve_style read
+    # community_decks.json, which the bundle did not ship: the mstats style's deck list was silently dropped)
+    def test_the_workshop_files(self):
+        for need in (
+            "scripts/agent_bridge/workshop.py",
+            "scripts/agent_bridge/WORKSHOP_GUIDE.md",
+            "scripts/agent_bridge/DECK_BUILDING.md",
+            "scripts/agent_bridge/COUNTER_RULES.json",
+            "scripts/agent_bridge/MATCHUPS_COMMUNITY.json",
+            "scripts/agent_bridge/community_decks.json",
+            "scripts/agent_bridge/ranked_decks.json",
+            "data/seeker_sigils.json",
+            "data/seeker_matchups.json",
+            "data/card_effect_tags.json",
+        ):
+            self.assertIn(need, self.names, need)
+
+    def test_every_data_file_a_shipped_module_names(self):
+        """A path a shipped module builds from its folder or the repository root (HERE / "x.json", ROOT / "data" /
+        "x.json", Path(__file__).resolve().parent / "x.json", data / "x.json") to a file the repository holds is in the
+        bundle. A file the repository does not hold (a local cache) is not asked for."""
+        import re
+
+        rx = re.compile(r'\b(HERE|ROOT|data|parent)\s*((?:/\s*"[^"]+"\s*)+)')
+        base = {"HERE": "scripts/agent_bridge", "parent": "scripts/agent_bridge", "ROOT": "", "data": "data"}
+        named = set()
+        for n in self.names:
+            if not (n.startswith("scripts/agent_bridge/") and n.endswith(".py")):
+                continue
+            for m in rx.finditer((REPO / n).read_text(encoding="utf-8")):
+                rel = "/".join(x for x in [base[m.group(1)], *re.findall(r'"([^"]+)"', m.group(2))] if x)
+                if re.search(r"\.(json|md|txt|lua)$", rel) and (REPO / rel).is_file():
+                    named.add(rel)
+        self.assertIn("scripts/agent_bridge/community_decks.json", named)  # the scan sees core.py's constant
+        self.assertEqual(sorted(named - set(self.names)), [])
+
     def test_nothing_forbidden(self):
         self.assertEqual([n for n in self.names if B.forbidden(n)], [])
         for n in self.names:

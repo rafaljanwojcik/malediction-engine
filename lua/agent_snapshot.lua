@@ -1287,6 +1287,8 @@ do
             codes = "public",
             husk_claims = "public",
             known_top = "public",
+            -- S404: the spells an enemy drew face up (AB.note_known_drawn, Molech's Augury's public reveal line)
+            known_drawn = "public",
             played = "public",
             private = "redacted",
             seats = "public",

@@ -318,6 +318,9 @@ def serve(args) -> int:
             # S302: the seat that plays a community deck list (two_seats.seat_switches checks it here, before any game)
             deck_seat=getattr(args, "deck_seat", None),
             deck_list=getattr(args, "deck_list", None),
+            # S395: the file the deck seat's list is read from (default community_decks.json) and its advice switch
+            deck_file=getattr(args, "deck_file", None),
+            deck_advice=getattr(args, "deck_advice", None),
             seekers={
                 "player1": getattr(args, "p1_seeker", None) or getattr(args, "my_seeker", None),
                 "player2": getattr(args, "p2_seeker", None) or getattr(args, "bot_seeker", None),
@@ -671,6 +674,11 @@ def main(argv=None) -> int:
     # seat, or p1=NAME,p2=NAME; default each Seeker's first). Not in the help text.
     s.add_argument("--deck-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
     s.add_argument("--deck-list", default=None, help=argparse.SUPPRESS)
+    # S395 (eval_pairs deck_only / ranked_deck): the file the deck seat's list is read from (the shape of
+    # community_decks.json; default that file), and off: the seat's handbook shows its list without the LIST ADVICE
+    # lines. Both need --deck-seat. Not in the help text.
+    s.add_argument("--deck-file", default=None, help=argparse.SUPPRESS)
+    s.add_argument("--deck-advice", default=None, choices=("on", "off"), help=argparse.SUPPRESS)
     # S292 (H12: `orders --help` printed only the usage line): each helper's --help says what it takes
     o = sub.add_parser(
         "orders",

@@ -88,6 +88,19 @@ SERVER_FILES = (
     "scripts/agent_bridge/MATCHUPS_COMMUNITY.json",
     "scripts/agent_bridge/notes_community.json",
     "scripts/agent_bridge/STRATEGY.json",  # the strategy layer (core.strategy_of; decks.py writes it)
+    # (S399) the community and the ranked deck lists: core.resolve_style and two_seats read community_decks.json (a
+    # missing file silently drops the mstats style's deck list); ranked_decks.json, the Decks screen's fourth option's
+    # lists, for the Workshop's candidates
+    "scripts/agent_bridge/community_decks.json",
+    "scripts/agent_bridge/ranked_decks.json",
+    # (S399) the Deck Workshop (mcp_server's workshop tool, http_adapter's /workshop routes): workshop.py and what it
+    # reads (the card data above, the effect tags, MATCHUPS_COMMUNITY.json, and these)
+    "scripts/agent_bridge/workshop.py",
+    "scripts/agent_bridge/WORKSHOP_GUIDE.md",
+    "scripts/agent_bridge/DECK_BUILDING.md",
+    "scripts/agent_bridge/COUNTER_RULES.json",
+    "data/seeker_sigils.json",
+    "data/seeker_matchups.json",
     "scripts/agent_bridge/README.md",
     # the mirror reads the build order, DEV_MODULES, MIRROR_PROTOCOL and the stamp from it
     "scripts/build_lua.py",

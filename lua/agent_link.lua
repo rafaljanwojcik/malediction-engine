@@ -3255,6 +3255,10 @@ do
 
     ---Drop the link: no token, nothing in flight, no sink; the seat itself is left as it is.
     function AL.disarm()
+        -- S399: a Deck Workshop request still waited for has failed (its token goes)
+        if AL._workshop_dropped then
+            AL._workshop_dropped()
+        end
         AL._mirror_cancel()
         if AgentView and AgentView.rows_defer == AL._rows_defer then
             AgentView.rows_defer = nil
@@ -4396,6 +4400,515 @@ do
             tag = "handover"
         end
         AL.perf_end("tick." .. tostring(tag), t0, AL.perf_what())
+    end
+
+    -- ---------------------------------------------------------------------
+    -- S399, the Deck Workshop's link (scripts/agent_bridge/http_adapter.py /workshop and /workshop_result; the agent
+    -- answers through the connector's `workshop` tool). Its own lane, apart from the game's: one request in flight at
+    -- a time, never the game pump, no game id, no hello. AL.workshop_ask posts the request, then asks for its result
+    -- (the connector holds each ask up to 15 s while the agent works) until it is done, refused, failed or the
+    -- Workshop closes (AL.workshop_cancel). The reply is data: decoded over frames, bounded, every field type-checked;
+    -- nothing here starts, stops or changes a game, and the mod checks any deck again itself (WorkshopBuild.check).
+    -- The token is the pairing's (the Workshop opens after it, AL._on_paired_analysis).
+    -- ---------------------------------------------------------------------
+
+    ---The biggest /workshop_result reply decoded (the connector's own bound is the same).
+    AL.MAX_WORKSHOP_REPLY = 24 * 1024
+    ---A /workshop reply's bound (it is a few fields).
+    AL.MAX_WORKSHOP_ACK = 4096
+    ---Seconds a request may stay pending before the Workshop gives up waiting for the agent.
+    AL.WORKSHOP_TIMEOUT_S = 600
+    ---Seconds between two asks for the result (each ask is itself held up to 15 s by the connector).
+    AL.WORKSHOP_GAP_S = 1
+    ---Back-off after a network failure, by consecutive failure; after the last one the request has failed.
+    AL.WORKSHOP_BACKOFF_S = { 2, 4, 8, 15 }
+    ---Seconds a request may stay without its callback before it counts as a network failure.
+    AL.WORKSHOP_STALL_S = 45
+    ---The analysis sent is kept under this many characters of JSON (the connector refuses more than 8000).
+    AL.WORKSHOP_ANALYSIS_MAX = 7800
+    ---What the Workshop's agent line says (AL.workshop_text picks one for a state).
+    AL.WORKSHOP_TEXT = {
+        sent_listening = "Your agent is reading the deck...",
+        sent_not_listening = "Your agent is not listening. In your Claude chat, ask it to open the Deck Workshop.",
+        pending = "Your agent is working on the analysis and a counter deck...",
+        pending_retry = "Your agent is correcting its answer...",
+        done = "Your agent's analysis and counter deck are in.",
+        refused = "Your agent's answer did not pass the deck checks. The analysis shown is the game's own.",
+        failed = "Your agent could not be reached. The analysis shown is the game's own.",
+        not_paired = "Not paired with your agent. Go back to the menu and open the Deck Workshop again to pair.",
+        timeout = "No answer from your agent after 10 minutes. The analysis shown is the game's own.",
+        bad_request = "The connector could not read this deck. The analysis shown is the game's own.",
+    }
+
+    ---The Workshop lane's state. n: the last request number (req_id "w" .. n; never reset); epoch: bumped by every
+    ---ask and cancel (a callback or timer of an older one does nothing); active: polling for req_id; serial: the
+    ---request in flight (a late callback of an abandoned one is dropped).
+    AL.ws = AL.ws or { n = 0, epoch = 0, serial = 0 }
+    AL.ws.active = false
+
+    ---The Workshop's clock (seconds; os.time is fractional in TTS). Specs stub it.
+    ---@return number
+    function AL._ws_now()
+        local ok, t = pcall(function()
+            return os.time()
+        end)
+        return (ok and tonumber(t)) or 0
+    end
+
+    ---Is this session paired with a token the Workshop can use?
+    ---@return boolean
+    function AL.workshop_paired()
+        return AL.paired()
+    end
+
+    ---The text of the Workshop's agent line for `state` ("sent", "pending", "done", "refused", "failed") and its data.
+    ---@param state string
+    ---@param data table|nil
+    ---@return string
+    function AL.workshop_text(state, data)
+        local T = AL.WORKSHOP_TEXT
+        data = type(data) == "table" and data or {}
+        if state == "sent" or (state == "pending" and data.agent_listening == false and (data.attempts or 0) == 0) then
+            return data.agent_listening and T.sent_listening or T.sent_not_listening
+        end
+        if state == "pending" then
+            return (data.attempts or 0) > 0 and T.pending_retry or T.pending
+        end
+        if state == "failed" then
+            return T[data.reason or ""] or T.failed
+        end
+        return T[state] or T.failed
+    end
+
+    local function ws_str(v, cap)
+        if type(v) ~= "string" then
+            return nil
+        end
+        return v:sub(1, cap or 300)
+    end
+
+    local function ws_lines(v, most, cap)
+        local out = {}
+        if type(v) ~= "table" then
+            return out
+        end
+        for i = 1, most do
+            local s = ws_str(v[i], cap)
+            if s then
+                out[#out + 1] = s
+            end
+        end
+        return out
+    end
+
+    local function ws_count(v)
+        local n = tonumber(v)
+        if n and n >= 1 and n <= 50 and n == math.floor(n) then
+            return n
+        end
+        return nil
+    end
+
+    ---A "done" reply as the Workshop reads it: { analysis = { well, open, comment, swaps = { { out = {name, n},
+    ---["in"] = {name, n} } } } (each pair also as .name / .n), counter = { seeker, based_on, name, kind, cards =
+    ---{ [name] = n }, why } }; either part nil when the agent left it out. Fields of the wrong type are dropped.
+    ---@param r table
+    ---@return table
+    function AL._workshop_done_data(r)
+        local out = { req_id = ws_str(r.req_id, 64) }
+        local a = r.analysis
+        if type(a) == "table" then
+            local swaps = {}
+            if type(a.swaps) == "table" then
+                for i = 1, 4 do
+                    local s = a.swaps[i]
+                    if type(s) == "table" then
+                        local on, oc = ws_str(s.out_card, 80), ws_count(s.out_n)
+                        local inn, ic = ws_str(s.in_card, 80), ws_count(s.in_n)
+                        if on and oc and inn and ic then
+                            swaps[#swaps + 1] = {
+                                out = { on, oc, name = on, n = oc },
+                                ["in"] = { inn, ic, name = inn, n = ic },
+                            }
+                        end
+                    end
+                end
+            end
+            out.analysis = {
+                well = ws_lines(a.well, 2, 90),
+                open = ws_lines(a.open, 2, 90),
+                comment = ws_str(a.comment, 240) or "",
+                swaps = swaps,
+            }
+        end
+        local c = r.counter
+        if type(c) == "table" and type(c.cards) == "table" then
+            local cards, total = {}, 0
+            for k, v in pairs(c.cards) do
+                local nm, n = ws_str(k, 80), ws_count(v)
+                if nm and n and total < 100 then
+                    cards[nm] = n
+                    total = total + n
+                end
+            end
+            out.counter = {
+                seeker = ws_str(c.seeker, 20),
+                based_on = tonumber(c.based_on) or ws_str(c.based_on, 80),
+                name = ws_str(c.name, 80),
+                kind = ws_str(c.kind, 20),
+                cards = cards,
+                why = ws_lines(c.why, 3, 90),
+            }
+        end
+        return out
+    end
+
+    ---One POST of the Workshop's lane (never the game's lanes, never bound to the link generation: a re-pairing keeps
+    ---it; AL.workshop_cancel and a newer ask drop it by the epoch). `cb(status, reply)` runs once: status 0 for a
+    ---network failure; reply nil for a body that is too big or not JSON (`big`: decoded over frames).
+    local function ws_send(route, body, cap, big, cb)
+        local ws = AL.ws
+        ws.serial = ws.serial + 1
+        local serial, epoch = ws.serial, ws.epoch
+        local done = false
+        local wchain = nil
+        local function finish(status, reply)
+            if done or serial ~= ws.serial or epoch ~= ws.epoch then
+                return
+            end
+            done = true
+            ws.inflight = nil
+            if wchain and wchain.live then
+                AL._chain_end(wchain)
+            end
+            local ok, err = pcall(cb, status, reply)
+            if not ok then
+                AL.stats.errors = AL.stats.errors + 1
+                AL._note_error(err)
+            end
+        end
+        ws.inflight = serial
+        local headers = { ["Content-Type"] = "application/json" }
+        if token then
+            headers.Authorization = "Bearer " .. token
+        end
+        body.protocol = AL.PROTOCOL
+        body.vm = AL.VM
+        local okb, data = pcall(AL.encode, body)
+        if not okb then
+            finish(0, nil)
+            return
+        end
+        -- a callback that never comes counts as a network failure (the lane is never stuck)
+        local function watch()
+            if ws.inflight == serial and epoch == ws.epoch then
+                finish(0, nil)
+            end
+        end
+        wchain = AL._later("workshop_watch", AL.WORKSHOP_STALL_S, watch, { on_gen = watch })
+        AL.stats.requests = AL.stats.requests + 1
+        local okw = pcall(function()
+            WebRequest.custom(AL.BASE .. route, "POST", true, data, headers, function(req)
+                local status, text = 0, nil
+                pcall(function()
+                    local code = tonumber(req.response_code)
+                    if code and code > 0 then
+                        status = code
+                    end
+                    text = req.text
+                end)
+                if type(text) ~= "string" or #text == 0 or #text > cap then
+                    finish(status, nil)
+                    return
+                end
+                if not big then
+                    finish(status, AL.decode(text))
+                    return
+                end
+                -- over frames, as a big /poll reply (AL.decode_async)
+                local dec = AL.decode_async(text)
+                local c = AL._chain("workshop_decode", function()
+                    finish(status, nil)
+                end, nil, nil)
+                local function more()
+                    if serial ~= ws.serial or epoch ~= ws.epoch then
+                        AL._chain_end(c)
+                        return
+                    end
+                    local okd, fin, v = pcall(dec.step)
+                    if not okd then
+                        AL._chain_end(c)
+                        finish(status, nil)
+                        return
+                    end
+                    if not fin then
+                        AL._frame(c, more)
+                        return
+                    end
+                    AL._chain_end(c)
+                    finish(status, v)
+                end
+                more()
+            end)
+        end)
+        if not okw then
+            finish(0, nil)
+        end
+    end
+
+    local function ws_tell(state, data)
+        local ws = AL.ws
+        ws.last = state
+        if type(ws.on_state) == "function" then
+            local ok, err = pcall(ws.on_state, state, data or {})
+            if not ok then
+                AL.stats.errors = AL.stats.errors + 1
+                AL._note_error(err)
+            end
+        end
+    end
+
+    local function ws_finish(state, data)
+        AL.ws.active = false
+        ws_tell(state, data)
+    end
+
+    local function ws_failed(reason, why)
+        ws_finish("failed", { reason = reason, why = why })
+    end
+
+    ---The lane's one timer: `fn` after `seconds`, while this request is still the one waited for. A new link
+    ---generation (a re-pairing) ends AL._later's timer: it is set again under the new generation, never run at once
+    ---(the old token is still held while the bump's outcomes run).
+    local function ws_later(seconds, fn)
+        local ws = AL.ws
+        local epoch = ws.epoch
+        local function live()
+            return epoch == ws.epoch and ws.active
+        end
+        ws.timer = AL._later("workshop_timer", seconds, function()
+            if live() then
+                fn()
+            end
+        end, {
+            on_gen = function()
+                if live() then
+                    ws_later(seconds, fn)
+                end
+            end,
+        })
+    end
+
+    ---A network failure of the lane: retried after the next back-off, else the request has failed.
+    local function ws_retry(again)
+        local ws = AL.ws
+        ws.fails = (ws.fails or 0) + 1
+        if ws.fails > #AL.WORKSHOP_BACKOFF_S then
+            ws_failed("failed", "the connector does not answer")
+            return
+        end
+        ws_later(AL.WORKSHOP_BACKOFF_S[ws.fails], again)
+    end
+
+    ---The analysis as sent: the caller's table when its JSON is short enough, else without the per-class card lists,
+    ---else none (an empty table encodes as [], which the connector reads as none).
+    local function ws_analysis(a)
+        if type(a) ~= "table" then
+            return {}
+        end
+        local ok, text = pcall(AL.encode, a)
+        if ok and #text <= AL.WORKSHOP_ANALYSIS_MAX then
+            return a
+        end
+        local slim = {}
+        for k, v in pairs(a) do
+            slim[k] = v
+        end
+        if type(a.classes) == "table" then
+            local cl = {}
+            for k, v in pairs(a.classes) do
+                cl[k] = type(v) == "table" and { copies = v.copies } or v
+            end
+            slim.classes = cl
+        end
+        ok, text = pcall(AL.encode, slim)
+        if ok and #text <= AL.WORKSHOP_ANALYSIS_MAX then
+            return slim
+        end
+        return {}
+    end
+
+    local ws_poll = nil
+
+    ---The next ask for the result, AL.WORKSHOP_GAP_S later (unless the request has timed out).
+    local function ws_next()
+        local ws = AL.ws
+        if AL._ws_now() - (ws.t0 or 0) > AL.WORKSHOP_TIMEOUT_S then
+            ws_failed("timeout", "the agent did not answer in time")
+            return
+        end
+        ws_later(AL.WORKSHOP_GAP_S, function()
+            ws_poll()
+        end)
+    end
+
+    ---One /workshop_result reply.
+    local function ws_result(status, r)
+        local ws = AL.ws
+        if not ws.active then
+            return
+        end
+        if status == 401 then
+            ws_failed("not_paired", "the connector no longer knows this table")
+            return
+        end
+        if status == 0 or status >= 500 or type(r) ~= "table" then
+            if status > 0 and status < 500 and type(r) ~= "table" then
+                ws_failed("failed", "the connector's reply could not be read")
+                return
+            end
+            ws_retry(ws_poll)
+            return
+        end
+        ws.fails = 0
+        if r.req_id ~= ws.req_id then
+            -- a reply for another request (a stale one): dropped, asked again
+            ws_next()
+            return
+        end
+        if r.state == "done" then
+            ws_finish("done", AL._workshop_done_data(r))
+            return
+        end
+        if r.state == "refused" then
+            ws_finish("refused", { why = ws_lines(r.why, 12, 300) })
+            return
+        end
+        if r.state ~= "pending" then
+            ws_failed("failed", "the connector does not hold this request any more")
+            return
+        end
+        local data = {
+            agent_listening = r.agent_listening == true,
+            attempts = tonumber(r.attempts) or 0,
+            why = ws_lines(r.why, 12, 300),
+        }
+        local key = tostring(data.agent_listening) .. ":" .. tostring(data.attempts)
+        if ws.told ~= key then
+            ws.told = key
+            ws_tell("pending", data)
+        end
+        ws_next()
+    end
+
+    ws_poll = function()
+        local ws = AL.ws
+        if not ws.active then
+            return
+        end
+        if not token then
+            if AL.state == "pairing" or AL.state == "unpaired" then
+                -- a re-pairing under way: asked again once it has a token (the request's clock runs on)
+                ws_next()
+                return
+            end
+            ws_failed("not_paired", "this table is not paired")
+            return
+        end
+        ws_send("/workshop_result", { req_id = ws.req_id }, AL.MAX_WORKSHOP_REPLY, true, ws_result)
+    end
+
+    ---Ask the agent for the Workshop's analysis and counter deck. `req` = { seeker, cards = { [name] = n }, analysis,
+    ---candidates } (at most 3 sent; the tables are not changed). `on_state(state, data)` is called with "sent"
+    ---(data.agent_listening, data.req_id), "pending" (agent_listening, attempts, why; when one of them changes),
+    ---"done" (AL._workshop_done_data), "refused" (data.why) and "failed" (data.reason: "not_paired" | "failed" |
+    ---"timeout" | "bad_request"; data.why). A newer ask replaces this one (its late replies are dropped).
+    ---@param req table
+    ---@param on_state function|nil
+    ---@return string|nil req_id nil when nothing was sent (not paired: on_state got "failed")
+    function AL.workshop_ask(req, on_state)
+        local ws = AL.ws
+        ws.epoch = ws.epoch + 1
+        ws.on_state = on_state
+        ws.active = true
+        ws.fails = 0
+        ws.told = nil
+        ws.t0 = AL._ws_now()
+        ws.n = ws.n + 1
+        ws.req_id = "w" .. ws.n
+        req = type(req) == "table" and req or {}
+        if not (token and AL.workshop_paired()) then
+            ws_failed("not_paired", "this table is not paired")
+            return nil
+        end
+        local cands = {}
+        if type(req.candidates) == "table" then
+            for i = 1, 3 do
+                if req.candidates[i] ~= nil then
+                    cands[#cands + 1] = req.candidates[i]
+                end
+            end
+        end
+        local body = {
+            req_id = ws.req_id,
+            seeker = req.seeker,
+            cards = type(req.cards) == "table" and req.cards or {},
+            analysis = ws_analysis(req.analysis),
+            candidates = cands,
+        }
+        local rid = ws.req_id
+        local function send()
+            ws_send("/workshop", body, AL.MAX_WORKSHOP_ACK, false, function(status, r)
+                if not ws.active then
+                    return
+                end
+                if status == 401 then
+                    ws_failed("not_paired", "the connector no longer knows this table")
+                    return
+                end
+                if status == 0 or status >= 500 then
+                    ws_retry(send)
+                    return
+                end
+                if type(r) ~= "table" or r.ok ~= true or r.req_id ~= rid then
+                    local why = type(r) == "table" and ws_str(r.error, 300) or nil
+                    ws_failed("bad_request", why or ("the connector refused the request (" .. tostring(status) .. ")"))
+                    return
+                end
+                ws.fails = 0
+                ws_tell("sent", { agent_listening = r.agent_listening == true, req_id = rid })
+                ws_poll()
+            end)
+        end
+        send()
+        return rid
+    end
+
+    ---The Workshop closed (or the deck changed and a new ask follows): nothing more is sent or told for the request.
+    function AL.workshop_cancel()
+        local ws = AL.ws
+        if ws.timer and ws.timer.live then
+            AL._chain_end(ws.timer)
+        end
+        ws.timer = nil
+        ws.epoch = ws.epoch + 1
+        ws.active = false
+        ws.on_state = nil
+        ws.inflight = nil
+    end
+
+    ---Is a Workshop request still being waited for?
+    ---@return boolean
+    function AL.workshop_active()
+        return AL.ws.active == true
+    end
+
+    ---AL.disarm's hook: the link (and its token) is gone; a request still waited for has failed.
+    function AL._workshop_dropped()
+        if AL.ws.active then
+            ws_failed("not_paired", "the link to the agent was closed")
+        end
+        AL.ws.epoch = AL.ws.epoch + 1
     end
 
     ---(round 5, REVIEW5A G-H) the token of this Lua VM (a TTS load makes a new one): from the clock, the CPU clock

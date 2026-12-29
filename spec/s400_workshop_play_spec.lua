@@ -1,0 +1,770 @@
+-- S400 (Deck Workshop, stage D and the link wiring): the test game against the counter deck (lua/workshop_play.lua:
+-- the menu's own start for the level, both Seekers picked, the Decks screen preset and locked, READY into the normal
+-- confirm), the agent link wired into the Workshop screen (lua/analyser_ui.lua: asked on open and on every change of
+-- the deck in use, debounced, cancelled on close; its answer painted), and three corrections (the counter reasons
+-- speak to the player; a matchup or a "heavy on" line only when it is a reason; the Top ranked icon's glyph).
+-- Real data throughout: the shipped lists (lua/data/deck_lists.lua), the Workshop data, the real WorkshopBuild /
+-- WorkshopAnalysis / WorkshopCounter, the real Setup and DecksUI. Stubbed: the table furniture (Setup.start_standard,
+-- the unpack) and the bot's own loop (Bot), as s354 does; AgentLink is the real one with a WebRequest mock (s399's)
+-- for the link, and a stand-in for the Hard start (its reuse_start is s156's).
+require("spec.tts_mock")
+require("lua.config")
+require("lua.cards")
+require("lua.card_id_map_overrides")
+require("lua.state")
+require("lua.events")
+require("lua.phases")
+require("lua.ui")
+require("lua.setup")
+require("lua.data.card_spawn_db")
+require("lua.data.deck_lists")
+require("lua.data.workshop_data")
+require("lua.deck_build")
+require("lua.workshop_build")
+require("lua.workshop_analysis")
+require("lua.workshop_counter")
+require("lua.workshop_play")
+require("lua.loading")
+require("lua.decks_ui")
+require("lua.analyser_ui")
+require("lua.agent_view")
+require("lua.agent_link")
+
+local A = AnalyserUI
+local D = DecksUI
+local P = WorkshopPlay
+local AL = AgentLink
+local W = WorkshopAnalysis
+local C = WorkshopCounter
+
+local writes
+local calls
+local unpacked
+local saved = {}
+
+local function stub(tbl, key, fn)
+    table.insert(saved, { tbl = tbl, key = key, val = rawget(tbl, key) })
+    rawset(tbl, key, fn)
+end
+
+local function record()
+    writes = {}
+    rawset(UI, "setAttribute", function(id, attr, value)
+        writes[id .. "." .. attr] = value
+    end)
+end
+
+local function import_of(key, kind)
+    local lists = DeckBuild.lists_for(key)
+    local cards = (kind == "official" or not lists.community[1]) and lists.official.cards or lists.community[1].cards
+    return {
+        seeker_name = DECK_LISTS[key].seeker,
+        seeker_key = key,
+        cards = DeckBuild.copy_cards(cards),
+        unknown = {},
+        faces = {},
+    }
+end
+
+-- the WebRequest mock (s399's): every request kept until answered
+local web
+local function install_web()
+    web = { reqs = {} }
+    _G.WebRequest = {
+        custom = function(url, _method, _download, data, headers, cb)
+            local r = {
+                url = url,
+                data = data,
+                headers = headers or {},
+                cb = cb,
+                route = tostring(url):match("^http://127%.0%.0%.1:8766(/[%w_]+)$"),
+            }
+            r.body = AL.decode(data)
+            table.insert(web.reqs, r)
+            return {}
+        end,
+    }
+end
+
+local function open_req(route)
+    local l = nil
+    for _, r in ipairs(web.reqs) do
+        if not r.done and r.route == route then
+            l = r
+        end
+    end
+    return l
+end
+
+local function count(route)
+    local n = 0
+    for _, r in ipairs(web.reqs) do
+        if r.route == route then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+local function reply(r, code, body)
+    assert(r, "no such request")
+    assert(not r.done, "a request is answered once")
+    r.done = true
+    local text = type(body) == "table" and AgentView.json(body) or body
+    r.cb({ is_done = true, is_error = code >= 400, response_code = code, text = text or "" })
+end
+
+---Paired the way the Workshop is: the menu's Deck Workshop card (AnalyserUI.start -> the pairing panel, purpose
+---"analysis"), the code, the token; paired, AgentLink opens the Workshop itself.
+local function pair()
+    A.start("Red")
+    assert.are.equal("analysis", AL.purpose)
+    AL.typed = "123456"
+    assert.is_true(AL.pair("123456"))
+    reply(open_req("/pair"), 200, { ok = true, token = "tok_S400_workshop_0123456789abcdef", protocol = 2 })
+    assert.are.equal("paired", AL.state)
+    assert.is_true(A.is_open)
+end
+
+---A Bot with what the menu's starts call (the real one starts its loop: the bot specs' business), as s354.
+local function stub_bot()
+    stub(_G, "Bot", {
+        setup_vs_bot = function(player, level, quiet)
+            calls.bot[#calls.bot + 1] = { player = player, level = level, quiet = quiet }
+            State.bot_players.player2 = true
+            Setup.start_standard()
+        end,
+        on_standard_mode = function() end,
+        set_level = function() end,
+        level_word = function()
+            return "Normal"
+        end,
+    })
+end
+
+---The Hard start's stand-in: AgentLink.reuse_start as s156 drives it (the agent's start: Bot.setup_vs_bot quiet,
+---the remote flag on Blue, a game id), and the Decks hook that tells the connector its deck.
+local function stub_agent(paired)
+    calls.styles = {}
+    stub(_G, "AgentLink", {
+        paired = function()
+            return paired
+        end,
+        game_id = nil,
+        reuse_start = function(color)
+            calls.reuse = (calls.reuse or 0) + 1
+            calls.reuse_color = color
+            Bot.setup_vs_bot(nil, "hard", true)
+            State.remote_players.player2 = true
+            AgentLink.game_id = "g400"
+            return true
+        end,
+        on_hard_style_ready = function(style, seeker, deck)
+            calls.styles[#calls.styles + 1] = { style = style, seeker = seeker, deck = deck }
+            return true
+        end,
+        workshop_cancel = function()
+            calls.cancel = (calls.cancel or 0) + 1
+        end,
+        workshop_paired = function()
+            return paired
+        end,
+        workshop_ask = function() end,
+        setup_settled = function()
+            return "ok", nil
+        end,
+    })
+end
+
+before_each(function()
+    _tts_mock.snapshot()
+    State.init()
+    State.bot_players = {}
+    State.remote_players = {}
+    State.hot_seat = true
+    UI_Engine.landing_open = true
+    install_web()
+    AL.reset()
+    AL._parked = {}
+    AL.workshop_cancel()
+    calls = { bot = {}, starts = 0 }
+    unpacked = {}
+    stub(_G, "printToAll", function() end)
+    stub(Setup, "start_standard", function()
+        calls.starts = calls.starts + 1
+    end)
+    stub(Setup, "unpack_deck_box", function(guid, color, on_complete, _progress, opts)
+        unpacked[#unpacked + 1] = { guid = guid, color = color, done = on_complete, opts = opts }
+    end)
+    stub(Setup, "lay_out_imported_standees", function(_pk, on_done)
+        on_done()
+    end)
+    stub(_G, "Lesson", nil)
+    stub(_G, "Tutorial", nil)
+    stub(_G, "EngineMode", {
+        enabled = false,
+        set_enabled = function(on)
+            EngineMode.enabled = on and true or false
+            calls.engine_on = on
+        end,
+    })
+    record()
+    Setup.clear_seeker("red")
+    Setup.clear_seeker("blue")
+    D.reset()
+    A.close(true)
+    A.reset()
+    P.last = nil
+end)
+
+after_each(function()
+    A.close(true)
+    A.reset()
+    D.reset()
+    AL.workshop_cancel()
+    AL.reset()
+    for i = #saved, 1, -1 do
+        rawset(saved[i].tbl, saved[i].key, saved[i].val)
+    end
+    saved = {}
+    _tts_mock.restore()
+end)
+
+---The Workshop open with a deck in use, as a player gets there (open, import by link), not paired.
+local function workshop_with(key, kind)
+    A.open("Red")
+    assert.is_true(A.apply_import(import_of(key, kind), nil, "Red"))
+    return A.choice_of("counter")
+end
+
+-- =====================================================================================================================
+describe("S400 T: the test game against the counter deck", function()
+    it(
+        "T1. Play vs Normal: the Workshop goes, the menu's Normal start, both Seekers, the Decks screen preset",
+        function()
+            stub_bot()
+            local counter = workshop_with("thundersteps")
+            local mine = A.sides.mine.custom.cards
+            assert.is_true(A.action(1, "Red"))
+            -- the Workshop closed (the link request with it), the menu's Normal: engine on, level key "hard", quiet
+            assert.is_false(A.is_open)
+            assert.are.equal("false", writes["engineAnalyserPanel.active"])
+            assert.is_true(calls.engine_on)
+            assert.are.equal(1, #calls.bot)
+            assert.are.equal("hard", calls.bot[1].level)
+            assert.is_true(calls.bot[1].quiet)
+            assert.are.equal(1, calls.starts)
+            -- both Seekers picked, the Decks screen open
+            assert.are.same({ red = "thundersteps", blue = counter.seeker }, Setup.get_seeker_selection())
+            assert.are.equal("choose", D.stage)
+            assert.are.equal("false", writes["seekerPanel.active"])
+            assert.are.equal("true", writes["engineDecksPanel.active"])
+            -- Red: your deck, as a custom deck; Blue: the counter's own list
+            local red, blue = D.choice_of("red"), D.choice_of("blue")
+            assert.are.equal("custom", red.kind)
+            assert.are.same(mine, red.cards)
+            assert.are.equal(counter.kind, blue.kind)
+            assert.are.equal(counter.name, blue.name)
+            assert.are.same(counter.cards, blue.cards)
+            assert.are.equal(counter.seeker, blue.seeker)
+            assert.are.equal("bot", D.sides.blue.role)
+            -- both locked, with the line; the walls are the two decks
+            for _, cap in ipairs({ "Red", "Blue" }) do
+                assert.are.equal(D.PRESET_LINE, writes["engineDecksHint_" .. cap .. ".text"], cap)
+            end
+            assert.are.equal("Deck Workshop test game", D.PRESET_LINE)
+            assert.are.equal("set in the Deck Workshop", writes["engineDecksStatus_Blue.text"])
+            assert.are.equal("Your deck from the Deck Workshop: press READY", writes["engineDecksStatus_Red.text"])
+            assert.are.equal("false", writes["engineDecksCustom_Red.active"])
+            assert.are.equal(DeckBuild.total(mine), DeckBuild.total(red.cards))
+            assert.are.same(DeckBuild.entries(counter.cards), D.entries_of("blue"))
+            -- nothing ready yet; the chat line says what to press
+            assert.is_false(D.sides.red.ready)
+            assert.are.equal("normal", P.last.level)
+        end
+    )
+
+    it("T2. locked: no icon, link or LOAD changes a half; READY runs the normal confirm with the two decks", function()
+        stub_bot()
+        local counter = workshop_with("polinore")
+        assert.is_true(A.action(1, "Red"))
+        local before = D.choice_of("blue")
+        for n = 1, D.ICON_SLOTS do
+            assert.is_false(D.click_icon("red", n, nil), n)
+            assert.is_false(D.click_icon("blue", n, nil), n)
+        end
+        assert.is_false(D.choose("blue", "official"))
+        D.set_url("red", "https://malediction.gg/x", nil)
+        assert.are.equal("", D.sides.red.url)
+        assert.is_false(D.load_url("red", nil, "https://malediction.gg/x"))
+        assert.are.same(before, D.choice_of("blue"))
+        -- the locked icons: the deck's own picked, the rest greyed with their own labels
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Red_4.color"])
+        local picked = D.PRESET_ICON[counter.kind]
+        for n, key in ipairs(D.ROLE_ICONS.bot) do
+            local want = (key == picked) and D.COLOR.gold or D.COLOR.frame
+            assert.are.equal(want, writes["engineDecksIconRing_Blue_" .. n .. ".color"], key)
+            assert.are.equal(
+                D.ICONS[key].line1 .. "\n" .. D.ICONS[key].line2,
+                writes["engineDecksIconLabel_Blue_" .. n .. ".text"],
+                key
+            )
+        end
+        -- READY: the normal confirm (Setup.confirm_decks) unpacks both boxes and builds the two lists
+        assert.is_true(D.click_ready("red", nil))
+        assert.are.equal("loading", D.stage)
+        assert.are.equal(2, #unpacked)
+        local by = {}
+        for _, u in ipairs(unpacked) do
+            by[u.color] = u
+        end
+        assert.are.same(A.sides.mine.custom.cards, by.Red.opts.cards)
+        assert.are.same(counter.cards, by.Blue.opts.cards)
+        assert.are.equal("custom", State.players.player1.deck_source.kind)
+        assert.are.equal(counter.kind, State.players.player2.deck_source.kind)
+        assert.are.equal(counter.name, State.players.player2.deck_source.name)
+        for _, u in ipairs(unpacked) do
+            u.done()
+        end
+        assert.are.equal("setup_ready", State.pending_decision and State.pending_decision.type)
+        assert.are.equal("start", D.stage)
+    end)
+
+    it("T3. the built counter plays as a custom deck on the bot's seat", function()
+        stub_bot()
+        workshop_with("sigrith")
+        local built = DeckBuild.lists_for("griza").community[1].cards
+        assert.is_true(A.set_built_counter({ seeker = "griza", cards = built, based_on = "x", why = { "w" } }, true))
+        assert.is_true(A.action(1, "Red"))
+        local blue = D.choice_of("blue")
+        assert.are.equal("custom", blue.kind)
+        assert.are.equal("Built counter", blue.name)
+        assert.are.equal("griza", blue.seeker)
+        assert.are.same(built, blue.cards)
+        assert.are.equal("griza", Setup.get_seeker_selection().blue)
+        assert.is_true(D.click_ready("red", nil))
+        local blue_unpack = nil
+        for _, u in ipairs(unpacked) do
+            if u.color == "Blue" then
+                blue_unpack = u
+            end
+        end
+        assert.are.same(built, blue_unpack.opts.cards)
+        assert.are.equal("custom", State.players.player2.deck_source.kind)
+    end)
+
+    it(
+        "T4. Play vs Hard: the agent's start on the kept pairing, the agent half locked, its deck told at READY",
+        function()
+            stub_bot()
+            stub_agent(true)
+            local counter = workshop_with("thundersteps")
+            assert.is_true(A.action(2, "Red"))
+            assert.are.equal(1, calls.reuse)
+            assert.are.equal("Red", calls.reuse_color)
+            assert.is_true((calls.cancel or 0) >= 1)
+            assert.are.equal("agent", D.sides.blue.role)
+            assert.are.equal("choose", D.stage)
+            -- the agent half: its style lit and locked, the Workshop's line under the pills
+            local style = D.PRESET_STYLE[counter.kind]
+            assert.are.equal(style, D.sides.blue.style)
+            assert.are.equal(D.PRESET_DESC[counter.kind], writes["engineDecksStyleDesc_Blue.text"])
+            assert.is_false(D.click_style("blue", 1, nil))
+            assert.is_true(D.click_ready("red", nil))
+            assert.are.equal(1, #calls.styles)
+            local told = calls.styles[1]
+            assert.are.equal(D.SENT_STYLE[style] or style, told.style)
+            assert.are.equal(counter.seeker, told.seeker)
+            assert.are.same({ kind = counter.kind, name = counter.name }, told.deck)
+            assert.are.equal("hard", P.last.level)
+        end
+    )
+
+    it("T5. Hard: a community counter is told as that very list, a ranked one with the Base style", function()
+        stub_bot()
+        for _, want in ipairs({ "community", "ranked" }) do
+            stub_agent(true)
+            Setup.clear_seeker("red")
+            Setup.clear_seeker("blue")
+            D.reset()
+            State.remote_players = {}
+            workshop_with("griza")
+            -- to the first candidate of that kind (Build another counter, as a player does)
+            for _ = 1, 40 do
+                if A.choice_of("counter").kind == want then
+                    break
+                end
+                A.another_counter("Red")
+            end
+            local c = A.choice_of("counter")
+            assert.are.equal(want, c.kind)
+            assert.is_true(A.action(2, "Red"))
+            assert.is_true(D.click_ready("red", nil))
+            local told = calls.styles[1]
+            assert.are.equal((want == "community") and "mstats" or "official", told.style, want)
+            assert.are.same({ kind = want, name = c.name }, told.deck, want)
+        end
+        -- and the built counter: the Base style, a custom deck (the connector learns its cards from the game)
+        stub_agent(true)
+        Setup.clear_seeker("red")
+        Setup.clear_seeker("blue")
+        D.reset()
+        State.remote_players = {}
+        workshop_with("griza")
+        local built = DeckBuild.lists_for("polinore").community[1].cards
+        assert.is_true(A.set_built_counter({ seeker = "polinore", cards = built }, true))
+        assert.is_true(A.action(2, "Red"))
+        assert.is_true(D.click_ready("red", nil))
+        assert.are.equal("official", calls.styles[1].style)
+        assert.are.same({ kind = "custom", name = "Built counter" }, calls.styles[1].deck)
+    end)
+
+    it("T6. refusals change nothing: Hard not paired, the agent busy, a bad level or deck", function()
+        stub_bot()
+        stub_agent(false)
+        workshop_with("liena")
+        assert.is_false(A.action(2, "Red"))
+        assert.is_true(A.is_open)
+        assert.are.equal(0, #calls.bot)
+        assert.is_truthy(writes["engineAnalyserStatus.text"]:find(P.TEXT.not_paired, 1, true))
+        assert.is_truthy(P.TEXT.not_paired:find("Pair your agent first", 1, true))
+        -- paired, but still attached to a game
+        stub_agent(true)
+        AgentLink.game_id = "old"
+        assert.is_false(A.action(2, "Red"))
+        assert.are.equal(0, #calls.bot)
+        assert.is_truthy(writes["engineAnalyserStatus.text"]:find(P.TEXT.busy, 1, true))
+        AgentLink.game_id = nil
+        -- the module's own checks
+        local mine, counter = A.mine_for_play(), A.counter_for_play()
+        local ok, why = P.start("easy", mine, counter)
+        assert.is_false(ok)
+        assert.are.equal(P.TEXT.level, why)
+        ok, why = P.start("normal", nil, counter)
+        assert.is_false(ok)
+        assert.are.equal(P.TEXT.mine, why)
+        ok, why = P.start("normal", mine, { seeker = "nobody", cards = { X = 1 } })
+        assert.are.equal(P.TEXT.seeker, why)
+        assert.is_false(ok)
+        assert.are.equal(0, #calls.bot)
+        assert.is_true(A.is_open)
+    end)
+
+    it("T7. a Hard start the link refuses after all brings the Workshop back as it was", function()
+        stub_bot()
+        stub_agent(true)
+        AgentLink.reuse_start = function()
+            return false
+        end
+        workshop_with("morrida")
+        local v = A.version
+        assert.is_false(A.action(2, "Red"))
+        assert.is_true(A.is_open)
+        assert.are.equal(v, A.version)
+        assert.are.equal(0, #calls.bot)
+        assert.is_truthy(writes["engineAnalyserStatus.text"]:find(P.TEXT.busy, 1, true))
+    end)
+
+    it("T8. the menu's own starts are untouched: no preset, the halves unlocked, Official by default", function()
+        stub_bot()
+        Bot.setup_vs_bot(nil, "hard")
+        Setup.select_seeker("red", "sigrith")
+        Setup.select_seeker("blue", "griza")
+        assert.is_true(Setup.open_decks())
+        for _, side in ipairs({ "red", "blue" }) do
+            assert.is_nil(D.sides[side].preset)
+            assert.is_nil(D.sides[side].locked)
+            assert.are.equal("official", D.choice_of(side).kind)
+        end
+        assert.are_not.equal(D.PRESET_LINE, writes["engineDecksHint_Red.text"])
+        assert.is_true(D.choose("blue", "mstats"))
+        -- a preset is forgotten by the next open
+        assert.is_true(D.preset({
+            red = { seeker = "sigrith", kind = "custom", cards = DeckBuild.lists_for("sigrith").official.cards },
+            blue = { seeker = "griza", kind = "official", cards = DeckBuild.lists_for("griza").official.cards },
+        }))
+        assert.is_true(D.sides.red.locked)
+        -- a counter that is not its Seeker's first list: that very list plays, and its wall shows
+        local pol = DeckBuild.lists_for("polinore").community
+        assert.is_true(#pol >= 2)
+        D.open({ red = "sigrith", blue = "polinore" })
+        assert.is_true(D.preset({
+            red = { seeker = "sigrith", kind = "custom", cards = DeckBuild.lists_for("sigrith").official.cards },
+            blue = { seeker = "polinore", kind = "community", name = pol[2].name, cards = pol[2].cards },
+        }))
+        assert.are.equal(pol[2].name, D.choice_of("blue").name)
+        assert.are.same(pol[2].cards, D.choice_of("blue").cards)
+        assert.are.same(DeckBuild.entries(pol[2].cards), D.entries_of("blue"))
+        assert.are_not.same(DeckBuild.entries(pol[1].cards), D.entries_of("blue"))
+        D.open({ red = "sigrith", blue = "griza" })
+        assert.is_nil(D.sides.red.preset)
+        assert.is_false(D.preset({ red = {} }))
+        D.close()
+        assert.is_false(D.preset({ red = {}, blue = {} }))
+    end)
+end)
+
+-- =====================================================================================================================
+describe("S400 L: the agent link in the Workshop screen", function()
+    it("L1. not paired: no request, the agent's line says what it needs, the analysis is the game's own", function()
+        local counter = workshop_with("thundersteps")
+        assert.is_false(AL.workshop_paired())
+        assert.are.equal(0, count("/workshop"))
+        assert.are.equal(A.NOT_PAIRED, A.agent.state)
+        -- (a long line: in the comment box, never cut)
+        assert.are.equal(A.NOT_PAIRED, writes["engineAnalyserAgentComment.text"])
+        assert.are.equal("", writes["engineAnalyserAgentState.text"])
+        assert.is_truthy(A.NOT_PAIRED:find("need a paired agent", 1, true))
+        assert.is_table(counter)
+        assert.is_truthy(writes["engineAnalyserLine_1.text"]:find("cards", 1, true))
+        assert.are.equal("true", writes["engineAnalyserAction_1.interactable"])
+    end)
+
+    it("L2. paired: open with a deck asks once; the agent's answer is painted and its counter offered", function()
+        pair()
+        assert.are.equal(0, count("/workshop"), "no deck in use: nothing asked")
+        assert.is_true(A.apply_import(import_of("thundersteps"), nil, "Red"))
+        assert.are.equal(1, count("/workshop"))
+        local post = open_req("/workshop")
+        assert.are.equal("thundersteps", post.body.seeker)
+        assert.are.same(A.sides.mine.custom.cards, post.body.cards)
+        assert.are.equal(3, #post.body.candidates)
+        local rid = post.body.req_id
+        local errors = AL.stats.errors
+        reply(post, 200, { ok = true, req_id = rid, agent_listening = true })
+        assert.are.equal(AL.WORKSHOP_TEXT.sent_listening, A.agent.state)
+        local cand = A.request().candidates[1]
+        local done = {
+            state = "done",
+            req_id = rid,
+            analysis = { well = { "agent well" }, open = {}, comment = "A sturdy list.", swaps = {} },
+            counter = { based_on = 1, cards = cand.cards, why = { "beats your swift" } },
+        }
+        reply(open_req("/workshop_result"), 200, done)
+        assert.are.equal(errors, AL.stats.errors)
+        assert.are.equal(AL.WORKSHOP_TEXT.done, A.agent.state)
+        assert.are.equal("A sturdy list.", writes["engineAnalyserAgentComment.text"])
+        assert.are.equal(AL.WORKSHOP_TEXT.done, writes["engineAnalyserAgentState.text"])
+        assert.are.equal("agent well", writes["engineAnalyserWell_1.text"])
+        -- the built counter: its Seeker from the candidate it was based on, its source line naming that list
+        assert.is_true(A.icon_available("counter", "counter_built"))
+        assert.are.equal(cand.seeker, A.built_counter.seeker)
+        assert.is_truthy(A.built_counter.based_on:find(tostring(cand.title or cand.name), 1, true))
+        assert.is_true(A.click_icon("counter", 1, "Red"))
+        assert.are.equal("built", A.choice_of("counter").kind)
+    end)
+
+    it("L3. a new deck in use cancels the old request; a late answer to it changes nothing", function()
+        pair()
+        A.apply_import(import_of("thundersteps"), nil, "Red")
+        local first = open_req("/workshop")
+        local rid1 = first.body.req_id
+        A.apply_import(import_of("polinore"), nil, "Red")
+        assert.are.equal(2, count("/workshop"))
+        local second = open_req("/workshop")
+        assert.are_not.equal(rid1, second.body.req_id)
+        assert.are.equal("polinore", second.body.seeker)
+        -- the first one's reply is dropped by the link (a cancelled epoch): nothing painted for it
+        reply(first, 200, { ok = true, req_id = rid1, agent_listening = true })
+        assert.is_nil(A.agent.state)
+        reply(second, 200, { ok = true, req_id = second.body.req_id, agent_listening = false })
+        assert.are.equal(AL.WORKSHOP_TEXT.sent_not_listening, A.agent.state)
+    end)
+
+    it("L4. debounced: a quick run of changes sends one request, for the last deck", function()
+        pair()
+        _tts_mock.wait_time_defer(true)
+        A.apply_import(import_of("thundersteps"), nil, "Red")
+        A.apply_import(import_of("griza"), nil, "Red")
+        A.apply_import(import_of("liena"), nil, "Red")
+        assert.are.equal(0, count("/workshop"))
+        assert.is_true(_tts_mock.wait_time_pending() >= 3)
+        assert.are.equal(A.ASK_DELAY_S, _tts_mock.wait_time_seconds(1))
+        _tts_mock.wait_time_step()
+        assert.are.equal(1, count("/workshop"))
+        assert.are.equal("liena", open_req("/workshop").body.seeker)
+        _tts_mock.wait_time_defer(false)
+    end)
+
+    it("L5. the builder's clicks never send a request; USE THIS DECK and Apply changes do", function()
+        pair()
+        A.apply_import(import_of("thundersteps"), nil, "Red")
+        assert.are.equal(1, count("/workshop"))
+        local v = A.version
+        -- Edit this deck, then the builder's own clicks: the deck in use does not change, nothing is sent
+        assert.is_true(A.edit_deck("Red"))
+        A.open_pool(1, "Red")
+        local clicked = 0
+        for j = 1, 6 do
+            if A.pool_click("engineAnalyserPool_" .. j, "Red") then
+                clicked = clicked + 1
+            end
+            A.pool_click("engineAnalyserPool_" .. j, "Red", "-2")
+        end
+        A.tile_click("engineAnalyserTile_1", "Red")
+        A.pick_build_seeker(A._index_of("thundersteps"), "Red")
+        assert.is_true(clicked > 0)
+        assert.are.equal(v, A.version)
+        assert.are.equal(1, count("/workshop"))
+        -- USE THIS DECK: a new deck in use, one new request
+        A.build.cards = DeckBuild.copy_cards(DeckBuild.lists_for("thundersteps").official.cards)
+        assert.is_true(A.use_build("Red"))
+        assert.are.equal(v + 1, A.version)
+        assert.are.equal(2, count("/workshop"))
+    end)
+
+    it("L6. closing the Workshop cancels the request; a reply after it changes nothing", function()
+        pair()
+        A.apply_import(import_of("thundersteps"), nil, "Red")
+        local post = open_req("/workshop")
+        assert.is_true(A.back())
+        assert.is_false(AL.workshop_active())
+        assert.is_nil(A._ask)
+        reply(post, 200, { ok = true, req_id = post.body.req_id, agent_listening = true })
+        assert.is_nil(A.agent.state)
+        assert.are.equal(0, count("/workshop_result"))
+        -- open again with the deck still in use: asked again
+        A.open("Red")
+        assert.are.equal(2, count("/workshop"))
+    end)
+
+    it("L7. an agent counter that breaks a rule is not taken, and the counter column says why", function()
+        pair()
+        A.apply_import(import_of("thundersteps"), nil, "Red")
+        local post = open_req("/workshop")
+        reply(post, 200, { ok = true, req_id = post.body.req_id, agent_listening = true })
+        reply(open_req("/workshop_result"), 200, {
+            state = "done",
+            req_id = post.body.req_id,
+            counter = { seeker = "polinore", cards = { ["Ashen Dread"] = 3 } },
+        })
+        assert.is_nil(A.built_counter)
+        assert.is_truthy(writes["engineAnalyserStatus_Counter.text"]:find("not taken", 1, true))
+    end)
+end)
+
+-- =====================================================================================================================
+describe("S400 R: the counter reasons speak to the player", function()
+    it("R1. every rule text: 'Your' the player's deck, 'its' the counter's, only {mine} and {its}", function()
+        for _, r in ipairs(WORKSHOP_DATA.counter_rules) do
+            assert.are.equal("Your ", r.text:sub(1, 5), r.id)
+            assert.is_nil(r.text:find("{their}", 1, true), r.id)
+            assert.is_nil(r.text:find("{yours}", 1, true), r.id)
+            assert.is_nil(r.text:find("Their ", 1, true), r.id)
+            for ph in r.text:gmatch("{(%w+)}") do
+                assert.is_true(ph == "mine" or ph == "its", r.id .. ": {" .. ph .. "}")
+            end
+            -- (no squeezing: with two-digit counts the whole text fits the 90-character why line)
+            local filled = C.rule_line(r, 10, 10)
+            assert.are.equal(r.text:gsub("{mine}", "10"):gsub("{its}", "10"), filled, r.id)
+        end
+    end)
+
+    it("R2. a filled line names your count and its count; the short form says the same", function()
+        local rule = nil
+        for _, r in ipairs(WORKSHOP_DATA.counter_rules) do
+            if r.id == "heal_no_roll" then
+                rule = r
+            end
+        end
+        local line = C.rule_line(rule, 4, 7)
+        assert.are.equal("Your 4 healing cards meet its 7 no-roll damage cards: units die before you heal them.", line)
+        local long = { when = rule.when, counter = rule.counter, text = string.rep("x", 100) }
+        local short = C.rule_line(long, 4, 7)
+        assert.is_truthy(short:find("^Your 4 "), short)
+        assert.is_truthy(short:find(" meet its 7 ", 1, true), short)
+    end)
+
+    it("R3. a matchup is a reason only when the counter's Seeker won at least half of at least 10 games", function()
+        assert.is_false(C.matchup_is_reason({ games = 9, wins = 9 }))
+        assert.is_false(C.matchup_is_reason({ games = 10, wins = 4 }))
+        assert.is_true(C.matchup_is_reason({ games = 10, wins = 5 }))
+        assert.is_false(C.matchup_is_reason(nil))
+        local m = WORKSHOP_DATA.matchups
+        local was = m.polinore and m.polinore.griza
+        m.polinore = m.polinore or {}
+        local ok, err = pcall(function()
+            local function pol_why()
+                for _, c in ipairs(C.candidates("griza", DeckBuild.lists_for("griza").official.cards)) do
+                    if c.seeker == "polinore" then
+                        return c
+                    end
+                end
+            end
+            -- the real figure (20 of 31): offered
+            m.polinore.griza = { games = 31, wins = 20, source = "Malediction Stats" }
+            local c = pol_why()
+            assert.is_truthy(c.why[2]:find("won 65% of 31 recorded games", 1, true), c.why[2])
+            local prior_kept = c.parts.prior
+            -- a losing record: not offered as a reason, the score still uses it
+            m.polinore.griza = { games = 31, wins = 11, source = "Malediction Stats" }
+            c = pol_why()
+            for _, l in ipairs(c.why) do
+                assert.is_nil(l:find("recorded games against", 1, true), l)
+            end
+            assert.is_true(math.abs(c.parts.prior - 21 / 51) < 1e-9)
+            assert.are_not.equal(prior_kept, c.parts.prior)
+            -- too few games: not offered
+            m.polinore.griza = { games = 6, wins = 6, source = "Malediction Stats" }
+            c = pol_why()
+            for _, l in ipairs(c.why) do
+                assert.is_nil(l:find("recorded games against", 1, true), l)
+            end
+        end)
+        m.polinore.griza = was
+        W.reset_cache()
+        assert.is_true(ok, tostring(err))
+    end)
+
+    it("R4. 'heavy on' a class needs at least 2 copies and a lead of at least 2 over the typical list", function()
+        local stats = W.class_stats()
+        local function measures(cl, n)
+            return { measures = { ["class:" .. cl] = n } }
+        end
+        local zero = nil
+        for _, cl in ipairs(W.CLASS_ORDER) do
+            if stats[cl].median == 0 then
+                zero = zero or cl
+            end
+        end
+        assert.is_string(zero, "a class most shipped lists do not carry")
+        local function strong(cl, n)
+            for _, x in ipairs(W.strong_classes(measures(cl, n))) do
+                if x.cl == cl then
+                    return true
+                end
+            end
+            return false
+        end
+        assert.is_false(strong(zero, 1))
+        assert.is_true(strong(zero, 2))
+        local some = nil
+        for _, cl in ipairs(W.CLASS_ORDER) do
+            if stats[cl].median >= 2 then
+                some = some or cl
+            end
+        end
+        assert.is_string(some)
+        local med = stats[some].median
+        assert.is_false(strong(some, math.floor(med) + 1))
+        assert.is_true(strong(some, math.ceil(med + 2)))
+    end)
+end)
+
+-- =====================================================================================================================
+describe("S400 I: the Top ranked icon's picture (registered 2026-12-29)", function()
+    it("I1. the Workshop's counter slot 3 and the Decks screen's Top ranked show the picture, not '#1'", function()
+        local registered = false
+        for _, a in ipairs(Setup.faction_assets()) do
+            registered = registered or a.name == D.RANKED_ICON_URL
+        end
+        assert.is_true(registered, "MENU_ART registers the ranked picture")
+        workshop_with("sigrith")
+        assert.are.equal("false", writes["engineAnalyserIconGlyph_Counter_3.active"])
+        assert.are.equal("true", writes["engineAnalyserIconImg_Counter_3.active"])
+        assert.are.equal(D.RANKED_ICON_URL, writes["engineAnalyserIconImg_Counter_3.image"])
+        D.open({ red = "sigrith", blue = "thundersteps" })
+        assert.are.equal("true", writes["engineDecksIconImg_Red_3.active"])
+        assert.are.equal(D.RANKED_ICON_URL, writes["engineDecksIconImg_Red_3.image"])
+    end)
+end)
