@@ -133,6 +133,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      # the package allows Python 3.11 (pyproject.toml requires-python >= 3.11) while the suites run on 3.12: every
+      # script must at least parse on 3.11 (an f-string syntax that only 3.12 reads once slipped into core.py)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: byte-compile on Python 3.11
+        run: python -m compileall -q scripts
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

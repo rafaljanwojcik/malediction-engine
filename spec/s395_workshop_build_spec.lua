@@ -38,17 +38,24 @@ local function card_of(faction, rank)
     return nil
 end
 
+---The faction rule read straight from the data: a card's sigils (a faction, or a list for a card bearing two) must
+---all be the Seeker's.
 local function allowed(key, name)
     local f = WORKSHOP_DATA.card_faction[name]
     if f == false then
         return true
     end
-    for _, s in ipairs(WORKSHOP_DATA.sigils[key]) do
-        if s == f then
-            return true
+    local need = (type(f) == "table") and f or { f }
+    for _, x in ipairs(need) do
+        local has = false
+        for _, s in ipairs(WORKSHOP_DATA.sigils[key]) do
+            has = has or s == x
+        end
+        if not has then
+            return false
         end
     end
-    return false
+    return true
 end
 
 ---A legal list for `key` of `n` cards built from its pool (basic first, each at its rank's cap).
@@ -299,5 +306,56 @@ describe("S395 A: add, remove, status", function()
         local name = W.pool("ingor", "elite")[1].name
         assert.are.equal("elite", W.rank_of(name))
         assert.is_nil(W.rank_of("Not A Card"))
+    end)
+end)
+
+describe("S395 S: a card bearing two sigils (fix round: Jonru's Collector, Conclave and Legion)", function()
+    local COLLECTOR = "Jonru's Collector"
+
+    it("S1. the data gives it both sigils", function()
+        assert.are.same({ "Conclave of the Spheres", "Legion of the Fallen" }, WORKSHOP_DATA.card_faction[COLLECTOR])
+    end)
+
+    it("S2. only a Seeker bearing both may take it: Jonru and Morrida yes, Polinore and Vorendal no", function()
+        assert.is_true(W.in_pool("jonru", COLLECTOR))
+        assert.is_true(W.in_pool("morrida", COLLECTOR))
+        assert.is_false(W.in_pool("polinore", COLLECTOR))
+        assert.is_false(W.in_pool("vorendal", COLLECTOR))
+        assert.is_false(W.in_pool("londriel", COLLECTOR))
+        local function pooled(key)
+            for _, e in ipairs(W.pool(key, "basic")) do
+                if e.name == COLLECTOR then
+                    return true
+                end
+            end
+            return false
+        end
+        assert.is_true(pooled("jonru"))
+        assert.is_false(pooled("polinore"))
+    end)
+
+    it("S3. add and check refuse it for Polinore, naming the sigil she lacks; Jonru may add it", function()
+        local cards = {}
+        local ok, why = W.add(cards, "polinore", COLLECTOR)
+        assert.is_false(ok)
+        assert.are.same({}, cards)
+        assert.is_truthy(why:find("Legion of the Fallen", 1, true), why)
+        assert.is_truthy(why:find("Polinore", 1, true), why)
+        local list = legal_list("polinore", 30)
+        assert.is_true((W.check("polinore", list)))
+        list[COLLECTOR] = 3
+        local legal, lines = W.check("polinore", list)
+        assert.is_false(legal)
+        assert.is_truthy(lines[1]:find(COLLECTOR, 1, true), lines[1])
+        assert.is_true((W.add({}, "jonru", COLLECTOR)))
+        local jl = legal_list("jonru", 27)
+        if jl[COLLECTOR] then
+            jl = legal_list("jonru", 30)
+        else
+            jl[COLLECTOR] = 3
+        end
+        assert.are.equal(3, jl[COLLECTOR])
+        assert.are.equal(30, DeckBuild.total(jl))
+        assert.is_true((W.check("jonru", jl)))
     end)
 end)

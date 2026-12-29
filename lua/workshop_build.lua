@@ -3,7 +3,9 @@
 -- A built deck follows the deck-building rules of docs/reference/game_rules.md 2.6 and 18: 30 to 50 deck cards
 -- (units, attachments, channel and swift spells), copies by rank (basic 3, elite 2, unique 1: DeckBuild.COPY_LIMIT),
 -- and the FACTION RULE: a card with a faction sigil only in the deck of a Seeker who bears that sigil; a card with no
--- sigil in any deck. The card's faction is WORKSHOP_DATA.card_faction (false: no sigil), the Seeker's sigils
+-- sigil in any deck; a card bearing two sigils only for a Seeker who bears both (fix round: WORKSHOP_DATA.card_faction
+-- holds the list for such a card, data/seeker_sigils.json `_cards`). The card's faction is WORKSHOP_DATA.card_faction
+-- (false: no sigil; a string, or the list of its sigils), the Seeker's sigils
 -- WORKSHOP_DATA.sigils (data/seeker_sigils.json; partly inferred from the shipped lists, so it may hide a legal card
 -- but never allows an illegal one). Both come from scripts/gen_workshop_data.py (lua/data/workshop_data.lua).
 --
@@ -78,15 +80,30 @@ do
         if f == false then
             return nil
         end
-        if type(f) ~= "string" then
+        -- (fix round) a card bearing two sigils has the list of both: the Seeker must bear every one
+        local need = (type(f) == "string") and { f } or f
+        if type(need) ~= "table" or #need == 0 then
             return name .. ": its sigil is not in the Workshop's data"
         end
+        local has = {}
         for _, s in ipairs(W.sigils(seeker)) do
-            if s == f then
-                return nil
+            has[s] = true
+        end
+        for _, x in ipairs(need) do
+            if not has[x] then
+                if #need == 1 then
+                    return name .. " carries the " .. x .. " sigil, which " .. W._name(seeker) .. " does not bear"
+                end
+                return name
+                    .. " carries the sigils "
+                    .. table.concat(need, " and ")
+                    .. "; "
+                    .. W._name(seeker)
+                    .. " does not bear "
+                    .. x
             end
         end
-        return name .. " carries the " .. f .. " sigil, which " .. W._name(seeker) .. " does not bear"
+        return nil
     end
 
     ---May `seeker` put `name` in a deck (a deck card, the faction rule)?

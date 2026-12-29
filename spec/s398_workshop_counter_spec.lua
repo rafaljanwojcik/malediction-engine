@@ -55,11 +55,11 @@ describe("S398 WorkshopCounter parts", function()
         assert.is_true(close(30 / 51, C.prior("polinore", "griza")))
         -- the other direction is the other page's figure
         assert.is_true(close((11 + 10) / (31 + 20), C.prior("griza", "polinore")))
-        -- a pair the repository holds no figure for
+        -- a pair the repository holds no figure for, in either direction
         local gap = nil
         for a in pairs(DECK_LISTS) do
             for b in pairs(DECK_LISTS) do
-                if a ~= b and not (WORKSHOP_DATA.matchups[a] or {})[b] then
+                if a ~= b and not (WORKSHOP_DATA.matchups[a] or {})[b] and not (WORKSHOP_DATA.matchups[b] or {})[a] then
                     gap = { a, b }
                 end
             end
@@ -67,6 +67,53 @@ describe("S398 WorkshopCounter parts", function()
         assert.is_table(gap)
         assert.are.equal(0.5, C.prior(gap[1], gap[2]))
         assert.are.equal(0.5, C.prior("liena", nil))
+    end)
+
+    it("prior (fix round): a pair recorded one way only reads the reverse entry's games less its wins", function()
+        -- Griza against Auric: 19 of 35 on Griza's page; Auric's page gives no Griza figure
+        local e = WORKSHOP_DATA.matchups.griza.auric
+        assert.are.equal(35, e.games)
+        assert.is_nil((WORKSHOP_DATA.matchups.auric or {}).griza)
+        local m = C.matchup("auric", "griza")
+        assert.is_table(m)
+        assert.are.equal(35, m.games)
+        assert.are.equal(35 - e.wins, m.wins)
+        assert.is_true(m.mirrored)
+        assert.is_true(close((35 - e.wins + 10) / (35 + 20), C.prior("auric", "griza")))
+        -- the direction that is recorded is read as it is
+        assert.is_true(close((e.wins + 10) / (35 + 20), C.prior("griza", "auric")))
+        assert.is_nil(C.matchup("griza", "auric").mirrored)
+        -- every pair with both directions in the data adds up, so the mirror says what the other page would
+        for a, row in pairs(WORKSHOP_DATA.matchups) do
+            for b, x in pairs(row) do
+                local y = (WORKSHOP_DATA.matchups[b] or {})[a]
+                if y then
+                    assert.are.equal(x.games, y.games, a .. "/" .. b)
+                    assert.are.equal(x.games, x.wins + y.wins, a .. "/" .. b)
+                end
+            end
+        end
+    end)
+
+    it("why_of (fix round): the why-lines of any shipped list of a Seeker against your deck, nil for none", function()
+        local mine = DECK_LISTS.sigrith.official.cards
+        local a = W.analyse("sigrith", mine)
+        local cands = C.candidates("sigrith", mine, a)
+        for _, c in ipairs(cands) do
+            assert.are.same(c.why, C.why_of("sigrith", mine, a, c.seeker, c.kind, c.name), c.name)
+        end
+        -- a list that is not a candidate (the same cards as an earlier list of its Seeker) still has its own lines
+        local any = nil
+        for _, l in ipairs(W.shipped()) do
+            if l.kind == "ranked" and l.seeker ~= "sigrith" then
+                any = l
+            end
+        end
+        local why = C.why_of("sigrith", mine, nil, any.seeker, "ranked", any.name)
+        assert.is_table(why)
+        assert.is_truthy(why[1]:find("Top ranked list", 1, true), why[1])
+        assert.is_nil(C.why_of("sigrith", mine, a, "thundersteps", "ranked", "no such list"))
+        assert.is_nil(C.why_of("sigrith", mine, a, "sigrith", "community", "x"))
     end)
 
     it("record: the Wilson lower bound of the list's score; no record ranks between a good and a bad one", function()

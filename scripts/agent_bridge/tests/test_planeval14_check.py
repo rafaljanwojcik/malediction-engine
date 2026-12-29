@@ -175,6 +175,15 @@ class TestItem3LastApWarning(unittest.TestCase):
         self.assertEqual(ad.answers, [], out)
         self.assertIn("last AP", out)
 
+    def test_a_walk_that_leaves_ap_does_not_stop(self):
+        # review of S404 (no cover on the AP term): one move at 2 AP leaves 1 for the attack: sent, no word
+        ad, out = self.run_plan([{"id": "E1", "rim": 0.5, "now": "melee"}], ap=2, legs=1)
+        self.assertEqual(len(ad.answers), 1, out)
+        self.assertNotIn("last AP", out)
+        ad, out = self.run_plan([{"id": "E1", "rim": 0.5, "now": "melee"}], ap=3, legs=2)
+        self.assertEqual(len(ad.answers), 2, out)
+        self.assertNotIn("last AP", out)
+
 
 class TestItem5DemandSpellOddsNote(unittest.TestCase):
     """Game 021 p2: 'odds M6 E8 with Demand Spell' read hit 6 / graze 4 for Helena (POW 5/3, Demand Spell 2: "If they

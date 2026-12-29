@@ -205,6 +205,73 @@ class TestStore(Base):
         self.assertFalse(ok)
         self.assertEqual(st["state"], "unknown")
 
+    def test_the_same_request_posted_again_keeps_its_answer(self):
+        # fix round: the mod re-posts after a stalled callback; an accepted answer must not be wiped
+        ok, _p, _st = self.store.submit(good_answer(), now=150.0)
+        self.assertTrue(ok, _p)
+        req = self.store.current
+        again = self.store.new_request(example_body(), now=160.0)
+        self.assertIs(req, again)
+        st = self.store.state("example-1")
+        self.assertEqual("done", st["state"])
+        self.assertEqual(150.0, st["answered"])
+        # the same id with another body is a new request
+        other = example_body()
+        other["cards"] = dict(other["cards"])
+        first = sorted(other["cards"])[0]
+        other["cards"][first] -= 1
+        if not other["cards"][first]:
+            del other["cards"][first]
+        new = self.store.new_request(other, now=170.0)
+        self.assertIsNot(req, new)
+        self.assertEqual("pending", self.store.state("example-1")["state"])
+
+    def test_cancel_drops_the_request(self):
+        self.assertFalse(self.store.cancel("other"))
+        self.assertEqual("pending", self.store.state("example-1")["state"])
+        self.assertTrue(self.store.cancel("example-1"))
+        self.assertIsNone(self.store.current)
+        self.assertEqual("unknown", self.store.state("example-1")["state"])
+        self.assertFalse(self.store.cancel("example-1"))
+        self.assertEqual(W.NO_REQUEST_TEXT, W.request_text(self.store.current))
+
+    def test_a_request_is_keyed_by_its_vm_when_sent(self):
+        store = W.Store()
+        store.new_request(dict(example_body("w1"), vm="vm-A"), now=1.0)
+        self.assertEqual("pending", store.state("w1", "vm-A")["state"])
+        self.assertEqual("unknown", store.state("w1", "vm-B")["state"], "a reloaded mod's w1 is another request")
+        self.assertEqual("pending", store.state("w1")["state"], "no vm given: the id alone")
+        self.assertFalse(store.cancel("w1", "vm-B"))
+        self.assertTrue(store.cancel("w1", "vm-A"))
+        # a new VM's request of the same id replaces the old one (never kept as "the same")
+        store.new_request(dict(example_body("w1"), vm="vm-A"), now=2.0)
+        old = store.current
+        store.new_request(dict(example_body("w1"), vm="vm-B"), now=3.0)
+        self.assertIsNot(old, store.current)
+        self.assertEqual("vm-B", store.current.vm)
+
+    def test_a_reply_that_cannot_be_built_leaves_the_request_pending(self):
+        # fix round: answer_for_mod raising must not leave "done" without an answer
+        real = W.answer_for_mod
+
+        def boom(_norm):
+            raise ValueError("the reply is 30000 bytes; at most 24576")
+
+        W.answer_for_mod = boom
+        try:
+            ok, problems, st = self.store.submit(good_answer(), now=150.0)
+        finally:
+            W.answer_for_mod = real
+        self.assertFalse(ok)
+        self.assertIn("30000 bytes", problems[0])
+        self.assertEqual("pending", st["state"])
+        self.assertIsNone(self.store.current.answer)
+        self.assertEqual(1, st["attempts"])
+        ok, problems, st = self.store.submit(good_answer(), now=160.0)
+        self.assertTrue(ok, problems)
+        self.assertEqual("done", st["state"])
+        self.assertIsNotNone(st["answer"])
+
 
 # --------------------------------------------------------------------------------------------- request validation
 class TestRequestBody(unittest.TestCase):
@@ -363,7 +430,7 @@ class TestRequestText(unittest.TestCase):
         self.assertIn("did you mean Twin Flames", t)
 
     def test_no_request(self):
-        self.assertIn("no Workshop request", W.request_text(None))
+        self.assertIn("no open Workshop request", W.request_text(None))
 
 
 # ------------------------------------------------------------------------------------------------------ validate
@@ -650,6 +717,24 @@ class TestLegal(unittest.TestCase):
         self.assertIn("the deck holds 31 cards; it must hold 32 to 40", W.legal("thundersteps", c, 32, 40))
         self.assertIn("unknown Seeker", W.legal("nobody", c)[0])
         self.assertEqual(W.legal("thundersteps", {}), ["the deck holds no cards"])
+
+    def test_a_card_bearing_two_sigils_needs_both(self):
+        # fix round: Jonru's Collector bears Conclave and Legion (data/seeker_sigils.json _cards); the card data one
+        col = "Jonru's Collector"
+        self.assertEqual(["Conclave of the Spheres", "Legion of the Fallen"], W.card_sigils(col))
+        self.assertEqual(["Conclave of the Spheres"], W.card_sigils("Twin Flames"))
+        self.assertEqual([], W.card_sigils("Scout's Boots"))
+        pol = dict(COMMUNITY["polinore"][next(iter(COMMUNITY["polinore"]))]["cards"])
+        self.assertEqual([], W.legal("polinore", pol))
+        pol[col] = 3
+        probs = [p for p in W.legal("polinore", pol, 30, 60) if col in p]
+        self.assertEqual(1, len(probs), probs)
+        self.assertIn("Legion of the Fallen", probs[0])
+        self.assertNotIn(col, W.pool_text("polinore"))
+        self.assertIn(col, W.pool_text("jonru"))
+        jon = dict(COMMUNITY["jonru"][next(iter(COMMUNITY["jonru"]))]["cards"])
+        self.assertEqual(3, jon.get(col))
+        self.assertEqual([], W.legal("jonru", jon))
 
     def test_factionless_goes_everywhere(self):
         db = W.card_db()

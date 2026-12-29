@@ -181,7 +181,10 @@ describe("S399 AgentLink.workshop_ask: the request", function()
         assert.are.equal("Bearer " .. TOKEN, r.headers.Authorization)
         assert.are.equal("application/json", r.headers["Content-Type"])
         assert.are.equal(rid, r.body.req_id)
-        assert.is_truthy(rid:match("^w%d+$"))
+        -- (fix round) "w<n>-<this VM's tag>": unique per Lua VM, within the connector's [A-Za-z0-9_.:-]{1,64}
+        assert.is_truthy(rid:match("^w%d+%-[%w]+$"), rid)
+        assert.is_true(#rid <= 64)
+        assert.are.equal(AL.VM, r.body.vm)
         assert.are.equal("thundersteps", r.body.seeker)
         assert.are.same(CARDS, r.body.cards)
         assert.is_nil(r.body.game_id)
@@ -201,7 +204,32 @@ describe("S399 AgentLink.workshop_ask: the request", function()
         pair()
         local a = AL.workshop_ask(req({}), on_state)
         local b = AL.workshop_ask(req({}), on_state)
-        assert.are.equal(tonumber(a:sub(2)) + 1, tonumber(b:sub(2)))
+        assert.are.equal(tonumber(a:match("^w(%d+)")) + 1, tonumber(b:match("^w(%d+)")))
+        assert.are.equal(a:match("%-(.+)$"), b:match("%-(.+)$"), "the same VM's tag")
+    end)
+
+    it("(fix round) the req_id is unique per Lua VM: a TTS reload's first request is not the old w1", function()
+        pair()
+        local vm = AL.VM
+        local n = AL.ws.n
+        local ok, err = pcall(function()
+            AL.ws.n = 0
+            local a = AL.workshop_ask(req({}), on_state)
+            -- a reload: a new VM (AL.vm_token), its own count from 0
+            AL.VM = vm .. "-reloaded"
+            AL.ws.n = 0
+            local b = AL.workshop_ask(req({}), on_state)
+            assert.are.equal("w1", a:match("^(w%d+)"))
+            assert.are.equal("w1", b:match("^(w%d+)"))
+            assert.are_not.equal(a, b)
+            for _, id in ipairs({ a, b }) do
+                assert.is_truthy(id:match("^[A-Za-z0-9_.:-]+$"), id)
+                assert.is_true(#id <= 64)
+            end
+        end)
+        AL.VM = vm
+        AL.ws.n = n
+        assert.is_true(ok, tostring(err))
     end)
 
     it("an analysis too long for the connector goes without its card lists, else as none", function()
@@ -405,6 +433,34 @@ describe("S399 AgentLink.workshop_ask: the result", function()
         AL.run_parked()
         assert.is_nil(open("/workshop_result"))
         assert.are.equal(1, count("/workshop_result"))
+    end)
+
+    it("(fix round) cancel tells the connector, once, for a request that was sent", function()
+        pair()
+        AL.workshop_cancel()
+        assert.are.equal(0, count("/workshop_cancel"), "nothing was sent: nothing to cancel")
+        local rid = ask_sent(true)
+        AL.workshop_cancel()
+        assert.are.equal(1, count("/workshop_cancel"))
+        local c = open("/workshop_cancel")
+        assert.are.equal(rid, c.body.req_id)
+        assert.are.equal(AL.VM, c.body.vm)
+        assert.are.equal("Bearer " .. TOKEN, c.headers.Authorization)
+        assert.is_nil(c.body.game_id)
+        reply(c, 200, { ok = true, dropped = true })
+        assert.are.same({ "sent" }, states(), "the cancel's reply tells the Workshop nothing")
+        AL.workshop_cancel()
+        assert.are.equal(1, count("/workshop_cancel"), "once")
+        -- a request posted but not acknowledged yet is cancelled too; a new ask cancels nothing of its own
+        local rid2 = AL.workshop_ask(req({}), on_state)
+        AL.workshop_cancel()
+        assert.are.equal(2, count("/workshop_cancel"))
+        assert.are.equal(rid2, open("/workshop_cancel").body.req_id)
+        -- not paired: nothing goes out
+        AL.workshop_ask(req({}), on_state)
+        AL.reset()
+        AL.workshop_cancel()
+        assert.are.equal(2, count("/workshop_cancel"))
     end)
 
     it("cancel while waiting for the next ask: the timer sends nothing", function()

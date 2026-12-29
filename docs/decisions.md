@@ -2916,6 +2916,35 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
     list.
   - **The Top ranked icon** draws its "#1" glyph on the Decks screen and in the Workshop until its picture is
     uploaded and registered (`MENU_ART` "ranked" in `lua/setup.lua`; nothing is registered yet).
+  - **Fix round after the independent review (2026-12-29).**
+    - *A card bearing two sigils needs a Seeker who bears both.* The card data records one faction per card; the
+      printed Jonru's Collector bears Conclave and Legion (see "One faction per card" above), so
+      `data/seeker_sigils.json` lists it under `_cards` with both, `WORKSHOP_DATA.card_faction` holds the list, and
+      the builder, the connector's check (`workshop.py legal`, the card pool text) and the generator's check of the
+      shipped lists all need every sigil. Jonru and Morrida may take it; Polinore, Londriel and Vorendal may not. No
+      other card is documented as bearing two sigils.
+    - *A Seeker pair recorded one way only* is read the other way as (games - wins, games) of that entry: every pair
+      the data holds both ways adds up exactly so (the same games, seen from the two Seekers' pages).
+    - *The counter column after a list icon* shows that list's own why-lines (`WorkshopCounter.why_of`) and no
+      "Counter k of n"; the candidate's lines and place belong to its own list. A Malediction Stats list is named by
+      its readable title ("Veloma oct 2026"), never its id.
+    - *Closing the Workshop tells the connector.* Back, or a test game starting, posts `/workshop_cancel {req_id}`
+      (token, no game id) for a request that was sent; the connector drops it and its news, and a game's `/hello`
+      drops one still pending. The agent's `workshop request` then says there is no open request.
+    - *Request ids are unique per Lua VM* (`w<n>-<tag of the VM token>`), and the connector keys a request by (vm,
+      req_id), so a reloaded mod's first request is never the old "w1". The same request posted again (a retry after
+      a stalled callback) keeps the current one and its answer. An answer whose reply cannot be built is refused,
+      never "done" without a reply.
+    - *A test game that fails after the Workshop closed* says why in chat ("[Workshop] The test game could not
+      start: ..."); the Workshop comes back when the failure came before the table was set up (no new game epoch).
+      A Hard start goes on to the Seekers only when the agent's game really started (a new game epoch, a game id on
+      the link and the agent's flag on Blue).
+    - *Smaller ones:* a LOAD still waited for when USE THIS DECK or Apply changes puts a deck in use is dropped (its
+      late reply no longer replaces that deck); Apply changes keeps the deck's own "built here" or "imported"; the
+      status lines are painted through the repaint's cache (no stale line after an icon); reopening the Workshop with
+      the agent's answer for the deck in use still held does not ask the agent again.
+    - *Open design question (behaviour unchanged):* "Edit this deck" replaces the builder's list with the deck in use
+      without a word, so an unsaved build list is lost.
 - **Technical choices (deliberate):** the deck lists reach Lua through a generated file (`scripts/gen_deck_lists.py`
   writes `lua/data/deck_lists.lua`: box lists from `data/card_effect_tags.json` `decks`, community lists with their
   source credit from `scripts/agent_bridge/community_decks.json`). `lua/data/card_spawn_db.lua` is no longer a

@@ -286,9 +286,11 @@ COMMUNITY_MODE_FLAG = "--community-mode"
 # S302: the per-seat community deck list (`serve --two-seats --deck-seat p1|p2|both|none --deck-list NAME`)
 DECK_SEAT_FLAG = "--deck-seat"
 DECK_LIST_FLAG = "--deck-list"
-# S393: the host switches the deck_only / ranked_deck arms need (NOT in cli.py / two_seats.py / core.py yet; see
-# DECK_HOST_CHANGE): `--deck-file PATH` (the file the deck seat's list is read from, the shape of community_decks.json;
-# default community_decks.json) and `--deck-advice off` (the deck seat's handbook has the list without its advice)
+# S393: the host switches the deck_only / ranked_deck arms need, in the host since S395 (cli.py `serve`,
+# two_seats.seat_switches(deck_file=, deck_advice=), core.handbook_text): `--deck-file PATH` (the file the deck seat's
+# list is read from, the shape of community_decks.json; default community_decks.json) and `--deck-advice off` (the
+# deck seat's handbook has the list without its advice). DECK_HOST_CHANGE is now only the error for a host older than
+# S395 (seat_handbook's TypeError, the advice check)
 DECK_FILE_FLAG = "--deck-file"
 DECK_ADVICE_FLAG = "--deck-advice"
 DECK_HOST_CHANGE = (
@@ -986,8 +988,8 @@ def seat_handbook(game: dict, seat: str) -> str:
     import two_seats as T
 
     args = [str(a) for a in game["args"]]
-    # S393: the deck file and advice switches, only when the game names them (two_seats.seat_switches does not know
-    # them yet: DECK_HOST_CHANGE)
+    # S393: the deck file and advice switches, only when the game names them (two_seats.seat_switches knows them since
+    # S395; a host older than that raises the TypeError below: DECK_HOST_CHANGE)
     deck_kw = {
         k: v
         for k, v in (

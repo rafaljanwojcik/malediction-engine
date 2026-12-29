@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcp_server  # noqa: E402
+import workshop as WS  # noqa: E402
 from session import Session  # noqa: E402
 from test_sd import call as mod_call  # noqa: E402
 from test_workshop import example_body, good_answer  # noqa: E402
@@ -98,11 +99,24 @@ class TestVerbs(Base):
         self.assertEqual(2, len(c.splitlines()))
 
     def test_request_without_and_with_one(self):
-        self.assertEqual("There is no Workshop request now.", self.ws("request"))
+        self.assertEqual(WS.NO_REQUEST_TEXT, self.ws("request"))
         self.send()
         t = self.ws("request")
         self.assertTrue(t.startswith("DECK WORKSHOP REQUEST example-1"), t[:80])
         self.assertIn("ANSWER FORMAT", t)
+
+    def test_a_cancelled_request_is_no_open_request(self):
+        # fix round: the player closed the Workshop (or a test game started): the agent is told there is none
+        self.send("w5")
+        self.assertTrue(self.ws("request").startswith("DECK WORKSHOP REQUEST w5"))
+        st, r = mod_call(self.ad, "/workshop_cancel", {"req_id": "w5"}, self.tok)
+        self.assertEqual((200, True), (st, r["dropped"]))
+        self.assertEqual(WS.NO_REQUEST_TEXT, self.ws("request"))
+        self.assertIn(WS.NO_REQUEST_ANSWER, self.ws("answer", answer=dict(good_answer(), req="w5")))
+        # and a game's hello drops one still pending
+        self.send("w6")
+        mod_call(self.ad, "/hello", {"game_id": "gWS2", "seat": "player2", "protocol": 2}, self.tok)
+        self.assertEqual(WS.NO_REQUEST_TEXT, self.ws("request"))
 
     def test_an_unknown_verb_lists_the_verbs(self):
         t = self.ws("dance")

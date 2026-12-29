@@ -11415,6 +11415,8 @@ do
     ---fire and runs unowned, after every owned trigger (Relentless Surge, Soul Tethering, Regeneration ...), whatever
     ---the unit does in between: the slots that fire claimed, kept with the drain while it runs (Actions._start_drain).
     ---The damage summed over those pieces, or nil.
+    ---Review of S404: the damage DEALT, each piece's hit after the unit's reductions (AB.hazard_dealt), and the
+    ---printed levels summed as the second value.
     function AB.queued_start_hazard(uid)
         local sd = Actions and Actions._start_drain
         local act = State.current_activation
@@ -11424,14 +11426,74 @@ do
         local okp, pieces = pcall(function()
             return Bot and Bot._hazard_pieces and Bot._hazard_pieces()
         end)
-        local total = 0
+        local total, dealt = 0, 0
         for _, hz in ipairs((okp and type(pieces) == "table") and pieces or {}) do
             local key = tostring(hz.entry and hz.entry.guid) .. ":" .. tostring(uid)
             if type(sd.hazard_keys) == "table" and sd.hazard_keys[key] then
-                total = total + (tonumber(hz.level) or 0)
+                local lv = tonumber(hz.level) or 0
+                total = total + lv
+                dealt = dealt + AB.hazard_dealt(uid, lv)
             end
         end
-        return (total > 0) and total or nil
+        if total > 0 then
+            return dealt, total
+        end
+        return nil
+    end
+
+    ---Review of S404 (a Stitched Corpse, Resistance 1, at hp 2 on Hazardous 2 read "LETHAL"; the engine dealt 1): one
+    ---Hazardous piece's hit of `level` on `uid` as the engine deals it NOW: terrain.lua apply_hazardous_damage goes
+    ---through Combat.apply_damage, whose on_damage_about_to_be_dealt reductions (Resistance, Shielded while refreshed,
+    ---the Guardian's Aegis aura: Templates.reduced_for walks exactly those handlers) take theirs off. The acting unit is
+    ---exhausted from its activation's start, so its Shielded reads off as it does at the tick. The level when the walk
+    ---cannot be read.
+    function AB.hazard_dealt(uid, level)
+        level = tonumber(level) or 0
+        if Templates and Templates.reduced_for then
+            local ok, d = pcall(Templates.reduced_for, uid, level)
+            if ok and tonumber(d) then
+                return math.max(0, math.min(level, tonumber(d)))
+            end
+        end
+        return level
+    end
+
+    ---Review of S404: the words after a hit of `raw` reduced to `dealt`: " (2 - 1 reductions)", or "" when nothing is
+    ---taken off (the lines' fixed prefixes, which AB.activation_defeat and core.py ACT_DEATH match, stay as they were).
+    local function hazard_cut_words(dealt, raw)
+        if dealt < raw then
+            return string.format(" (%d - %d reductions)", raw, raw - dealt)
+        end
+        return ""
+    end
+    AB.hazard_cut_words = hazard_cut_words
+
+    ---Review of S404: the Hazardous pieces under the base of `uid` (Bot._hazard_pieces, Bot._hazard_overlap: the
+    ---pieces Bot.hazard_at sums), each piece's hit after its reductions (AB.hazard_dealt), summed. `at_tick`: read as
+    ---at its activation's start, the unit exhausted (actions.lua begin_activation exhausts it before the tick: a
+    ---Shielded "while refreshed" is off then); the flag is put back before this returns.
+    local function standing_hazard_dealt(uid, u, h, at_tick)
+        local was = u.exhausted
+        if at_tick then
+            u.exhausted = true
+        end
+        local dealt, raw = 0, 0
+        if Bot and Bot._hazard_pieces and Bot._hazard_overlap then
+            local okp, pieces = pcall(Bot._hazard_pieces)
+            for _, hz in ipairs((okp and type(pieces) == "table") and pieces or {}) do
+                local oko, on = pcall(Bot._hazard_overlap, hz.entry, u.position, radius(u))
+                if oko and on then
+                    raw = raw + (tonumber(hz.level) or 0)
+                    dealt = dealt + AB.hazard_dealt(uid, tonumber(hz.level) or 0)
+                end
+            end
+        end
+        -- (the pieces walked do not add up to the level `h` read: the level as one hit, reduced once)
+        if raw ~= h then
+            dealt = AB.hazard_dealt(uid, h)
+        end
+        u.exhausted = was
+        return dealt
     end
 
     ---S392: the Hazardous pieces under the base of `uid` whose hit this activation's ledger already holds
@@ -11477,15 +11539,17 @@ do
         local act = State.current_activation
         if act and act.unit_id == uid then
             -- S392: the unit acting now. Its activation-start hit queued and not yet dealt (on the piece or moved off)
-            local q = AB.queued_start_hazard(uid)
+            -- review of S404: the damage dealt, after its reductions (AB.hazard_dealt), in the words and the test
+            local q, q_raw = AB.queued_start_hazard(uid)
             if q then
                 return string.format(
-                    "Hazardous: %d damage from starting this activation on it, dealt after the activation-start "
+                    "Hazardous: %d damage from starting this activation on it%s, dealt after the activation-start "
                         .. "triggers before it (Relentless Surge and its move included); moving off does not avoid it, "
                         .. "and that piece does not hit it again this activation (hp %d%s)",
                     q,
+                    hazard_cut_words(q, q_raw or q),
                     hp,
-                    (hp <= q) and ": LETHAL" or ""
+                    (q > 0 and hp <= q) and ": LETHAL" or ""
                 )
             end
             if h <= 0 then
@@ -11493,36 +11557,44 @@ do
             end
             -- before the activation-start triggers fire (a swift window at the start): the hit comes with them
             if AB.activation_start_pending and AB.activation_start_pending(uid) then
+                local d = standing_hazard_dealt(uid, u, h)
                 return string.format(
-                    "in Hazardous %d: it starts this activation on it: %d damage when the activation-start triggers "
+                    "in Hazardous %d: it starts this activation on it: %d damage%s when the activation-start triggers "
                         .. "resolve, after this window (hp %d%s)",
                     h,
-                    h,
+                    d,
+                    hazard_cut_words(d, h),
                     hp,
-                    (hp <= h) and ": LETHAL" or ""
+                    (d > 0 and hp <= d) and ": LETHAL" or ""
                 )
             end
             local hit = hazard_hit_this_activation(uid, u)
             if hit > 0 and hit >= h then
+                -- review of S404: exhausted now as it will be at that tick (Shielded off both times): its reductions
+                local d = standing_hazard_dealt(uid, u, h)
                 return string.format(
-                    "in Hazardous %d: already hit by it this activation (once per activation); %d damage when its "
+                    "in Hazardous %d: already hit by it this activation (once per activation); %d damage%s when its "
                         .. "next activation starts (hp %d%s)",
                     h,
-                    h,
+                    d,
+                    hazard_cut_words(d, h),
                     hp,
-                    (hp <= h) and ": LETHAL then" or ""
+                    (d > 0 and hp <= d) and ": LETHAL then" or ""
                 )
             end
         end
         if h <= 0 then
             return nil
         end
+        -- review of S404: its reductions as at its next activation's tick, when it is exhausted (Shielded off then)
+        local d = standing_hazard_dealt(uid, u, h, true)
         return string.format(
-            "in Hazardous %d: %d damage when its next activation starts (hp %d%s)",
+            "in Hazardous %d: %d damage%s when its next activation starts (hp %d%s)",
             h,
-            h,
+            d,
+            hazard_cut_words(d, h),
             hp,
-            (hp <= h) and ": LETHAL" or ""
+            (d > 0 and hp <= d) and ": LETHAL" or ""
         )
     end
 
@@ -28214,19 +28286,24 @@ do
             local s = surge_info(item, d, ctx)
             ctx = type(ctx) == "table" and ctx or {}
             local uid = ctx.unit_id or (type(d) == "table" and d.unit_id) or nil
-            local q = uid and AB.queued_start_hazard(uid) or nil
+            local q, q_raw = nil, nil
+            if uid then
+                q, q_raw = AB.queued_start_hazard(uid)
+            end
             if not q then
                 return s
             end
             local u = State.units[uid]
             local hp = tonumber(u and u.health) or 0
+            -- review of S404: the damage dealt after its reductions (AB.queued_start_hazard)
             local hz = string.format(
-                "HAZARDOUS: %s started this activation on Hazardous terrain: its %d damage is dealt after this Surge "
-                    .. "(and its move), wherever the move ends; moving off does not avoid it (hp %d%s)",
+                "HAZARDOUS: %s started this activation on Hazardous terrain: its %d damage%s is dealt after this "
+                    .. "Surge (and its move), wherever the move ends; moving off does not avoid it (hp %d%s)",
                 AB.code(uid),
                 q,
+                AB.hazard_cut_words(q, q_raw or q),
                 hp,
-                (hp <= q) and ": LETHAL" or ""
+                (q > 0 and hp <= q) and ": LETHAL" or ""
             )
             return s and (hz .. "; " .. s) or hz
         end

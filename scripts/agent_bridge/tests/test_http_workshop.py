@@ -271,6 +271,71 @@ class TestListeningAndNews(unittest.TestCase):
         call(ad, "/decision", dict(decision(1), game_id=GID), tok)
         self.assertEqual("decision", ad.decision(1.0).get("status"))
 
+    def test_cancel_drops_the_request_and_its_news(self):
+        # fix round: the mod closed the Workshop (Back, or a test game starting)
+        ad, tok = paired()
+        self.assertIn("/workshop_cancel", H.ROUTES)
+        self.assertIn("/workshop_cancel", H.WORKSHOP_ROUTES)
+        call(ad, "/workshop", example_body("w1"), tok)
+        self.assertEqual(401, call(ad, "/workshop_cancel", {"req_id": "w1"})[0])
+        self.assertEqual("pending", ad.workshop_store.state("w1")["state"], "no token: nothing dropped")
+        st, r = call(ad, "/workshop_cancel", {"req_id": "w0"}, tok)
+        self.assertEqual((200, True, False), (st, r["ok"], r["dropped"]))
+        self.assertEqual("pending", ad.workshop_store.state("w1")["state"], "another id: nothing dropped")
+        # exempt from the game id check: a game is connected, the body names none
+        call(ad, "/hello", {"game_id": GID, "seat": "player2", "protocol": 2}, tok)
+        call(ad, "/workshop", example_body("w2"), tok)
+        st, r = call(ad, "/workshop_cancel", {"req_id": "w2"}, tok)
+        self.assertEqual((200, True, True), (st, r["ok"], r["dropped"]))
+        self.assertIsNone(ad.workshop_current())
+        self.assertIsNone(ad.take_workshop_news(connected_ok=True))
+        self.assertEqual("unknown", call(ad, "/workshop_result", {"req_id": "w2"}, tok)[1]["state"])
+
+    def test_cancel_ends_a_held_result_at_once(self):
+        ad, tok = paired(hold=5.0)
+        call(ad, "/workshop", example_body("w1"), tok)
+        got = {}
+
+        def ask():
+            t0 = time.monotonic()
+            got["r"] = call(ad, "/workshop_result", {"req_id": "w1"}, tok)[1]
+            got["s"] = time.monotonic() - t0
+
+        th = threading.Thread(target=ask)
+        th.start()
+        time.sleep(0.2)
+        call(ad, "/workshop_cancel", {"req_id": "w1"}, tok)
+        th.join(5)
+        self.assertLess(got["s"], 3.0)
+        self.assertEqual("unknown", got["r"]["state"])
+
+    def test_a_game_connecting_drops_a_pending_request(self):
+        ad, tok = paired()
+        call(ad, "/workshop", example_body("w1"), tok)
+        self.assertEqual(200, call(ad, "/hello", {"game_id": GID, "seat": "player2", "protocol": 2}, tok)[0])
+        self.assertIsNone(ad.workshop_current())
+        self.assertIsNone(ad.take_workshop_news(connected_ok=True))
+        self.assertEqual("unknown", call(ad, "/workshop_result", {"req_id": "w1"}, tok)[1]["state"])
+
+    def test_the_same_request_posted_again_is_kept(self):
+        ad, tok = paired()
+        call(ad, "/workshop", example_body("example-1"), tok)
+        self.assertEqual("example-1", ad.take_workshop_news())
+        ok, problems, _st = ad.workshop_submit(good_answer())
+        self.assertTrue(ok, problems)
+        st, r = call(ad, "/workshop", example_body("example-1"), tok)
+        self.assertEqual((200, True, "example-1"), (st, r["ok"], r["req_id"]))
+        self.assertEqual("done", call(ad, "/workshop_result", {"req_id": "example-1"}, tok)[1]["state"])
+        self.assertIsNone(ad.workshop_news, "a kept request is not news again")
+
+    def test_a_request_is_keyed_by_the_mods_vm(self):
+        ad, tok = paired()
+        call(ad, "/workshop", dict(example_body("w1"), vm="vm-old"), tok)
+        st, r = call(ad, "/workshop_result", {"req_id": "w1", "vm": "vm-new"}, tok)
+        self.assertEqual("unknown", r["state"], "a reloaded mod's w1 is not this one")
+        self.assertEqual("pending", call(ad, "/workshop_result", {"req_id": "w1", "vm": "vm-old"}, tok)[1]["state"])
+        self.assertFalse(call(ad, "/workshop_cancel", {"req_id": "w1", "vm": "vm-new"}, tok)[1]["dropped"])
+
     def test_news_of_an_answered_request_is_not_said(self):
         ad, tok = paired()
         call(ad, "/workshop", example_body("example-1"), tok)

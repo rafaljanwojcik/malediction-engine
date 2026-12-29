@@ -5992,7 +5992,8 @@ class Core:
     @classmethod
     def _act_deaths(cls, v: dict) -> dict:
         """S402: {own unit id: the trait} for the seat's units, not exhausted, that their own activation start defeats
-        before they can act (ACT_DEATH)."""
+        before they can act (ACT_DEATH). Review of S404: the row's own `act_defeat` (agent_view.lua AB.activation_defeat,
+        the same words) first; the trait patterns only for a view without that field."""
         out = {}
         for u in (v or {}).get("units") or []:
             if (
@@ -6000,6 +6001,9 @@ class Core:
                 or u.get("exhausted")
                 and not u.get("active")
             ):
+                continue
+            if u.get("act_defeat"):
+                out[str(u["id"])] = str(u["act_defeat"])
                 continue
             for t in u.get("traits") or []:
                 if any(rx.search(str(t)) for rx in cls.ACT_DEATH):
@@ -6344,7 +6348,8 @@ class Core:
             if _number(need) and need > 0 and _number(o_tot) and need > win - m and need == o_tot - m + 1:
                 # S402 (planeval15 001 p1: "you 16/40, needs 25" beside "enemy 40/40", read as 40 - 16 = 24 miscounted):
                 # the need is to pass the other side's total (a win is 40 or more AND strictly ahead), said so
-                s += f" (to pass {"the enemy's" if name == 'you' else 'your'} {_num(o_tot)}: {win} or more and strictly ahead)"
+                whose = "the enemy's" if name == "you" else "your"
+                s += f" (to pass {whose} {_num(o_tot)}: {win} or more and strictly ahead)"
             if r.get("pending"):
                 # S267 (D): the Lua side counted a defeat waiting on its Last Wail
                 s += f" ({r['pending']})"

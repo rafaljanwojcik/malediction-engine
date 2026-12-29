@@ -28,6 +28,7 @@ local DEATHSINGER = "Masarin Deathsinger"
 local ATHAN = "Athan, Prime Decimator" -- rng 12, POW 5/2
 local XBOW = "Citadel Crossbowman"
 local THAUMITE = "Thaumite Mercenary"
+local CORPSE = "Stitched Corpse" -- Resistance 1, Clumsy 1, Swarm 2
 
 local saved = {}
 local function stub(tbl, key, fn)
@@ -217,6 +218,20 @@ describe("S404 T1-T3: a spell the enemy drew face up (game 017 R1-R2)", function
             "the pile falling back (a Runefold banish) revives nothing"
         )
     end)
+
+    it(
+        "T1 control b. seen cast (the played count alone, no pile or table change): no longer known in its hand",
+        function()
+            local AV = board({ AUG }, 8)
+            AV.exposure_conds("player2")
+            assert.are.equal(1, #AV.known_drawn_live("player2"), "PRECONDITION: known")
+            AV.played.player2 = AV.played.player2 or {}
+            AV.played.player2["Liastrum Discharge"] = (AV.played.player2["Liastrum Discharge"] or 0) + 1
+            assert.are.equal(2, #State.players.player2.hand, "PRECONDITION: the hand unchanged")
+            assert.are.equal(0, #State.players.player2.discard, "PRECONDITION: no pile change")
+            assert.are.equal(0, #AV.known_drawn_live("player2"))
+        end
+    )
 
     it("T2. the EXPOSURE line counts it with 4 after a hit by the enemy in its activation", function()
         local AV = board({ AUG }, 10)
@@ -434,6 +449,116 @@ describe("S404 T7: act_defeat on the unit row (game 000)", function()
         end)
         local AV = view("player1")
         assert.is_nil(AV.activation_defeat("t"))
+    end)
+end)
+
+-- =====================================================================
+-- T7b. The acting unit's own start hit after its reductions (review of S404 T7). Stitched Corpse prints Resistance 1
+-- ("suffers 1 fewer damage"); the Hazardous tick goes through Combat.apply_damage's reduction pipeline
+-- (terrain.lua apply_hazardous_damage), so Hazardous 2 deals it 1. Its Shielded-style conditions read the unit as it is
+-- now (exhausted from the start of its activation).
+-- =====================================================================
+describe("S404 T7b: an acting unit's Hazardous hit counts its Resistance (review)", function()
+    before_each(function()
+        fresh()
+        stub(Phases, "_prompt_action", function() end)
+        stub(Phases, "_action_after_activation", function() end)
+        stub(UI_Engine, "update", function() end)
+    end)
+    after_each(teardown)
+
+    local function piece(level)
+        Terrain.register_terrain({
+            guid = "haz",
+            card_name = "Fleshgardens",
+            position = { 0, 0, 0 },
+            radius = 1.0,
+            regions = {},
+            skills = { { name = "Hazardous", level = level } },
+        })
+    end
+
+    local function surge_board(hp)
+        piece(2)
+        card_unit("t", "player1", { 0, 1, 0 }, CORPSE, hp)
+        card_unit("e", "player2", { 0, 1, 12 }, DEATHSINGER)
+        Legacies.register("player1", "Relentless Surge")
+        State.players.player1.hand = { "Healing Light" }
+        assert.are.equal(2, Bot.hazard_at(State.units.t.position, Movement.base_radius_of(State.units.t)))
+        set_order("player1")
+        Phases._action_activate("player1", "t")
+        assert.are.equal("relentless_surge", State.pending_decision and State.pending_decision.type)
+    end
+
+    it("T7b-1. queued at the Surge prompt, hp 2: 1 damage, not lethal, no flag; the engine deals 1", function()
+        surge_board(2)
+        local AV = view("player1")
+        local h = AV.standing_hazard("t")
+        assert.truthy(
+            h and h:find("^Hazardous: 1 damage from starting this activation on it %(2 %- 1 reductions%), dealt"),
+            tostring(h)
+        )
+        assert.is_nil(h:find("LETHAL", 1, true), h)
+        assert.is_nil(AV.activation_defeat("t"))
+        local pd = State.pending_decision
+        local info = AV.CHOICE_INFO.relentless_surge(nil, pd, pd.context)
+        assert.truthy(
+            info and info:find("its 1 damage (2 - 1 reductions) is dealt after this Surge", 1, true),
+            tostring(info)
+        )
+        assert.is_nil(info:find("LETHAL", 1, true), info)
+        State.resolve_decision({})
+        assert.are.equal(1, State.units.t.health, "the engine: Hazardous 2 - Resistance 1")
+    end)
+
+    it("T7b-1 control. queued, hp 1: lethal and flagged", function()
+        surge_board(1)
+        local AV = view("player1")
+        local h = AV.standing_hazard("t")
+        assert.truthy(h and h:find("(hp 1: LETHAL)", 1, true), tostring(h))
+        assert.are.equal(h, AV.activation_defeat("t"))
+    end)
+
+    it("T7b-2. start triggers still to come, hp 2: 1 damage, not lethal; hp 1: lethal", function()
+        piece(2)
+        card_unit("t", "player1", { 0, 1, 0 }, CORPSE, 2)
+        State.units.t.exhausted = true
+        State.current_activation = { unit_id = "t", start_triggers_pending = true }
+        local AV = view("player1")
+        local h = AV.standing_hazard("t")
+        assert.truthy(
+            h and h:find("^in Hazardous 2: it starts this activation on it: 1 damage %(2 %- 1 reductions%) when"),
+            tostring(h)
+        )
+        assert.is_nil(h:find("LETHAL", 1, true), h)
+        assert.is_nil(AV.activation_defeat("t"))
+        State.units.t.health = 1
+        h = AV.standing_hazard("t")
+        assert.truthy(h and h:find("(hp 1: LETHAL)", 1, true), tostring(h))
+        assert.are.equal(h, AV.activation_defeat("t"))
+    end)
+
+    it("T7b-3. not acting: Resistance counted; Shielded (on while refreshed) is off at its own tick", function()
+        piece(2)
+        card_unit("c", "player1", { 0, 1, 0 }, CORPSE, 2)
+        local AV = view("player1")
+        local h = AV.standing_hazard("c")
+        assert.truthy(
+            h and h:find("in Hazardous 2: 1 damage (2 - 1 reductions) when its next activation starts (hp 2)", 1, true),
+            tostring(h)
+        )
+        State.units.c = nil
+        -- Kar-Mamok: "Shielded 2" (Templates: a reduction only while the unit is refreshed); hp 3, refreshed now
+        card_unit("k", "player1", { 0, 1, 0 }, "Kar-Mamok", 3)
+        assert.are.equal(0, Templates.reduced_for("k", 2), "PRECONDITION: Shielded on now")
+        h = AV.standing_hazard("k")
+        assert.truthy(
+            h and h:find("in Hazardous 2: 2 damage when its next activation starts (hp 3)", 1, true),
+            tostring(h)
+        )
+        assert.falsy(State.units.k.exhausted, "the view put its flag back")
+        activate("k")
+        assert.are.equal(1, State.units.k.health, "the engine: exhausted at its tick, Shielded off: 2 dealt")
     end)
 end)
 

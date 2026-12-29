@@ -46,26 +46,56 @@ local function import_of(key, list)
     }
 end
 
----The contract's candidates, from the real lists: every other Seeker's community and ranked lists, in menu order.
+---A list's title as WorkshopCounter.title_of gives it: a ranked list's own name, a community list's id in words.
+local function title_of(v)
+    if type(v.title) == "string" and v.title ~= "" then
+        return v.title
+    end
+    local s = tostring(v.name or "list"):gsub("[-_]+", " ")
+    return s:sub(1, 1):upper() .. s:sub(2)
+end
+
+---The sorted "name=copies;" text of a list (WorkshopCounter.cards_key): two lists of one Seeker holding the same
+---cards are one candidate.
+local function cards_key(cards)
+    local names = {}
+    for name in pairs(cards) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local parts = {}
+    for _, name in ipairs(names) do
+        parts[#parts + 1] = name .. "=" .. cards[name] .. ";"
+    end
+    return table.concat(parts)
+end
+
+---The contract's candidates, from the real lists: every other Seeker's community and ranked lists, in menu order,
+---in WorkshopCounter.candidates' shape (fix round: a readable title, a list holding the same cards as an earlier one
+---of its Seeker counted once, `games`, `rule`).
 local function contract_candidates(seeker)
     local out = {}
     for _, k in ipairs(A.SEEKERS) do
         if k ~= seeker then
             local lists = DeckBuild.lists_for(k)
+            local seen = {}
             for _, kind in ipairs({ "community", "ranked" }) do
                 local v = lists[kind][1]
-                if v then
+                if v and not seen[cards_key(v.cards)] then
+                    seen[cards_key(v.cards)] = true
                     out[#out + 1] = {
                         seeker = k,
                         seeker_name = DecksUI.seeker_name(k),
                         kind = kind,
                         name = v.name,
-                        title = v.title,
+                        title = title_of(v),
                         source = v.source,
                         cards = DeckBuild.copy_cards(v.cards),
                         score = 1 / (#out + 1),
                         parts = { prior = 0.5, record = 0.5, fit = 0.5 },
                         why = { "why one for " .. k, "why two for " .. k },
+                        games = 0,
+                        rule = WORKSHOP_DATA.counter_rules[1].id,
                     }
                 end
             end
@@ -119,6 +149,13 @@ before_each(function()
         pick = function(seeker, _cards, _analysis, skip)
             local list = contract_candidates(seeker)
             return list[(skip or 0) % #list + 1]
+        end,
+        -- (fix round) the why-lines of a shipped list that is not the candidate
+        why_of = function(player, _cards, _analysis, seeker, kind, name)
+            if seeker == nil or seeker == player then
+                return nil
+            end
+            return { "own why of " .. seeker .. " " .. kind .. " " .. tostring(name) }
         end,
     })
     rawset(_G, "WorkshopPlay", {
@@ -772,5 +809,161 @@ describe("S396 P: the test games", function()
         })
         assert.is_false(A.action(2, "Red"))
         assert.is_truthy(writes["engineAnalyserStatus.text"]:find("the agent is not paired", 1, true))
+    end)
+end)
+
+describe("S396 F: the review's fix round", function()
+    ---To Thundersteps' Malediction Stats candidate (its Seeker has a top-ranked list too), as K3: Build another
+    ---counter. Returns its place in the candidates and their count.
+    local function to_thundersteps_community()
+        A.open("Red")
+        A.apply_import(import_of("sigrith"))
+        local cands = contract_candidates("sigrith")
+        local at = nil
+        for j, cand in ipairs(cands) do
+            if cand.seeker == "thundersteps" and cand.kind == "community" then
+                at = j
+            end
+        end
+        for _ = 2, at do
+            A.another_counter("Red")
+        end
+        assert.are.equal("thundersteps", A.sides.counter.seeker)
+        assert.are.equal("community", A.choice_of("counter").kind)
+        return at, #cands, cands[at]
+    end
+
+    ---A legal swap for the deck in use: one copy of a card out, one unique card it lacks in.
+    local function a_swap()
+        local s = A.sides.mine
+        local cards = s.custom.cards
+        local out_name = next(cards)
+        for _, e in ipairs(W.pool(s.seeker, "unique")) do
+            if not cards[e.name] then
+                return { { out = { out_name, 1 }, ["in"] = { e.name, 1 } } }
+            end
+        end
+    end
+
+    it(
+        "F1. a LOAD still waited for when USE THIS DECK or Apply changes puts a deck in use: its reply is dropped",
+        function()
+            local pending = {}
+            local real = DeckBuild.fetch_import
+            DeckBuild.fetch_import = function(_url, cb)
+                pending[#pending + 1] = cb
+                return true
+            end
+            local ok, err = pcall(function()
+                A.open("Red")
+                assert.is_true(A.load_url("Red", "https://malediction.gg/x"))
+                assert.are.equal("Reading the deck...", A.sides.mine.status)
+                -- the player builds instead, and uses the build
+                assert.is_true(A.set_mode("build", "Red"))
+                assert.is_true(A.pick_build_seeker(A._index_of("thundersteps"), "Red"))
+                A.build.cards = DeckBuild.copy_cards(DeckBuild.lists_for("thundersteps").official.cards)
+                assert.is_true(A.use_build("Red"))
+                assert.is_nil(A._load)
+                local v = A.version
+                pending[1](import_of("polinore", "official"), nil)
+                assert.are.equal("thundersteps", A.sides.mine.seeker)
+                assert.is_true(A.sides.mine.custom.built)
+                assert.are.equal(v, A.version)
+                -- a LOAD, then Apply changes
+                assert.is_true(A.load_url("Red", "https://malediction.gg/y"))
+                assert.is_true(A.set_agent_analysis({ swaps = a_swap() }))
+                assert.is_true(A.apply_changes("Red"))
+                assert.is_nil(A._load)
+                assert.are_not.equal("Reading the deck...", A.sides.mine.status)
+                v = A.version
+                pending[2](import_of("griza", "official"), nil)
+                assert.are.equal("thundersteps", A.sides.mine.seeker)
+                assert.are.equal(v, A.version)
+            end)
+            DeckBuild.fetch_import = real
+            assert.is_true(ok, tostring(err))
+        end
+    )
+
+    it("F2. a status line is never left stale: an icon after Build another counter clears its line", function()
+        to_thundersteps_community()
+        A.another_counter("Red")
+        A.another_counter("Red")
+        local said = writes["engineAnalyserStatus_Counter.text"]
+        assert.is_truthy(said:find("shown", 1, true), said)
+        -- back to Thundersteps' list: its icons switch, and the old line goes
+        local n = #contract_candidates("sigrith")
+        for _ = 1, n - 2 do
+            A.another_counter("Red")
+        end
+        assert.are.equal("thundersteps", A.sides.counter.seeker)
+        record()
+        assert.is_true(A.click_icon("counter", 3, "Red"))
+        assert.are.equal("", writes["engineAnalyserStatus_Counter.text"])
+        -- the analysis column's line: through the same cache (a repaint writes it only when it changes)
+        A._say_mid("a line of the analysis column")
+        assert.are.equal("a line of the analysis column", writes["engineAnalyserStatus.text"])
+        record()
+        A._paint_actions()
+        assert.is_nil(writes["engineAnalyserStatus.text"], "unchanged: not written again")
+        A.say_status("counter", "x")
+        A.say_status("counter", "")
+        assert.are.equal("", writes["engineAnalyserStatus_Counter.text"])
+    end)
+
+    it("F3. another list of the candidate's Seeker: its own why-lines and no 'Counter k of n'", function()
+        local at, n, cand = to_thundersteps_community()
+        assert.are.equal("why one for thundersteps\nwhy two for thundersteps", writes["engineAnalyserWhy.text"])
+        assert.are.equal("Counter " .. at .. " of " .. n .. " (best first)", writes["engineAnalyserCounterOf.text"])
+        assert.is_true(A.click_icon("counter", 3, "Red"))
+        local ranked = DeckBuild.lists_for("thundersteps").ranked[1]
+        assert.are.equal("own why of thundersteps ranked " .. ranked.name, writes["engineAnalyserWhy.text"])
+        assert.are.same({ "own why of thundersteps ranked " .. ranked.name }, A.choice_of("counter").why)
+        assert.are.equal("", writes["engineAnalyserCounterOf.text"])
+        -- back to the candidate's own list: its lines and its place
+        assert.is_true(A.click_icon("counter", 2, "Red"))
+        assert.are.equal(cand.name, A.choice_of("counter").name)
+        assert.are.equal("why one for thundersteps\nwhy two for thundersteps", writes["engineAnalyserWhy.text"])
+        assert.are.equal("Counter " .. at .. " of " .. n .. " (best first)", writes["engineAnalyserCounterOf.text"])
+        -- without WorkshopCounter.why_of: no lines rather than the candidate's
+        WorkshopCounter.why_of = nil
+        to_thundersteps_community()
+        assert.is_true(A.click_icon("counter", 3, "Red"))
+        assert.are.equal("", writes["engineAnalyserWhy.text"])
+        assert.are.same({}, A.choice_of("counter").why)
+    end)
+
+    it("F4. Apply changes keeps the deck's own flag: an imported deck stays imported, a built one built", function()
+        A.open("Red")
+        A.apply_import(import_of("thundersteps", "official"))
+        assert.is_true(A.set_agent_analysis({ swaps = a_swap() }))
+        assert.is_true(A.apply_changes("Red"))
+        assert.is_nil(A.sides.mine.custom.built)
+        assert.are.equal("custom deck, imported", writes["engineAnalyserHint_Mine.text"])
+        assert.is_nil(writes["engineAnalyserDeckLine.text"]:find("built here", 1, true))
+        -- a built deck stays built
+        assert.is_true(A.set_mode("build", "Red"))
+        assert.is_true(A.pick_build_seeker(A._index_of("griza"), "Red"))
+        A.build.cards = DeckBuild.copy_cards(DeckBuild.lists_for("griza").official.cards)
+        assert.is_true(A.use_build("Red"))
+        assert.is_true(A.set_agent_analysis({ swaps = a_swap() }))
+        assert.is_true(A.apply_changes("Red"))
+        assert.is_true(A.sides.mine.custom.built)
+        assert.are.equal("custom deck, built here", writes["engineAnalyserHint_Mine.text"])
+    end)
+
+    it("F5. the counter's hint names a Malediction Stats list by its readable title, never its id", function()
+        local _, _, cand = to_thundersteps_community()
+        local hint = writes["engineAnalyserHint_Counter.text"]
+        assert.are.equal("Malediction Stats: " .. cand.title, hint)
+        assert.are_not.equal(cand.name, cand.title)
+        assert.is_nil(hint:find(cand.name, 1, true), hint)
+        -- the Seeker's first list shown by its icon (not the candidate) reads the same way
+        assert.is_true(A.click_icon("counter", 3, "Red"))
+        assert.is_true(A.click_icon("counter", 2, "Red"))
+        assert.are.equal(
+            "Malediction Stats: " .. title_of(DeckBuild.lists_for("thundersteps").community[1]),
+            writes["engineAnalyserHint_Counter.text"]
+        )
     end)
 end)

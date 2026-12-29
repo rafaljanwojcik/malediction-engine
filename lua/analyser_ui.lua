@@ -506,6 +506,8 @@ do
         if state ~= "done" or type(data) ~= "table" then
             return
         end
+        -- (fix round) the agent answered for this deck: a reopened Workshop does not ask again
+        A.agent.answered = true
         if type(data.analysis) == "table" then
             A.set_agent_analysis(data.analysis, token.version)
         end
@@ -599,13 +601,17 @@ do
         end
         local view = A._counter_view(s, s.choice)
         if view then
+            -- (fix round) the candidate's why-lines and place belong to its own list only; another list of its
+            -- Seeker (a list icon switched) has its own lines, or none
+            local own = cand.kind == s.choice and cand.name == view.name
             return {
                 seeker = s.seeker,
                 kind = s.choice,
                 name = view.name,
-                title = view.title,
+                title = A._list_title(view, own and cand.title or nil),
                 source = view.source,
-                why = cand.why or {},
+                why = own and (cand.why or {}) or A._why_of(s.seeker, s.choice, view.name),
+                own = own,
                 cards = view.cards,
                 entries = view.entries or {},
             }
@@ -615,10 +621,51 @@ do
             seeker = s.seeker,
             kind = "official",
             name = "Official",
-            why = cand.why or {},
+            why = {},
+            own = false,
             cards = ov and ov.cards or nil,
             entries = ov and ov.entries or {},
         }
+    end
+
+    ---(Fix round) a list's readable title: its own (a ranked list's name on the listing), the candidate's, else its id
+    ---in words as WorkshopCounter.title_of writes it ("veloma-oct-2026" -> "Veloma oct 2026").
+    function A._list_title(view, cand_title)
+        if type(view.title) == "string" and view.title ~= "" then
+            return view.title
+        end
+        if type(cand_title) == "string" and cand_title ~= "" then
+            return cand_title
+        end
+        local wc = rawget(_G, "WorkshopCounter")
+        if wc and type(wc.title_of) == "function" then
+            local ok, t = pcall(wc.title_of, view)
+            if ok and type(t) == "string" and t ~= "" then
+                return t
+            end
+        end
+        local words = tostring(view.name or "list"):gsub("[-_]+", " ")
+        return words:sub(1, 1):upper() .. words:sub(2)
+    end
+
+    ---(Fix round) the why-lines of `seeker`'s `kind` list `name` against the deck in use (WorkshopCounter.why_of),
+    ---or none. Kept for the deck in use's version, so a repaint does not compute them again.
+    function A._why_of(seeker, kind, name)
+        local key = tostring(A.version) .. "|" .. tostring(seeker) .. "|" .. tostring(kind) .. "|" .. tostring(name)
+        if A._why_memo and A._why_memo.key == key then
+            return A._why_memo.why
+        end
+        local wc = rawget(_G, "WorkshopCounter")
+        local mine = A.sides.mine
+        local why = {}
+        if wc and type(wc.why_of) == "function" and mine and mine.custom then
+            local ok, res = pcall(wc.why_of, mine.seeker, mine.custom.cards, A.analysis, seeker, kind, name)
+            if ok and type(res) == "table" then
+                why = res
+            end
+        end
+        A._why_memo = { key = key, why = why }
+        return why
     end
 
     ---Is an icon available in a column (a greyed icon is inert)? Only the counter column has icons, inert until your
@@ -1661,7 +1708,8 @@ do
             return "Built counter: made against your deck"
         end
         if c.kind == "community" then
-            return "Malediction Stats: " .. tostring(c.name)
+            -- (fix round) the readable title, never the list's id
+            return "Malediction Stats: " .. tostring(c.title or c.name)
         end
         if c.kind == "ranked" then
             return "Top ranked: " .. tostring(c.title or c.name)
@@ -1710,7 +1758,8 @@ do
         local line = ""
         if c.kind == "built" then
             line = "The agent's counter"
-        elseif n > 0 then
+        elseif n > 0 and c.own then
+            -- (fix round) only the candidate's own list has a place among the candidates
             line = "Counter " .. (A.counter_skip % n + 1) .. " of " .. n .. " (best first)"
         end
         A._paint("engineAnalyserCounterOf", "text", line)
@@ -2044,7 +2093,7 @@ do
             why = "The agent suggests " .. #swaps .. ((#swaps == 1) and " change" or " changes") .. ": see above."
         end
         A._paint("engineAnalyserApplyWhy", "text", why)
-        A._set("engineAnalyserStatus", "text", DecksUI.plain(A._status_text or refusal or ""))
+        A._paint("engineAnalyserStatus", "text", DecksUI.plain(A._status_text or refusal or ""))
     end
 
     ---S395: the notes and the agent's view: WorkshopAnalysis's notes (or the agent's well / open lines when it gave
@@ -2201,6 +2250,11 @@ do
         return "open"
     end
 
+    ---(Fix round) is the agent's answer for the deck in use held (its analysis, or a "done" with a counter only)?
+    function A._agent_held()
+        return A.loaded() and type(A.agent) == "table" and (A.agent.answered == true or A.agent.analysis ~= nil)
+    end
+
     ---Show the analyser over the main menu (which steps aside). The session's last deck and build list are kept
     ---(S391: none loaded yet, the empty state); it opens on the link import.
     function A.open(_color)
@@ -2215,14 +2269,17 @@ do
         A._clear_wait()
         DecksUI._forget()
         A._status_text = nil
-        A._set("engineAnalyserStatus", "text", "")
+        A._paint("engineAnalyserStatus", "text", "")
         A.paint()
         if UI_Engine and UI_Engine.menu_set_attr then
             UI_Engine.menu_set_attr("engineLanding", "active", "false")
         end
         A._set(A.PANEL_ID, "active", "true")
-        -- (S400) a deck in use from before: the agent is asked about it (never while no deck is in use)
-        A._link_ask()
+        -- (S400) a deck in use from before: the agent is asked about it (never while no deck is in use). Fix round: not
+        -- when its answer for this deck is still held (A.agent goes with every change of the deck in use)
+        if not A._agent_held() then
+            A._link_ask()
+        end
         return true
     end
 
@@ -2267,6 +2324,8 @@ do
         A._tiles = {}
         A._pool_rows = {}
         A._ask = nil
+        A._why_memo = nil
+        A._load = nil
     end
 
     -- =================================================================
@@ -2423,6 +2482,12 @@ do
     ---card the builder offers has a CARD_SPAWN_DB row). `owner`: the colour (online the deck is private to it).
     function A._use(seeker, cards, faces, owner, built)
         local s = A.sides.mine
+        if A._load ~= nil then
+            -- (fix round) a LOAD still waited for is dropped: its late reply must not replace this deck
+            A._load = nil
+            A._end_wait(nil)
+            s.status = nil
+        end
         s.seeker = seeker
         s.lists = A._lists(seeker)
         local own = DeckBuild.copy_cards(cards)
@@ -2516,13 +2581,14 @@ do
             return
         end
         s.status = text
-        A._set("engineAnalyserStatus_" .. A.CAPS[side], "text", DecksUI.plain(text))
+        -- (fix round) through the repaint's cache: a later repaint of another text (or "") is then never skipped
+        A._paint("engineAnalyserStatus_" .. A.CAPS[side], "text", DecksUI.plain(text))
     end
 
     ---The analysis column's status line (until the deck in use changes).
     function A._say_mid(text)
         A._status_text = text
-        A._set("engineAnalyserStatus", "text", DecksUI.plain(text))
+        A._paint("engineAnalyserStatus", "text", DecksUI.plain(text))
     end
 
     ---The link typed into your custom row.
@@ -2850,7 +2916,8 @@ do
             return false
         end
         local owner = s.custom.owner
-        A._use(s.seeker, cards, s.custom.faces, owner, true)
+        -- (fix round) the deck's own flag: an imported deck stays imported
+        A._use(s.seeker, cards, s.custom.faces, owner, s.custom.built == true)
         A.paint()
         A._say_mid("The agent's changes are in your deck (" .. DeckBuild.total(cards) .. " cards).")
         return true

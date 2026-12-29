@@ -4407,7 +4407,8 @@ do
     -- answers through the connector's `workshop` tool). Its own lane, apart from the game's: one request in flight at
     -- a time, never the game pump, no game id, no hello. AL.workshop_ask posts the request, then asks for its result
     -- (the connector holds each ask up to 15 s while the agent works) until it is done, refused, failed or the
-    -- Workshop closes (AL.workshop_cancel). The reply is data: decoded over frames, bounded, every field type-checked;
+    -- Workshop closes (AL.workshop_cancel; fix round: it posts /workshop_cancel for a request that was sent, and every
+    -- req_id carries this VM's tag). The reply is data: decoded over frames, bounded, every field type-checked;
     -- nothing here starts, stops or changes a game, and the mod checks any deck again itself (WorkshopBuild.check).
     -- The token is the pairing's (the Workshop opens after it, AL._on_paired_analysis).
     -- ---------------------------------------------------------------------
@@ -4440,11 +4441,32 @@ do
         bad_request = "The connector could not read this deck. The analysis shown is the game's own.",
     }
 
-    ---The Workshop lane's state. n: the last request number (req_id "w" .. n; never reset); epoch: bumped by every
-    ---ask and cancel (a callback or timer of an older one does nothing); active: polling for req_id; serial: the
-    ---request in flight (a late callback of an abandoned one is dropped).
+    ---The Workshop lane's state. n: the last request number (req_id "w" .. n .. "-" .. this VM's tag; never reset in a
+    ---VM); epoch: bumped by every ask and cancel (a callback or timer of an older one does nothing); active: polling
+    ---for req_id; serial: the request in flight (a late callback of an abandoned one is dropped); sent: the req_id
+    ---posted and not cancelled yet (AL.workshop_cancel tells the connector).
     AL.ws = AL.ws or { n = 0, epoch = 0, serial = 0 }
     AL.ws.active = false
+
+    ---(Fix round) a short tag of this Lua VM's token (AL.VM), for the req_id: a TTS reload starts the count at 1
+    ---again, and "w1" of the new VM must never be the old "w1" (an old answer accepted for a new deck). Base 36 of a
+    ---hash of AL.VM, at most 7 characters of [0-9a-z].
+    ---@return string
+    function AL._ws_vm_tag()
+        local v = tostring(AL.VM or "")
+        local h = 5381
+        for i = 1, #v do
+            h = (h * 33 + v:byte(i)) % 2147483647
+        end
+        local digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+        local out = ""
+        repeat
+            local d = h % 36
+            out = digits:sub(d + 1, d + 1) .. out
+            h = (h - d) / 36
+        until h < 1
+        return out
+    end
 
     ---The Workshop's clock (seconds; os.time is fractional in TTS). Specs stub it.
     ---@return number
@@ -4835,7 +4857,7 @@ do
         ws.told = nil
         ws.t0 = AL._ws_now()
         ws.n = ws.n + 1
-        ws.req_id = "w" .. ws.n
+        ws.req_id = "w" .. ws.n .. "-" .. AL._ws_vm_tag()
         req = type(req) == "table" and req or {}
         if not (token and AL.workshop_paired()) then
             ws_failed("not_paired", "this table is not paired")
@@ -4858,6 +4880,7 @@ do
         }
         local rid = ws.req_id
         local function send()
+            ws.sent = rid
             ws_send("/workshop", body, AL.MAX_WORKSHOP_ACK, false, function(status, r)
                 if not ws.active then
                     return
@@ -4885,6 +4908,8 @@ do
     end
 
     ---The Workshop closed (or the deck changed and a new ask follows): nothing more is sent or told for the request.
+    ---(Fix round) a request that was posted is cancelled at the connector too (POST /workshop_cancel {req_id}, once):
+    ---the agent is told there is no open request, and a game's hello finds none pending. Its reply is not read.
     function AL.workshop_cancel()
         local ws = AL.ws
         if ws.timer and ws.timer.live then
@@ -4895,6 +4920,11 @@ do
         ws.active = false
         ws.on_state = nil
         ws.inflight = nil
+        local sent = ws.sent
+        ws.sent = nil
+        if sent and token then
+            ws_send("/workshop_cancel", { req_id = sent }, AL.MAX_WORKSHOP_ACK, false, function() end)
+        end
     end
 
     ---Is a Workshop request still being waited for?

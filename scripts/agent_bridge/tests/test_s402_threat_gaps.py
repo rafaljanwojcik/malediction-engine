@@ -227,6 +227,37 @@ class TestHazardousDeathInGainsAndBestShots(unittest.TestCase):
         ):
             self.assertEqual(Core._act_deaths(self.view(t)), {}, t)
 
+    def test_an_active_unit_whose_start_hit_is_not_lethal_is_not_marked(self):
+        # review of S404: the two active-unit patterns need the lethal marker
+        for t in (
+            HAZ_M1.replace("(hp 1: LETHAL)", "(hp 5)"),
+            "in Hazardous 3: it starts this activation on it: 3 damage when the activation-start triggers resolve, "
+            "after this window (hp 5)",
+        ):
+            self.assertEqual(Core._act_deaths(self.view(t, active=True, exhausted=True)), {}, t)
+
+    # review of S404: the Lua row's act_defeat (agent_view.lua AB.activation_defeat) read first; the trait regexes
+    # are the fallback for a view without the field. One row, spec/s404 T7's Deathsinger at hp 1 on Hazardous 3.
+    T7_TRAIT = "on activation: Hazardous 3 (hp 1 -> DEFEATED: +2 to the enemy)"
+
+    def t7_row(self, **u):
+        return dict(
+            {"id": "M1", "card": "Masarin Deathsinger", "mine": True, "hp": 1, "max_hp": 8, "traits": [self.T7_TRAIT]},
+            **u,
+        )
+
+    def test_the_act_defeat_field_is_read_first(self):
+        row = self.t7_row(act_defeat=self.T7_TRAIT, traits=["Fallen"])
+        self.assertEqual(Core._act_deaths({"units": [row]}), {"M1": self.T7_TRAIT})
+
+    def test_without_the_field_the_traits_are_read(self):
+        row = self.t7_row()
+        self.assertEqual(Core._act_deaths({"units": [row]}), {"M1": self.T7_TRAIT})
+
+    def test_the_field_does_not_mark_an_exhausted_unit_or_an_enemy(self):
+        self.assertEqual(Core._act_deaths({"units": [self.t7_row(act_defeat=self.T7_TRAIT, exhausted=True)]}), {})
+        self.assertEqual(Core._act_deaths({"units": [self.t7_row(act_defeat=self.T7_TRAIT, mine=False)]}), {})
+
 
 class TestHoldLineSaysWhatTheClockLeavesOut(unittest.TestCase):
     """008 p1 (rows 33-107, R1-R4): "PLAY: the deck clock runs the enemy out first and you are not behind on mastery:
@@ -293,6 +324,13 @@ class TestClaimsAfterMovesAlarm(unittest.TestCase):
         v = self.view()
         v["units"][0]["active"] = False
         self.assertIsNone(Core._claims_after_moves_alarm(v, v["race"], 40))
+
+    def test_a_tie_with_your_claims_is_no_alarm(self):
+        # review of S404: "strictly ahead" wins; the enemy at 41 against your 41 does not win: no alarm. One below: one.
+        v = self.view(after_claims={"mastery": 41})
+        self.assertIsNone(Core._claims_after_moves_alarm(v, v["race"], 40))
+        v = self.view(after_claims={"mastery": 40})
+        self.assertIsNotNone(Core._claims_after_moves_alarm(v, v["race"], 40))
 
 
 class TestEngineIdsInInfo(unittest.TestCase):

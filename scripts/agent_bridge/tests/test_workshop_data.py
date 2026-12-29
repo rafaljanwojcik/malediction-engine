@@ -88,6 +88,33 @@ class SigilTable(unittest.TestCase):
     def test_auric_is_the_text_case(self):
         self.assertEqual(["Order of the Shattered Throne", "Primal Blood"], self.sigils["auric"])
 
+    def test_a_card_bearing_two_sigils_needs_both(self):
+        # fix round: the printed Jonru's Collector bears Conclave and Legion (docs/decisions.md), the card data one
+        both = ["Conclave of the Spheres", "Legion of the Fallen"]
+        self.assertEqual({"Jonru's Collector": both}, G.load_card_sigils())
+        self.assertEqual(both, G.card_sigils_of("Jonru's Collector", self.db))
+        self.assertEqual(["Conclave of the Spheres"], G.card_sigils_of("Twin Flames", self.db))
+        self.assertEqual([], G.card_sigils_of("Great Shield", self.db))
+        bad = G.sigil_violations({"Jonru's Collector": 3}, self.sigils["polinore"], self.db, "t")
+        self.assertEqual(1, len(bad))
+        self.assertIn("Legion of the Fallen", bad[0])
+        self.assertEqual([], G.sigil_violations({"Jonru's Collector": 3}, self.sigils["jonru"], self.db, "t"))
+        data = G.build_data()
+        self.assertEqual(both, data["card_faction"]["Jonru's Collector"])
+        self.assertEqual("Conclave of the Spheres", data["card_faction"]["Twin Flames"])
+
+    def test_a_bad_card_sigil_override_fails_loudly(self):
+        for bad in (
+            {"Not A Card": ["Primal Blood"]},
+            {"Twin Flames": []},
+            {"Twin Flames": ["Primal Blood", "Primal Blood"]},
+            {"Twin Flames": ["Nowhere"]},
+            {"Twin Flames": ["Primal Blood", "Legion of the Fallen"]},  # the data's own faction must be one of them
+            {"Sigrith Andravos": ["Order of the Shattered Throne"]},  # deck cards only
+        ):
+            with self.assertRaises(G.WorkshopDataError, msg=str(bad)):
+                G.check_card_sigils(bad, self.db)
+
 
 class FrozenFacts(unittest.TestCase):
     @classmethod

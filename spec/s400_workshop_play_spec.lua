@@ -189,9 +189,14 @@ before_each(function()
     AL.workshop_cancel()
     calls = { bot = {}, starts = 0 }
     unpacked = {}
-    stub(_G, "printToAll", function() end)
+    calls.chat = {}
+    stub(_G, "printToAll", function(msg)
+        calls.chat[#calls.chat + 1] = tostring(msg)
+    end)
     stub(Setup, "start_standard", function()
         calls.starts = calls.starts + 1
+        -- (fix round) the real one resets the game first (Setup.reset_for_new_game -> State.init): a new game epoch
+        State._game_epoch = (State._game_epoch or 0) + 1
     end)
     stub(Setup, "unpack_deck_box", function(guid, color, on_complete, _progress, opts)
         unpacked[#unpacked + 1] = { guid = guid, color = color, done = on_complete, opts = opts }
@@ -465,6 +470,67 @@ describe("S400 T: the test game against the counter deck", function()
         assert.is_truthy(writes["engineAnalyserStatus.text"]:find(P.TEXT.busy, 1, true))
     end)
 
+    it("T9. (fix round) a failure before the table is set up: said in chat, and the Workshop comes back", function()
+        stub_bot()
+        Bot.setup_vs_bot = function()
+            error("no bot here")
+        end
+        workshop_with("morrida")
+        local v = A.version
+        assert.is_false(A.action(1, "Red"))
+        assert.is_true(A.is_open)
+        assert.are.equal(v, A.version)
+        assert.are.equal(0, calls.starts)
+        local said = table.concat(calls.chat, "\n")
+        assert.is_truthy(said:find("[Workshop] The test game could not start", 1, true), said)
+        assert.is_truthy(said:find("no bot here", 1, true), said)
+    end)
+
+    it("T10. (fix round) a failure after the table is set up: said in chat; the table stays", function()
+        stub_bot()
+        workshop_with("morrida")
+        stub(Setup, "open_decks", function()
+            return false
+        end)
+        assert.is_false(A.action(1, "Red"))
+        assert.are.equal(1, calls.starts)
+        assert.is_false(A.is_open, "the table is set up: the Workshop does not come back over it")
+        local said = table.concat(calls.chat, "\n")
+        assert.is_truthy(said:find(P.TEXT.no_decks, 1, true), said)
+        assert.is_nil(P.last)
+    end)
+
+    it("T11. (fix round) Hard: the link took the start but no game started -- no Seekers, no Decks screen", function()
+        stub_bot()
+        stub_agent(true)
+        AgentLink.reason = "another game was started from the menu meanwhile"
+        AgentLink.reuse_start = function()
+            calls.reuse = (calls.reuse or 0) + 1
+            return true -- the start was taken, then refused inside (AL._on_paired: no game id, no table)
+        end
+        workshop_with("morrida")
+        assert.is_false(A.action(2, "Red"))
+        assert.are.equal(1, calls.reuse)
+        assert.are.equal(0, calls.starts)
+        assert.is_nil(Setup.get_seeker_selection().red)
+        assert.are_not.equal("choose", D.stage)
+        assert.is_true(A.is_open, "nothing was set up: the Workshop comes back")
+        local said = table.concat(calls.chat, "\n")
+        assert.is_truthy(said:find("[Workshop]", 1, true), said)
+        assert.is_truthy(said:find("another game was started", 1, true), said)
+        -- the table set up but the agent's game not attached: said, the table stays
+        AgentLink.reuse_start = function()
+            Bot.setup_vs_bot(nil, "hard", true)
+            return true
+        end
+        AgentLink.reason = nil
+        calls.chat = {}
+        assert.is_false(A.action(2, "Red"))
+        assert.is_false(A.is_open)
+        assert.is_nil(Setup.get_seeker_selection().red)
+        assert.is_truthy(table.concat(calls.chat, "\n"):find("[Workshop]", 1, true))
+    end)
+
     it("T8. the menu's own starts are untouched: no preset, the halves unlocked, Official by default", function()
         stub_bot()
         Bot.setup_vs_bot(nil, "hard")
@@ -623,9 +689,49 @@ describe("S400 L: the agent link in the Workshop screen", function()
         reply(post, 200, { ok = true, req_id = post.body.req_id, agent_listening = true })
         assert.is_nil(A.agent.state)
         assert.are.equal(0, count("/workshop_result"))
-        -- open again with the deck still in use: asked again
+        -- (fix round) the connector is told: the agent then hears there is no open request
+        assert.are.equal(1, count("/workshop_cancel"))
+        assert.are.equal(post.body.req_id, open_req("/workshop_cancel").body.req_id)
+        -- open again with the deck still in use and no answer held: asked again
         A.open("Red")
         assert.are.equal(2, count("/workshop"))
+    end)
+
+    it("L8. (fix round) reopened with the agent's answer for this deck still held: not asked again", function()
+        pair()
+        A.apply_import(import_of("thundersteps"), nil, "Red")
+        local post = open_req("/workshop")
+        reply(post, 200, { ok = true, req_id = post.body.req_id, agent_listening = true })
+        reply(open_req("/workshop_result"), 200, {
+            state = "done",
+            req_id = post.body.req_id,
+            analysis = { well = { "agent well" }, open = {}, comment = "A sturdy list.", swaps = {} },
+        })
+        assert.are.equal(AL.WORKSHOP_TEXT.done, A.agent.state)
+        assert.is_true(A.back())
+        A.open("Red")
+        assert.are.equal(1, count("/workshop"), "the answer for this deck is held: no new request")
+        assert.are.equal(AL.WORKSHOP_TEXT.done, A.agent.state)
+        assert.are.equal(AL.WORKSHOP_TEXT.done, writes["engineAnalyserAgentState.text"])
+        assert.are.equal("A sturdy list.", writes["engineAnalyserAgentComment.text"])
+        -- a counter-only answer is held the same way
+        A.apply_import(import_of("polinore"), nil, "Red")
+        post = open_req("/workshop")
+        reply(post, 200, { ok = true, req_id = post.body.req_id, agent_listening = true })
+        local cand = A.request().candidates[1]
+        reply(open_req("/workshop_result"), 200, {
+            state = "done",
+            req_id = post.body.req_id,
+            counter = { based_on = 1, cards = cand.cards, why = { "w" } },
+        })
+        assert.is_table(A.built_counter)
+        local n = count("/workshop")
+        A.back()
+        A.open("Red")
+        assert.are.equal(n, count("/workshop"))
+        -- a new deck in use is asked about
+        A.apply_import(import_of("griza"), nil, "Red")
+        assert.are.equal(n + 1, count("/workshop"))
     end)
 
     it("L7. an agent counter that breaks a rule is not taken, and the counter column says why", function()

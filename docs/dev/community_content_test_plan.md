@@ -230,6 +230,33 @@ All 24 games finished, the delivery check was clean in all 24, and no reply went
 - The pilots' fault reports (missed no-roll spells and movement in the threat figures, plan forms refused or
   dropped, several possible engine faults) went into the fix rounds S402 to S404.
 
+### Top-ranked malediction.gg lists, no advice (24 games, 2026-12-29)
+
+The treated seat played its Seeker's top-ranked malediction.gg list (`scripts/agent_bridge/ranked_decks.json`) with
+the released prompt: no community advice, no list advice, no plan, lookups or notes. The other seat was the released
+default on the box deck. The same pairings, seeds and seats. Run data is local (`scripts/cache/planeval17` of the
+games copy). All 24 games finished and the delivery check was clean for all 48 seats.
+
+| Measure | Ranked deck seat minus the other seat |
+|---|---|
+| Mean mastery lead from round 2 | +4.84 (-1.91 to +11.58) |
+| Final margin | +8.46 (-3.68 to +20.60) |
+| Games won by the ranked deck seat | 16 of 24 |
+
+| Pairing | Lead | Margin | Won by the treated seat (of 4) |
+|---|---|---|---|
+| griza:polinore | +13.44 | +21.5 | 3 |
+| thundersteps:jonru | +10.58 | +16.0 | 3 |
+| polinore:jonru | +2.25 | +3.75 | 3 |
+| morrida:nartak | +1.91 | +2.0 | 2 |
+| polinore:nartak | +1.77 | +10.0 | 3 |
+| nartak:jonru | -0.94 | -2.5 | 2 |
+
+- About the same as the Malediction Stats lists with their advice on the plain prompt (+3.98, 16 of 24); no interval
+  excludes zero. The ranked lists alone show no clear gain over the lists we had.
+- Griza's ranked list is her Malediction Stats list. Nar'Tak's ranked list lost all three of its first-half games
+  and won two of three in the second half.
+
 ### Where the community deck lists come from (state on 2026-12-28)
 
 Six of the twelve Seekers have a list (`scripts/agent_bridge/community_decks.json`). None was chosen by win rate:

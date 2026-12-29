@@ -28,7 +28,12 @@ view(), query(), stop(). The mod feeds it:
                             {state: "pending", req_id, attempts, agent_listening[, why]}
                             | {state: "done", req_id, analysis?, counter?}  (workshop.answer_for_mod's fields)
                             | {state: "refused", req_id, why: [..]} | {state: "unknown", req_id}
-                        Both Workshop routes need the token and are exempt from the game id check; nothing in them
+    POST /workshop_cancel {req_id}                  -> {ok: true, dropped}  (fix round: the Workshop closed: Back, or a
+                        test game starting); the request and its news go, a held /workshop_result ends ("unknown").
+                        A request is keyed by (vm, req_id) where the mod sends its Lua VM token `vm`; the same request
+                        posted again (vm, id and body) keeps the current one and its answer. A game's /hello drops a
+                        pending Workshop request (the Workshop closed for that game).
+                        The three Workshop routes need the token and are exempt from the game id check; nothing in them
                         starts, stops, delays or changes a game. A reply is at most WORKSHOP_REPLY_MAX bytes.
     POST /snapshot      {game_id, id, gen, snapshot: <lua/agent_snapshot.lua's graph>}  (S178 phase I, the mirror)
                             -> {ok, writeback, terrain} | {ok: false, fallback: true, why}
@@ -143,9 +148,11 @@ ROUTES = (
     # S399 (the Deck Workshop): a request for the agent and its answer; token only, no game id (HttpAdapter._r_workshop)
     "/workshop",
     "/workshop_result",
+    # fix round: the Workshop closed (HttpAdapter._r_workshop_cancel)
+    "/workshop_cancel",
 )
 # S399: the routes that need the token but no connected game (the Workshop is opened from the main menu)
-WORKSHOP_ROUTES = ("/workshop", "/workshop_result")
+WORKSHOP_ROUTES = ("/workshop", "/workshop_result", "/workshop_cancel")
 # S399: a /workshop_result is held this long while its request is pending; an agent call (a wait, a tool) within
 # WORKSHOP_LISTEN_S, or a wait in progress, counts as "listening"; the reply's bound (workshop.REPLY_BUDGET and the
 # state's few fields)
@@ -558,11 +565,17 @@ class HttpAdapter(GameAdapter):
         """S399: a Workshop request from the mod becomes the current one (a newer replaces it). A body workshop.py
         refuses is answered 400 {ok: false, error}; nothing is kept then."""
         with self.cv:
+            store = self._workshop()
+            before = store.current
             try:
-                req = self._workshop().new_request(body, self.clock())
+                req = store.new_request(body, self.clock())
             except ValueError as e:
                 return 400, {"ok": False, "error": str(e)[:500]}
+            if req is before:
+                # fix round: the same request posted again (a retry after a stalled callback): kept, no news again
+                return 200, {"ok": True, "req_id": req.req_id, "agent_listening": self.agent_listening()}
             self.workshop_news = req.req_id
+            self.workshop_unsaid = None
             listening = self.agent_listening()
             self.cv.notify_all()
         self.log(f"[agent bridge] Deck Workshop request {req.req_id} ({req.seeker}, {sum(req.cards.values())} cards)")
@@ -593,17 +606,34 @@ class HttpAdapter(GameAdapter):
     def _r_workshop_result(self, body: dict) -> tuple[int, dict]:
         """S399: the state of a Workshop request, held up to workshop_hold_s while it is pending (an answer, a
         refusal, a newer request or the bridge's stop ends the hold at once)."""
-        rid = body.get("req_id")
+        rid, vm = body.get("req_id"), body.get("vm")
         deadline = time.monotonic() + max(0.0, float(self.workshop_hold_s))
         with self.cv:
             store = self._workshop()
             while True:
-                st = store.state(rid)
+                st = store.state(rid, vm)
                 left = deadline - time.monotonic()
                 if st.get("state") != "pending" or self.stopped or left <= 0:
                     break
                 self.cv.wait(min(left, 1.0))
             return 200, self.workshop_reply(st)
+
+    def _drop_workshop(self) -> None:
+        """(under cv) the current Workshop request goes with its news; a held /workshop_result ends."""
+        self._workshop().current = None
+        self.workshop_news = self.workshop_unsaid = None
+        self.cv.notify_all()
+
+    def _r_workshop_cancel(self, body: dict) -> tuple[int, dict]:
+        """Fix round: the mod closed the Workshop (Back, or a test game starting): the request (vm, req_id) and its
+        news are dropped when it is the current one. The agent's `workshop request` then says there is none."""
+        with self.cv:
+            dropped = self._workshop().cancel(body.get("req_id"), body.get("vm"))
+            if dropped:
+                self._drop_workshop()
+        if dropped:
+            self.log(f"[agent bridge] Deck Workshop request {body.get('req_id')} cancelled: the Workshop closed")
+        return 200, {"ok": True, "dropped": dropped}
 
     def workshop_current(self):
         """S399: the current Workshop request (workshop.Request) or None; an agent call (listening)."""
@@ -706,6 +736,10 @@ class HttpAdapter(GameAdapter):
                 self.over, self.switched = None, None
             resumed = self.game_id == gid
             self.game_id = gid
+            # fix round: a game connecting means the Workshop closed for it; a request still pending goes with its news
+            cur = self.workshop_store.current if self.workshop_store is not None else None
+            if cur is not None and cur.status == "pending":
+                self._drop_workshop()
             if not resumed and (gid != self.ended_id or fresh):
                 # fix round B2: a new game (after a /bye, or the first one): nothing of an earlier game is left.
                 # Verifier round V1: so is the game that ended saying hello again after a fresh pairing -- the player

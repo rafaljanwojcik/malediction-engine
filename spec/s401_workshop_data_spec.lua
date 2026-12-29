@@ -56,6 +56,14 @@ describe("S401 WORKSHOP_DATA", function()
             assert.is_true(rank == "basic" or rank == "elite" or rank == "unique", name)
             assert.is_not_nil(WORKSHOP_DATA.card_faction[name], name)
         end
+        -- (fix round) a card bearing two sigils has the list of both; every other card one faction or false
+        for name, f in pairs(WORKSHOP_DATA.card_faction) do
+            assert.is_true(f == false or type(f) == "string" or (type(f) == "table" and #f >= 2), name)
+        end
+        assert.are.same(
+            { "Conclave of the Spheres", "Legion of the Fallen" },
+            WORKSHOP_DATA.card_faction["Jonru's Collector"]
+        )
     end)
 
     it("holds the effect classes of a known card, every one a threats class", function()

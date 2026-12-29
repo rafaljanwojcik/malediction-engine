@@ -15,7 +15,10 @@
 --   5. DecksUI.preset: Red = your deck (a custom deck), Blue = the counter (its Malediction Stats or top-ranked list,
 --      or the built counter as a custom deck), both halves locked with the line "Deck Workshop test game".
 -- READY then runs the normal Decks confirm (DecksUI.confirm -> Setup.confirm_decks), the loading bar and START THE
--- GAME. Nothing here changes how a game from the menu starts or plays: it only calls what the menu's buttons call.
+-- GAME. Fix round: a failure after the Workshop closed is said in chat ("[Workshop] ..."), and the Workshop comes back
+-- when it came before the table was set up (no new game epoch: Setup.start_standard's State.init never ran); a Hard
+-- start goes on to the Seekers only once the agent's game really started (P.agent_game_started). Nothing here changes
+-- how a game from the menu starts or plays: it only calls what the menu's buttons call.
 --
 -- Every function is a field of this one table (the built script shares one budget of top-level locals).
 
@@ -35,6 +38,7 @@ do
         not_paired = "Pair your agent first: go back to the menu and open the Deck Workshop again to pair it.",
         busy = "Your agent is still attached to another game: go back to the menu and pair it again.",
         no_decks = "The Decks screen did not open: press PLAY AGAIN to go back to the menu.",
+        no_agent_game = "Your agent's game did not start.",
     }
     ---The last test game started: { level, mine_seeker, counter = { seeker, kind, name, built } }. For drivers.
     P.last = nil
@@ -153,6 +157,35 @@ do
         return p
     end
 
+    ---The game epoch (State._game_epoch: Setup.start_standard's reset bumps it, so a new one proves the table was set
+    ---up for a new game).
+    function P._epoch()
+        local st = rawget(_G, "State")
+        return type(st) == "table" and st._game_epoch or nil
+    end
+
+    ---Did the agent's game really start after AgentLink.reuse_start? A new game epoch (the table was set up), a game
+    ---id on the link (AL._on_paired keeps it; a refusal there disarms the link and drops it) and the agent's flag on
+    ---Blue (Bot.set_remote).
+    ---@return boolean
+    function P.agent_game_started(epoch_before)
+        local l = P._link()
+        local st = rawget(_G, "State")
+        local remote = type(st) == "table" and type(st.remote_players) == "table" and st.remote_players.player2 == true
+        return P._epoch() ~= epoch_before and l ~= nil and l.game_id ~= nil and remote
+    end
+
+    ---A failure after the Workshop closed: the reason in chat for the player, and the Workshop back when the table
+    ---was not set up (the same game epoch). Returns false and the reason (P.start's).
+    function P._failed(why, epoch_before, color)
+        P._say("[Workshop] The test game could not start: " .. tostring(why))
+        local A = rawget(_G, "AnalyserUI")
+        if P._epoch() == epoch_before and A and A.open then
+            pcall(A.open, color)
+        end
+        return false, why
+    end
+
     ---Step 3: the menu's start for the level. Returns true, or false and why (nothing started).
     function P._start_game(level, color)
         if level == "hard" then
@@ -186,9 +219,10 @@ do
         if A and A.close then
             pcall(A.close, true)
         end
+        local epoch = P._epoch()
         local ok, started, swhy = pcall(P._start_game, level, color)
         if not ok then
-            return false, "the game could not start: " .. tostring(started)
+            return P._failed(tostring(started), epoch, color)
         end
         if not started then
             -- nothing was started: the Workshop comes back as it was
@@ -197,16 +231,31 @@ do
             end
             return false, swhy
         end
+        if level == "hard" and not P.agent_game_started(epoch) then
+            -- the link took the start, then refused it (AL._on_paired says why in AgentLink.reason)
+            local l = P._link()
+            local reason = (l and type(l.reason) == "string" and l.reason ~= "") and l.reason or P.TEXT.no_agent_game
+            return P._failed(reason, epoch, color)
+        end
         -- (4) the Seekers, as the panel's tiles and NEXT: DECKS do
-        Setup.select_seeker("red", mine.seeker)
-        Setup.select_seeker("blue", counter.seeker)
-        if not Setup.open_decks() then
-            return false, P.TEXT.no_decks
+        local oks, opened = pcall(function()
+            Setup.select_seeker("red", mine.seeker)
+            Setup.select_seeker("blue", counter.seeker)
+            return Setup.open_decks()
+        end)
+        if not oks then
+            return P._failed(tostring(opened), epoch, color)
+        end
+        if not opened then
+            return P._failed(P.TEXT.no_decks, epoch, color)
         end
         -- (5) the decks, locked
-        local okp, pwhy = DecksUI.preset(P.preset_of(mine, counter))
+        local okc, okp, pwhy = pcall(DecksUI.preset, P.preset_of(mine, counter))
+        if not okc then
+            return P._failed(tostring(okp), epoch, color)
+        end
         if not okp then
-            return false, "the decks could not be set: " .. tostring(pwhy)
+            return P._failed("the decks could not be set: " .. tostring(pwhy), epoch, color)
         end
         P.last = {
             level = level,

@@ -1,7 +1,8 @@
 """Generate lua/data/workshop_data.lua: the facts the Deck Workshop reads (global WORKSHOP_DATA).
 
     sigils         {seeker key = {faction, ...}}: the sigils each Seeker bears (data/seeker_sigils.json)
-    card_faction   {[deck card] = faction or false}: every supported deck card (unit, attachment, channel, swift)
+    card_faction   {[deck card] = faction or false}: every supported deck card (unit, attachment, channel, swift); a
+                   card that bears two sigils (data/seeker_sigils.json `_cards`) has the list of both
     card_rank      {[deck card] = "basic" | "elite" | "unique"}
     classes        {[card] = {class, ...}}: threats.card_classes from the printed text, in threats.CLASSES order, for
                    every supported deck card, Seeker and Legacy (a card with no class is left out)
@@ -21,8 +22,8 @@ copies costing swarm_cost or less reach swarm_copies; ranged_units when its unit
 ranged_copies (frozen_deck_tags below is that computation, and the tests hold it equal to threats.deck_tags).
 
 Every input is checked here and the run fails loudly: the sigil table names the twelve Seekers of lua/setup.lua's
-SEEKER_LIST with factions the card data knows, and every shipped list (box, community, ranked) passes the faction rule
-with it (docs/reference/game_rules.md s18: a card with sigils only if the Seeker bears them all; a factionless card in
+SEEKER_LIST with factions the card data knows, a card bearing two sigils (`_cards`) is a deck card with known factions,
+its data faction among them, and every shipped list (box, community, ranked) passes the faction rule with it (docs/reference/game_rules.md s18: a card with sigils only if the Seeker bears them all; a factionless card in
 any deck); every counter rule names a known class, tag or card type, has bounds, a weight from 0 to 1, a text and
 sources.
 
@@ -84,6 +85,35 @@ def load_sigils(path: Path = SIGILS_JSON) -> dict[str, list[str]]:
     return {k: list(v["sigils"]) for k, v in _read(path).items() if not k.startswith("_")}
 
 
+def load_card_sigils(path: Path = SIGILS_JSON) -> dict[str, list[str]]:
+    """{card: [faction, ...]}: data/seeker_sigils.json `_cards`, the cards that bear more sigils than the card data's
+    one faction (the printed Jonru's Collector bears Conclave and Legion, docs/decisions.md)."""
+    return {k: list(v) for k, v in (_read(path).get("_cards") or {}).items()}
+
+
+def card_sigils_of(name: str, db: dict[str, dict], card_sigils: dict[str, list[str]] | None = None) -> list[str]:
+    """The sigils a card bears: its `_cards` entry, else the card data's faction; [] for none."""
+    over = load_card_sigils() if card_sigils is None else card_sigils
+    if name in over:
+        return list(over[name])
+    f = (db.get(name) or {}).get("faction")
+    return [f] if f else []
+
+
+def check_card_sigils(card_sigils: dict, db: dict[str, dict]) -> None:
+    """Every `_cards` entry: a supported deck card, two or more distinct known factions, the card data's own faction
+    among them."""
+    factions = {r.get("faction") for r in db.values() if r.get("faction")}
+    for name, sig in card_sigils.items():
+        row = db.get(name)
+        if row is None or row.get("card_type") not in DECK_CARD_TYPES:
+            raise WorkshopDataError(f"seeker_sigils.json _cards {name!r}: not a deck card of the card data")
+        if not isinstance(sig, list) or len(sig) < 2 or len(set(sig)) != len(sig) or not set(sig) <= factions:
+            raise WorkshopDataError(f"seeker_sigils.json _cards {name!r}: needs two or more distinct known factions")
+        if row.get("faction") and row["faction"] not in sig:
+            raise WorkshopDataError(f"seeker_sigils.json _cards {name!r}: the card data's {row['faction']} is missing")
+
+
 def load_matchups(path: Path = MATCHUPS_JSON) -> dict[str, dict]:
     return {k: v for k, v in _read(path).items() if not k.startswith("_")}
 
@@ -92,14 +122,17 @@ def load_counter_rules(path: Path = RULES_JSON) -> list[dict]:
     return list(_read(path).get("rules") or [])
 
 
-def sigil_violations(cards: dict, sigils: list[str], db: dict[str, dict], label: str) -> list[str]:
-    """The cards of a list the faction rule refuses for a Seeker bearing `sigils` (one faction per card in the data:
-    a factionless card goes in any deck)."""
+def sigil_violations(
+    cards: dict, sigils: list[str], db: dict[str, dict], label: str, card_sigils: dict[str, list[str]] | None = None
+) -> list[str]:
+    """The cards of a list the faction rule refuses for a Seeker bearing `sigils`: a card's sigils (card_sigils_of)
+    must all be the Seeker's; a factionless card goes in any deck."""
+    over = load_card_sigils() if card_sigils is None else card_sigils
     out = []
     for name in sorted(cards):
-        faction = (db.get(name) or {}).get("faction")
-        if faction and faction not in sigils:
-            out.append(f"{label}: {name} is {faction}, the Seeker bears {', '.join(sigils)}")
+        need = card_sigils_of(name, db, over)
+        if need and not set(need) <= set(sigils):
+            out.append(f"{label}: {name} is {' and '.join(need)}, the Seeker bears {', '.join(sigils)}")
     return out
 
 
@@ -237,10 +270,13 @@ def build_data() -> dict:
         if not sig or len(set(sig)) != len(sig) or not set(sig) <= factions:
             raise WorkshopDataError(f"seeker_sigils.json {key}: bad sigils {sig}")
 
+    card_sigils = load_card_sigils()
+    check_card_sigils(card_sigils, db)
+
     lists = shipped(keys, db)
     bad = []
     for row in lists:
-        bad += sigil_violations(row[3], sigils[row[0]], db, f"{row[1]} {row[0]}/{row[2]}")
+        bad += sigil_violations(row[3], sigils[row[0]], db, f"{row[1]} {row[0]}/{row[2]}", card_sigils)
     if bad:
         raise WorkshopDataError("the faction rule refuses shipped lists: " + "; ".join(bad))
 
@@ -263,7 +299,7 @@ def build_data() -> dict:
         if kind not in TEXT_CARD_TYPES:
             continue
         if kind in DECK_CARD_TYPES:
-            card_faction[name] = row.get("faction") or False
+            card_faction[name] = list(card_sigils[name]) if name in card_sigils else (row.get("faction") or False)
             card_rank[name] = row.get("rank")
         cl = [k for k, _ in T.CLASSES if k in T.card_classes(name)]
         if cl:

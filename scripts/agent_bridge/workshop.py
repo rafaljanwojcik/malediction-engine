@@ -10,6 +10,7 @@ What a caller (the HTTP route and the MCP tool, a later stage) does, and when:
     the agent asks for card texts                                 -> cards_text(names)
     the agent answers                                             -> submit(answer, now) -> (ok, problems, state)
     POST /workshop_result {req_id}                                -> state(req_id)   ("done" carries the mod's reply)
+    POST /workshop_cancel {req_id}                                -> cancel(req_id)  (the Workshop closed)
 
 Every function here is pure apart from the one in-memory store (`Store`, a module default `STORE`): no clock (the
 caller passes `now`), no network, no file written. The files read (once, cached): data/card_database.json,
@@ -22,8 +23,9 @@ faction rule that only this module and lua/workshop_build.lua apply):
 - a deck holds 30 to 50 cards (an adapted counter: 30 to 40, the Workshop's own bound, plan default 4);
 - deck cards only: unit, attachment, channel, swift (never a relic, Seeker, Legacy or terrain card);
 - copies per card name by rank: basic 3, elite 2, unique 1;
-- a card bearing a faction goes in a deck only if the Seeker bears that sigil (data/seeker_sigils.json); a card with no
-  faction goes in every deck.
+- a card bearing faction sigils goes in a deck only if the Seeker bears ALL of them (data/seeker_sigils.json: the
+  Seekers' sigils, and `_cards` for a card that bears two where the card data records one); a card with no faction
+  goes in every deck.
 
 Advice is a suggestion, never an order: nothing here tells the player what to play.
 """
@@ -66,6 +68,7 @@ SWAPS_MAX = 4
 
 # the request body's bounds (absurd sizes are refused)
 REQ_ID_MAX = 64
+VM_MAX = 80  # the mod's Lua VM token as kept
 NAME_MAX = 80  # a card name or a list name
 CARDS_NAMES_MAX = 60  # distinct names in one list
 CARDS_TOTAL_MAX = 100  # cards in one list
@@ -143,6 +146,16 @@ def skills() -> dict:
 def sigils() -> dict:
     """{seeker key: [faction, ...]} from data/seeker_sigils.json."""
     return {k: list(v["sigils"]) for k, v in _json(SIGILS_FILE).items() if not k.startswith("_")}
+
+
+def card_sigils(name: str) -> list[str]:
+    """The faction sigils a card bears: data/seeker_sigils.json `_cards` for a card that bears two (the card data
+    records one faction per card), else the card data's faction; [] for a card with none (or an unknown card)."""
+    over = _json(SIGILS_FILE).get("_cards") or {}
+    if name in over:
+        return list(over[name])
+    f = (card_db().get(name) or {}).get("faction")
+    return [f] if f else []
 
 
 def matchup_figures() -> dict:
@@ -263,9 +276,10 @@ def legal(
             problems.append(f"{name} has no rank the copy limits know ({rank})")
         elif n > cap:
             problems.append(f"{name}: {n} copies, {'an' if rank == 'elite' else 'a'} {rank} card allows {cap}")
-        faction = row.get("faction")
-        if factions and sig is not None and faction and faction not in sig:
-            problems.append(f"{name} is {faction}; {who} bears {' and '.join(sig)}, so it cannot take it")
+        need = card_sigils(name)
+        if factions and sig is not None and need and not set(need) <= set(sig):
+            what = need[0] if len(need) == 1 else " and ".join(need) + " (both sigils)"
+            problems.append(f"{name} is {what}; {who} bears {' and '.join(sig)}, so it cannot take it")
     if total < min_size or total > max_size:
         problems.append(f"the deck holds {total} cards; it must hold {min_size} to {max_size}")
     return problems
@@ -284,10 +298,13 @@ def changed_copies(base: dict, new: dict) -> int:
 class Request:
     """One Workshop request, validated: req_id (str), seeker (key), cards ({db name: copies}), analysis (dict),
     candidates ([{seeker, kind, name, title, source, cards, why}]), created (caller's time), attempts, refusals
-    (reason lists), status ("pending" | "done" | "refused"), answer (the mod's reply when done), answered."""
+    (reason lists), status ("pending" | "done" | "refused"), answer (the mod's reply when done), answered; vm (the
+    mod's Lua VM token, or None) and body_key."""
 
-    def __init__(self, req_id, seeker, cards, unknown, analysis, candidates, created):
+    def __init__(self, req_id, seeker, cards, unknown, analysis, candidates, created, vm=None, body_key=None):
         self.req_id = req_id
+        self.vm = vm  # the mod's Lua VM token when sent: the request is keyed by (vm, req_id)
+        self.body_key = body_key  # the body as canonical JSON (a re-post of the same body is the same request)
         self.seeker = seeker
         self.cards = cards
         self.unknown = unknown  # names of the player's list not in the card data, as given
@@ -357,6 +374,9 @@ def parse_request(body, now=None) -> Request:
         rid = str(rid)
     if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,%d}" % REQ_ID_MAX, rid):
         raise ValueError(f"req_id must be 1 to {REQ_ID_MAX} letters, digits or _ . : -")
+    vm = body.get("vm")
+    vm = vm[:VM_MAX] if isinstance(vm, str) and vm else None
+    body_key = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
     seeker = _seeker_field(body.get("seeker"), "seeker")
     cards, unknown = _body_cards(body.get("cards"), "cards")
     analysis = body.get("analysis")
@@ -406,10 +426,16 @@ def parse_request(body, now=None) -> Request:
                 "why": why,
             }
         )
-    return Request(rid, seeker, cards, unknown, analysis, cands, now)
+    return Request(rid, seeker, cards, unknown, analysis, cands, now, vm=vm, body_key=body_key)
 
 
 # ------------------------------------------------------------------------------------------------------- the store
+# (fix round) what the agent is told when no request is open: never sent, or the Workshop closed (/workshop_cancel,
+# a game's /hello)
+NO_REQUEST_TEXT = "There is no open Workshop request now: none was sent, or the player closed the Deck Workshop."
+NO_REQUEST_ANSWER = "there is no open Workshop request to answer: none was sent, or the player closed the Deck Workshop"
+
+
 class Store:
     """The one current Workshop request (in memory; a newer request replaces the older one)."""
 
@@ -417,18 +443,38 @@ class Store:
         self.current: Request | None = None
 
     def new_request(self, body, now=None) -> Request:
+        """The mod's request becomes the current one. The same request posted again (the same vm, id and body: the mod
+        retries after a stalled callback) keeps the current one, its answer included, and is returned as is."""
         req = parse_request(body, now)
+        cur = self.current
+        if cur is not None and cur.req_id == req.req_id and cur.vm == req.vm and cur.body_key == req.body_key:
+            return cur
         self.current = req
         return req
 
-    def state(self, req_id) -> dict:
-        """{state: "pending" | "done" | "refused" | "unknown", req_id, ...}: "done" carries `answer` (answer_for_mod)
-        and `answered`; "refused" carries `why` (the reasons of each refused answer); "pending" carries `attempts`
-        and the last refusal's `why` when there was one; "unknown" a request this store does not hold (never sent,
-        or replaced by a newer one)."""
+    def _holds(self, req_id, vm=None) -> bool:
+        """Is (vm, req_id) the current request? A vm is compared only where both the request and the caller name one."""
         rid = str(req_id) if isinstance(req_id, int | str) and not isinstance(req_id, bool) else None
         req = self.current
         if req is None or rid != req.req_id:
+            return False
+        return not (isinstance(vm, str) and vm and req.vm is not None and vm[:VM_MAX] != req.vm)
+
+    def cancel(self, req_id, vm=None) -> bool:
+        """The Workshop closed: the request (vm, req_id) is dropped when it is the current one. True when dropped."""
+        if not self._holds(req_id, vm):
+            return False
+        self.current = None
+        return True
+
+    def state(self, req_id, vm=None) -> dict:
+        """{state: "pending" | "done" | "refused" | "unknown", req_id, ...}: "done" carries `answer` (answer_for_mod)
+        and `answered`; "refused" carries `why` (the reasons of each refused answer); "pending" carries `attempts`
+        and the last refusal's `why` when there was one; "unknown" a request this store does not hold (never sent,
+        replaced by a newer one, cancelled, or another Lua VM's: `vm` given and the request's own differs)."""
+        rid = str(req_id) if isinstance(req_id, int | str) and not isinstance(req_id, bool) else None
+        req = self.current
+        if not self._holds(req_id, vm):
             return {"state": "unknown", "req_id": rid, "why": "no such Workshop request (a newer one replaces it)"}
         out = {"state": req.status, "req_id": req.req_id, "created": req.created, "attempts": req.attempts}
         if req.status == "done":
@@ -445,7 +491,7 @@ class Store:
         MAX_REFUSALS-th refusal makes the request "refused". A request that is done or refused takes no answer."""
         req = self.current
         if req is None:
-            return False, ["there is no Workshop request to answer"], {"state": "unknown", "req_id": None}
+            return False, [NO_REQUEST_ANSWER], {"state": "unknown", "req_id": None}
         if req.status != "pending":
             why = "it is answered already" if req.status == "done" else "it was refused three times"
             return False, [f"request {req.req_id} takes no more answers: {why}"], self.state(req.req_id)
@@ -454,9 +500,16 @@ class Store:
             # an answer to another request does not count against this one
             return False, problems, self.state(req.req_id)
         req.attempts += 1
+        reply = None
+        if ok:
+            # the reply is built first: one it cannot build is a refused answer, never "done" without an answer
+            try:
+                reply = answer_for_mod(norm)
+            except ValueError as e:
+                ok, problems = False, [str(e)]
         if ok:
             req.status = "done"
-            req.answer = answer_for_mod(norm)
+            req.answer = reply
             req.answered = now
         else:
             req.refusals.append(problems)
@@ -477,8 +530,12 @@ def current() -> Request | None:
     return STORE.current
 
 
-def state(req_id) -> dict:
-    return STORE.state(req_id)
+def state(req_id, vm=None) -> dict:
+    return STORE.state(req_id, vm)
+
+
+def cancel(req_id, vm=None) -> bool:
+    return STORE.cancel(req_id, vm)
 
 
 def submit(answer, now=None) -> tuple[bool, list, dict]:
@@ -595,11 +652,11 @@ def pool_text(seeker: str) -> str:
     for name, row in sorted(card_db().items()):
         if row.get("card_type") not in DECK_TYPES:
             continue
-        f = row.get("faction")
-        if f in groups:
-            groups[f].append(name)
-        elif not f:
+        need = card_sigils(name)
+        if not need:
             groups["No faction"].append(name)
+        elif set(need) <= set(sig):
+            groups[row.get("faction") if row.get("faction") in need else need[0]].append(name)
     n = sum(len(v) for v in groups.values())
     out = [f"CARD POOL of {seeker_label(seeker)}: {n} cards (name (cost, rank type)); the sigils: {', '.join(sig)}"]
     for f, names in groups.items():
@@ -807,7 +864,7 @@ def request_text(req: Request) -> str:
     texts are never cut. When the whole text is longer, the top candidate's card texts go first (its list stays, by
     name), then its card pool (the agent can ask for both)."""
     if req is None:
-        return "There is no Workshop request now."
+        return NO_REQUEST_TEXT
     for pool, texts in ((True, True), (True, False), (False, False)):
         text = "\n".join(_sections(req, pool=pool, texts=texts))
         if len(text) <= TEXT_BUDGET:

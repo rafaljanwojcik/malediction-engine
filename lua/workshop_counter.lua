@@ -5,7 +5,8 @@
 -- once, the community one kept) against the player's deck and returns them best first:
 --   score = 0.4 prior + 0.3 record + 0.3 fit
 --   prior  = (wins + 10) / (games + 20): the candidate Seeker's record against the player's Seeker
---            (WORKSHOP_DATA.matchups[candidate][player], the first key's side); 0.5 without a figure
+--            (WORKSHOP_DATA.matchups[candidate][player], the first key's side; else the reverse entry's games less
+--            its wins); 0.5 without a figure
 --   record = the Wilson lower bound (z = 1.96) of the list's win rate over its games (WORKSHOP_DATA.list_scores);
 --            a list with no record reads WorkshopCounter.NEUTRAL_RECORD (0.25): below a list that won 3 of 4 or 3 of 3,
 --            above one that won 3 of 6 (Wilson bounds 0.30, 0.44 and 0.19)
@@ -15,7 +16,9 @@
 -- S400: the why-lines speak to the player ("your" deck, "its" = the counter's), and a recorded matchup is offered as
 -- a reason only when the counter's Seeker won at least half of at least 10 recorded games (the score still uses it).
 -- WorkshopCounter.pick(seeker_key, cards, analysis, skip) is the candidate after `skip` better ones, wrapping past
--- the end ("build another counter").
+-- the end ("build another counter"). Fix round: WorkshopCounter.why_of gives the why-lines of any shipped list (the
+-- counter column after a list icon switched away from the candidate), and a matchup recorded one way only is read
+-- the other way as games less wins.
 --
 -- Every function is a field of this one table (the built script shares one budget of top-level locals). Nothing runs
 -- at load time. The why-lines are ASCII, at most three, each <= 90 characters, and never claim more than the data.
@@ -47,12 +50,25 @@ do
         return math.max(lb, 0)
     end
 
-    ---The matchup figure of `cand` (a Seeker key) against `player`, or nil.
+    ---Is `e` a usable matchup figure (games > 0, wins a number)?
+    function C._figure_ok(e)
+        return type(e) == "table" and type(e.games) == "number" and e.games > 0 and type(e.wins) == "number"
+    end
+
+    ---The matchup figure of `cand` (a Seeker key) against `player`, or nil. (Fix round) a pair recorded the other way
+    ---only (player against cand) reads that entry's games less its wins: { wins, games, source, read, mirrored =
+    ---true }. Every pair the data holds both ways adds up so (the same games, from the two Seekers' pages).
     function C.matchup(cand, player)
-        local row = cand ~= nil and (C.data().matchups or {})[cand] or nil
+        local m = C.data().matchups or {}
+        local row = cand ~= nil and m[cand] or nil
         local e = type(row) == "table" and player ~= nil and row[player] or nil
-        if type(e) == "table" and type(e.games) == "number" and e.games > 0 and type(e.wins) == "number" then
+        if C._figure_ok(e) then
             return e
+        end
+        local back = player ~= nil and m[player] or nil
+        local r = type(back) == "table" and cand ~= nil and back[cand] or nil
+        if C._figure_ok(r) and r.wins >= 0 and r.wins <= r.games then
+            return { wins = r.games - r.wins, games = r.games, source = r.source, read = r.read, mirrored = true }
         end
         return nil
     end
@@ -217,6 +233,28 @@ do
             out[i] = W.fit(out[i], 90)
         end
         return out
+    end
+
+    ---(Fix round) the why-lines of one shipped list (`seeker`'s `kind` list `name`) against the player's deck, the way
+    ---C.candidates writes a candidate's: for a list the counter column shows that is not the candidate (a list icon
+    ---switched). nil when there is no such list (or it is the player's own Seeker's, or an official list).
+    ---@return string[]|nil
+    function C.why_of(seeker_key, cards, analysis, seeker, kind, name)
+        local W = WorkshopAnalysis
+        if seeker == nil or seeker == seeker_key or (kind ~= "community" and kind ~= "ranked") then
+            return nil
+        end
+        for _, l in ipairs(W.shipped()) do
+            if l.seeker == seeker and l.kind == kind and l.name == name then
+                local mine = analysis
+                if type(mine) ~= "table" or type(mine.measures) ~= "table" then
+                    mine = W.analyse(seeker_key, cards)
+                end
+                local _, rules = C.fit(mine, l.core)
+                return C.why(l.seeker, seeker_key, l.kind, l.name, mine, l.core, rules)
+            end
+        end
+        return nil
     end
 
     ---Is candidate x better than y? Score, then more recorded games, then the list's name, then the Seeker's key.
