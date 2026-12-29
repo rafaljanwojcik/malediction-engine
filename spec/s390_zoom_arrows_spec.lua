@@ -154,6 +154,8 @@ describe("S390 D: the Decks screen", function()
     -- AMENDED 2026-12-28 (owner): a step keeps the clicked card's place, so the arrows stay under the pointer
     it("D2. > and < step through the same wall, wrapping, in the place of the card that was clicked", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
+        -- AMENDED S407: a half opens on the recommended option; the wall stepped through is the box deck's
+        D.choose("red", "official")
         local n = math.min(#sig(), D.SLOTS)
         assert.is_true(n >= 3)
         D.click_card("red", "engineDecksCard_Red_2", "Red")
@@ -211,6 +213,9 @@ describe("S390 D: the Decks screen", function()
         function()
             State.hot_seat = false
             D.open({ red = "sigrith", blue = "thundersteps" })
+            -- AMENDED S407: a half opens on the recommended option (Thundersteps: the Malediction Stats list), so
+            -- Blue starts from the box deck for the change to Malediction Stats below
+            D.choose("blue", "official")
             D.click_card("blue", "engineDecksCard_Blue_2", "Blue")
             D.click_card("red", "engineDecksCard_Red_2", "Red")
             assert.is_true(D.choose("blue", "mstats"))

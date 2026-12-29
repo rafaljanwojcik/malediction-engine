@@ -231,8 +231,23 @@ local MENU_ART = {
     workshop = "10174508317127926980/4C2ABAE4987951342F66CD8FAD80B0E5BDC25D7A/",
     -- the Malediction Stats logo (used with their permission) and the card magnifier of the deck screens
     mstats = "9602339457764116068/4B92ADA6F9C059B30E32357209BF1D6E58E273BD/",
-    -- the Top ranked deck icon: a card with rising bars, drawn for the engine (2026-12-29)
+    -- the Top ranked deck icon: a card with rising bars, drawn for the engine (2026-12-29); since S407 only the Deck
+    -- Workshop's counter column shows it
     ranked = "17446178854760287872/44315A6CA122FCD60629BBAD3FC9CB9B8DB44174/",
+    -- S407: the Male Lab channel's icon (the owner's channel; the Decks screen's Male Lab pick and the Hard opponent's
+    -- Strategist (Male Lab) style), on the owner's Steam Cloud
+    malelab = "15148977964871933637/DD23578BFBEEBC9C4E45E6A6F09742ACEBF233CB/",
+    -- S407 round 5 (owner, 2026-12-29): the Decks screen's credit badges (lua/decks_ui.lua D.BADGES: "Deck",
+    -- "Advice", "Tuned", "Play style"), drawn for the engine; the official box, Malediction Stats, Seekers of the
+    -- Malediction, malediction.gg, Male Lab, Base, Strategist and a custom deck
+    badge_base = "11657426674515832901/22A239E94D0F877EBA0B214A5A96042E383522EF/",
+    badge_box = "13344583411911577144/C33A98B70039A99DEC1E66B172CAA658BE4CE7A9/",
+    badge_custom = "13705451696429064958/3F7ED9905E90DB45346306E085D3D30B04549950/",
+    badge_malelab = "16444101275646389006/DC308541AF6FFB9E04D8A089F4B7BF14EE5678D2/",
+    badge_mgg = "15467839103822536745/FBAC310C11C5889AD8817874C9A3E4661BCF6E08/",
+    badge_mstats = "10259937428557457598/7CAB457129C1D018C29969DFC8D1C8099C4178AA/",
+    badge_sotm = "17882503050403484682/A89204AF031D81FF35741C671EC5AC038C0F7884/",
+    badge_strategist = "16971952715952524012/A70E457832F37B0B1E326B5728E0F2CF809CFE4A/",
     zoom = "14359529208525420735/6D42366F3BE63ACB3E28494C8A694BF9C6B22204/",
 }
 -- The seeker panel's background (owner's choice, 2026-12-16): the mod's card back twisted into a round vortex
@@ -240,7 +255,27 @@ local MENU_ART = {
 -- that shades from red to blue across the middle (lines across the middle were tried and refused).
 -- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
 local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
-local MENU_ART_KEYS = { "bot", "easy", "friend", "hard", "learn", "mstats", "normal", "ranked", "workshop", "zoom" }
+local MENU_ART_KEYS = {
+    "badge_base",
+    "badge_box",
+    "badge_custom",
+    "badge_malelab",
+    "badge_mgg",
+    "badge_mstats",
+    "badge_sotm",
+    "badge_strategist",
+    "bot",
+    "easy",
+    "friend",
+    "hard",
+    "learn",
+    "malelab",
+    "mstats",
+    "normal",
+    "ranked",
+    "workshop",
+    "zoom",
+}
 local TILE_SIZE = 76
 local TILE_GAP = 6
 local TILE_FRAME = 3
@@ -4640,8 +4675,11 @@ function Setup.confirm_decks(choices)
         if seeker_selection[seat.side] ~= c.seeker then
             Setup.select_seeker(seat.side, c.seeker)
         end
-        -- (S394: "ranked", the Decks screen's Top ranked list, is built as a community list is)
-        local kind = (c.kind == "community" or c.kind == "ranked" or c.kind == "custom") and c.kind or "official"
+        -- (S394: "ranked", a top-ranked list (S407: the Deck Workshop's counter, or an older caller), and S407:
+        -- "malelab", the Male Lab pick, are built as a community list is)
+        local kind = (c.kind == "community" or c.kind == "ranked" or c.kind == "malelab" or c.kind == "custom")
+                and c.kind
+            or "official"
         local cards = (DeckBuild and DeckBuild.copy_cards) and DeckBuild.copy_cards(c.cards) or c.cards
         seat.cards = cards
         if type(c.style) == "string" then

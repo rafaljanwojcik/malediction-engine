@@ -150,6 +150,8 @@ describe("S386 D: the Decks screen", function()
 
     it("D1. hover lifts the card a little; no full-size card yet", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
+        -- AMENDED S407: a half opens on the recommended option; the card below is the box deck's
+        D.choose("red", "official")
         _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
         assert.is_true(lift_on("All"))
         local lift = D.lift_rect("red", 3)

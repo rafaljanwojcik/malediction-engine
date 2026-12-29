@@ -52,7 +52,9 @@ PINNED = {
     ("jonru", "guide"): ("05cd8d72084d359ef45dfa3b88203719967cc562b8bd82034c0bd1d285a065e4", "7fa4a74c774f6d791705bc44b1be7005c3619ddebe9cf7339ccbe36425ca3641"),
     ("griza", "pat-sept-2026"): ("306f5ee449bc2561cb327c2ee8a8999a450c129ea15b23d0b0ce8b51794e9f95", "2375dccbd2c84ab583921c0312c6b2abe019829a7e4fbbc81f1c355a6087929a"),
     ("griza", "convoke-article"): ("f5362b51b644948e6584b8460e7fa26b50f2f4efe8898951262d8651d59a7f97", "9bd725c3efc421fca850a6444bb08004e8f3bef45811ca121bac180ecd2253a5"),
-    ("nartak", "guide-built"): ("e49df196ee9b056dc94c855f68bb4f893e29cf0c2c2be3be1e47277d4badc468", "a6c7f4ee53d84684f961d40b94a379531848b7e1e2401eaa39bc4d15f7827822"),
+    # AMENDED S407 (owner, 2026-12-29): the list's source credit reworded ("Built from the card choices in the
+    # Malediction Stats Nar'Tak guide ..."), and her timing line leads with the guide's win-by-round-3 plan
+    ("nartak", "guide-built"): ("434cec172d21254cb0acf1c6850a96f9fec4d2d078c272b6f1430fc106a5fd16", "47fdd3e277a0d6389919e5ef2fdb7dec8948f7059312db9b4eeb5c02b52c2cc0"),
     ("morrida", "price-of-devotion-article"): ("ff658a53439ec6470229834686f34633a1869cea8f62b5b6ce60ff6140422ca5", "ac151ae3c16a11fe02f4b82f7062e3126fe5bf8922093a6c55570dda9fb87c2e"),
 }  # fmt: skip
 

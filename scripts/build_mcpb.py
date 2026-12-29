@@ -93,6 +93,8 @@ SERVER_FILES = (
     # lists, for the Workshop's candidates
     "scripts/agent_bridge/community_decks.json",
     "scripts/agent_bridge/ranked_decks.json",
+    # (S407) the Male Lab pick per Seeker: the deck the Strategist (Male Lab) style notes (core.malelab_entry)
+    "scripts/agent_bridge/malelab_decks.json",
     # (S399) the Deck Workshop (mcp_server's workshop tool, http_adapter's /workshop routes): workshop.py and what it
     # reads (the card data above, the effect tags, MATCHUPS_COMMUNITY.json, and these)
     "scripts/agent_bridge/workshop.py",
@@ -125,6 +127,13 @@ SERVER_DIRS = (
 SERVER_EXTRA = ("lua/_build_order.txt",)
 # shipped when the repository holds them (core reads each only when present): the community mode's Seeker sections
 OPTIONAL_FILES = ("scripts/agent_bridge/DECKS_COMMUNITY.md",)
+# (S407) shipped when the repository holds them, by pattern: the Malediction Stats content set (core.content_path reads
+# each in place of its community file when present; a missing one falls back, so the build never fails on one)
+OPTIONAL_GLOBS = (
+    ("scripts/agent_bridge", "*_MSTATS.*"),
+    ("scripts/agent_bridge", "MSTATS_*.json"),
+    ("scripts/agent_bridge", "notes_mstats.json"),
+)
 
 # never in a bundle: a path part or a file name matching one of these fails the build
 FORBIDDEN_PARTS = (
@@ -175,6 +184,11 @@ def staged_files(root: Path = ROOT) -> list[tuple[Path, str]]:
     for rel in OPTIONAL_FILES:
         if (root / rel).is_file():
             out[rel] = root / rel
+    for folder, pattern in OPTIONAL_GLOBS:
+        base = root / folder
+        for p in sorted(base.glob(pattern)) if base.is_dir() else []:
+            if p.is_file():
+                out[p.relative_to(root).as_posix()] = p
     for folder, pattern in SERVER_DIRS:
         base = root / folder
         if not base.is_dir():

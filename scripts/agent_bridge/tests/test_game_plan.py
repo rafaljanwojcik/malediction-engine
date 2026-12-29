@@ -49,6 +49,8 @@ ENV = (
 def clean_env():
     for k in ENV:
         os.environ.pop(k, None)
+    # S407: a game style's content set (Core.set_style) is the module's, not the environment's: back to the host's
+    C.set_content_set(None)
 
 
 def deck30(key: str) -> dict:

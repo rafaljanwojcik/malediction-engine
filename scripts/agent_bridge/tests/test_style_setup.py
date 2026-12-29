@@ -41,6 +41,17 @@ OFF = {
     "tuned": None,
     "sheet": True,
     "drop_lookups": False,
+    "content": None,
+}
+# S407: the two Strategists are the community_plan_deck (cpd) arm's seat; they differ in their deck and content set
+CPD = {
+    "plan": True,
+    "lessons": True,
+    "lookups": True,
+    "community": "plan",
+    "tuned": True,
+    "sheet": True,
+    "drop_lookups": False,
 }
 
 
@@ -81,17 +92,17 @@ class TestMapping(Env):
             "tuned": True,
             "sheet": True,
             "drop_lookups": False,
+            "content": None,
         }
         self.assertEqual(want, sw)
 
-    def test_mstats_is_the_seeker_advice_and_the_community_deck_noted(self):
+    # AMENDED S407 (owner, 2026-12-29): mstats is the Strategist (Malediction Stats): the cpd arm's seat with the
+    # Malediction Stats content set, on the Seeker's first Malediction Stats list (was the csd arm: no plan, seeker mode)
+    def test_mstats_is_the_cpd_seat_with_their_content_and_the_community_deck_noted(self):
         name, sw, known = C.resolve_style("mstats", "thundersteps", {"kind": "community", "name": LIST})
         self.assertEqual(("mstats", True), (name, known))
-        self.assertEqual("seeker", sw["community"])
-        self.assertFalse(sw["plan"] or sw["lessons"] or sw["lookups"])
-        # the csd arm's seat: --lookups-seat none (no sheet, the lookup passages dropped, the commands refused) and
-        # --guide-seat both (the tuned guide)
-        self.assertEqual((True, False, True), (sw["tuned"], sw["sheet"], sw["drop_lookups"]))
+        self.assertEqual(CPD, {k: sw[k] for k in CPD})
+        self.assertEqual("mstats", sw["content"])
         self.assertEqual(LIST, sw["deck"]["name"])
         self.assertEqual("thundersteps", sw["deck"]["seeker"])
         self.assertEqual(C.community_deck_entry("thundersteps", LIST)["cards"], sw["deck"]["cards"])
@@ -100,7 +111,7 @@ class TestMapping(Env):
         for deck in (None, {"kind": "community", "name": "no-such-list"}, {"kind": "official", "name": LIST}, {}):
             with self.subTest(deck=deck):
                 name, sw, known = C.resolve_style("mstats", "thundersteps", deck)
-                self.assertEqual(("mstats", True, "seeker", None), (name, known, sw["community"], sw["deck"]))
+                self.assertEqual(("mstats", True, "plan", None), (name, known, sw["community"], sw["deck"]))
         # a list name of another Seeker is not this Seeker's
         self.assertIsNone(C.resolve_style("mstats", "griza", {"kind": "community", "name": LIST})[1]["deck"])
 
@@ -277,16 +288,27 @@ class TestSession(AdapterBase):
         self.assertIn(C.LOOKUPS_HELP_HEAD, hb)
 
     def test_mstats_shows_the_advice_and_the_list(self):
+        # AMENDED S407: the Strategist (Malediction Stats): the game plan, the plan mode, their content set
         s = self.session()
         st, r = self.setup("mstats", deck={"kind": "community", "name": LIST})
-        self.assertEqual((200, False), (st, r["game_plan"]))
-        self.assertEqual("seeker", s.core.community_switch)
+        self.assertEqual((200, True), (st, r["game_plan"]))
+        self.assertEqual("plan", s.core.community_switch)
         self.assertEqual(LIST, s.core.deck_switch["name"])
+        self.assertEqual("mstats", C.content_set())
         hb = self.handbook(s)
         self.assertIn(f"YOUR DECK LIST: {LIST}", hb)
-        block, _swaps = C.community_parts()
+        block, _swaps = C.community_plan_parts()
         self.assertIn(block.strip().split("\n")[0], hb)
         self.assertNotEqual(self.host_off_handbook(), hb)
+
+    def test_malelab_plays_the_male_lab_pick_with_the_community_content(self):
+        # S407: the Strategist (Male Lab): the cpd seat, the community content set, the Male Lab pick noted
+        s = self.session()
+        st, r = self.setup("malelab", seeker="sigrith", deck={"kind": "malelab", "name": "muie"})
+        self.assertEqual((200, True, "malelab"), (st, r["game_plan"], r["style"]))
+        self.assertEqual(("plan", "muie"), (s.core.community_switch, s.core.deck_switch["name"]))
+        self.assertEqual("community", C.content_set())
+        self.assertIn("YOUR DECK LIST: muie", self.handbook(s))
 
     def test_a_later_setup_replaces_the_earlier_one(self):
         s = self.session()
@@ -377,15 +399,17 @@ class TestMcp(Env):
         self.assertIn("tools gone: plan, lessons", out[1]["result"]["content"][0]["text"].split("\n")[0])
         self.assertIs(mcp_server.TOOLS, srv.tools)
 
-    def test_mstats_takes_the_lookup_tools_and_tells_the_handbook_changed(self):
+    def test_mstats_adds_the_plan_tools_and_tells_the_handbook_changed(self):
+        # AMENDED S407: the Strategist (Malediction Stats) is the cpd seat: the plan and lessons tools come, the lookups
+        # stay (was the csd arm: the lookups went)
         srv = self.server()
         srv.session.apply_style(*C.resolve_style("mstats", "thundersteps", {"kind": "community", "name": LIST})[:2])
         out = self.rules(srv)
-        # as the csd arm's --lookups-seat none: `threats` and `combos` go
         self.assertEqual("notifications/tools/list_changed", out[0]["method"])
         first = out[1]["result"]["content"][0]["text"].split("\n")[0]
-        self.assertTrue(first.startswith("NOTICE: the player picked the Malediction Stats powered"), first)
-        self.assertIn("tools gone: threats, combos", first)
+        self.assertTrue(first.startswith("NOTICE: the player picked the Strategist, Malediction Stats"), first)
+        self.assertIn("new tools: plan, lessons", first)
+        self.assertNotIn("tools gone", first)
 
     def test_the_handbook_resource_and_the_briefing_follow_the_style(self):
         self.flags("AGENT_BRIDGE_GAME_PLAN")
@@ -408,7 +432,7 @@ class TestMcp(Env):
         self.assertNotIn("## Your game plan", hb)
         self.assertNotIn("## Your game plan", pr)
         srv.session.apply_style(*C.resolve_style("mstats")[:2])
-        block, _s = C.community_parts()
+        block, _s = C.community_plan_parts()
         self.assertIn(block.strip().split("\n")[0], served()[0])
 
     def test_the_decks_resource_follows_the_style(self):
@@ -427,8 +451,11 @@ class TestMcp(Env):
             clean_env()
             plain = C.decks_text()
         self.assertEqual(plain, decks())
+        # AMENDED S407: the Strategist (Malediction Stats) reads the plan mode's guide (the tuned one), not the host's
+        # seeker mode
         srv.session.apply_style(*C.resolve_style("mstats")[:2])
-        self.assertEqual(flagged, decks())
+        self.assertNotEqual(flagged, decks())
+        self.assertEqual(C.decks_text("plan", True), decks())
 
 
 ROW = {"index": 1, "p1": "griza", "p2": "thundersteps", "seed": 3, "plan_seat": "p1"}
@@ -454,7 +481,12 @@ def _style_handbook(style: str, seeker: str, deck=None) -> str:
 
     sw = C.resolve_style(style, seeker, deck)[1]
     core = types.SimpleNamespace(two_seat=True, seat_switched=False, style=sw)
-    return C.handbook_text(seeker, **C.seat_handbook_kw(core))
+    # (S407: the style's content set, as Core.set_style sets it)
+    C.set_content_set(sw.get("content"))
+    try:
+        return C.handbook_text(seeker, **C.seat_handbook_kw(core))
+    finally:
+        C.set_content_set(None)
 
 
 class TestArms(Env):
@@ -473,16 +505,21 @@ class TestArms(Env):
                 )
                 self.assertEqual(arm, _style_handbook("strategist", seeker))
 
-    def test_mstats_reads_the_csd_arm(self):
+    # AMENDED S407 (owner, 2026-12-29): Strategist (Male Lab) reads the cpd arm, Strategist (Malediction Stats) the
+    # mpd arm (cpd with --content-set mstats); was "mstats reads the csd arm"
+    def test_the_two_strategists_read_the_cpd_and_mpd_arms(self):
         import two_seats as T
 
         for seeker in ("thundersteps", "griza", "polinore"):
             with self.subTest(seeker=seeker):
                 row = dict(ROW, p1=seeker)
                 first = T.community_list(seeker)["name"]
-                arm = _arm_handbook("community_deck", row)
-                self.assertIn(f"YOUR DECK LIST: {first}", arm)
-                self.assertEqual(arm, _style_handbook("mstats", seeker, {"kind": "community", "name": first}))
+                cpd = _arm_handbook("community_plan_deck", row, notes=True)
+                self.assertIn(f"YOUR DECK LIST: {first}", cpd)
+                self.assertEqual(cpd, _style_handbook("malelab", seeker, {"kind": "malelab", "name": first}))
+                mpd = _arm_handbook("mstats_plan_deck", row, notes=True)
+                self.assertEqual(mpd, _style_handbook("mstats", seeker, {"kind": "community", "name": first}))
+                self.assertNotEqual(cpd, mpd)
 
     def test_the_strategist_guide_is_the_tuned_one_and_the_plan_checks_against_it(self):
         sw = C.resolve_style("strategist", "griza")[1]
@@ -507,10 +544,11 @@ class TestArms(Env):
         self.assertIn(released.strip(), C.handbook_text("griza"))
         self.assertEqual(released, core._plan_ctx()["guide_text"])
 
-    def test_mstats_on_a_core_has_no_sheet(self):
+    def test_mstats_on_a_core_has_the_sheet_and_the_lookups(self):
+        # AMENDED S407: the cpd seat's (was: none, the csd arm's)
         core = C.Core(None)
         core.set_style(C.resolve_style("mstats", "thundersteps", {"kind": "community", "name": LIST})[1])
-        self.assertEqual((False, False), (core.sheet_on, core.lookups))
+        self.assertEqual((True, True), (core.sheet_on, core.lookups))
         core.set_style(C.resolve_style("official")[1])
         self.assertTrue(core.sheet_on, "official keeps the released sheet")
         self.assertIsNone(core.guide_switch, "official reads the host's deck guide")
@@ -555,7 +593,7 @@ class TestLabels(Env):
             self.assertIn("notes from earlier games", C.style_label("strategist"))
 
     def test_the_other_labels_are_the_table_s(self):
-        for k in ("official", "mstats"):
+        for k in ("official", "malelab", "mstats"):
             self.assertEqual(C.STYLE_LABELS[k], C.style_label(k))
 
 
@@ -581,10 +619,12 @@ class TestCliHost(Env):
         self.assertEqual((400, 400), (self.req("plan", st), self.req("lessons", st)))
         self.assertEqual((200, 200), (self.req("threats", st), self.req("combos", st)))
 
-    def test_mstats_refuses_the_lookups_as_the_csd_arm(self):
-        st = C.resolve_style("mstats", "thundersteps", {"kind": "community", "name": LIST})[1]
-        self.assertEqual((400, 400), (self.req("threats", st), self.req("combos", st)))
-        self.assertEqual(200, self.req("odds", st))
+    def test_mstats_opens_the_plan_and_the_lookups_as_the_cpd_seat(self):
+        # AMENDED S407 (was: refused the lookups, the csd arm)
+        for style in ("mstats", "malelab"):
+            st = C.resolve_style(style, "thundersteps", {"kind": "community", "name": LIST})[1]
+            self.assertEqual((200, 200), (self.req("threats", st), self.req("combos", st)), style)
+            self.assertEqual((200, 200), (self.req("plan", st), self.req("lessons", st)), style)
 
     def test_the_server_feeds_the_session_s_style_to_the_check(self):
         """cli.serve's handler (do_POST) reads the session's style for every request: `plan` is refused on a plain
@@ -714,20 +754,17 @@ class TestForgetStyle(AdapterBase):
 
 
 class TestMcpLookups(Env):
-    def test_mstats_takes_the_lookups_away_as_the_csd_arm(self):
+    def test_mstats_keeps_the_lookups_as_the_cpd_seat(self):
+        # AMENDED S407 (was: the lookups taken away, the csd arm)
         out = io.StringIO()
         srv = mcp_server.Server(out=out)
         srv.session.apply_style(*C.resolve_style("mstats", "thundersteps", {"kind": "community", "name": LIST})[:2])
         names = [t["name"] for t in srv.current_tools()]
-        self.assertNotIn("threats", names)
-        self.assertNotIn("combos", names)
-        self.assertIn("odds", names)
+        for need in ("threats", "combos", "odds", "plan", "lessons"):
+            self.assertIn(need, names)
         srv.handle({"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "malediction://handbook"}})
         hb = json.loads(out.getvalue().splitlines()[-1])["result"]["contents"][0]["text"]
-        for drop in C.LOOKUPS_OFF_DROPS:
-            old = drop[0] if isinstance(drop, list | tuple) else drop.get("old")
-            if old:
-                self.assertNotIn(old, hb)
+        self.assertIn(C.LOOKUPS_HELP_HEAD, hb)
         srv.session.apply_style(*C.resolve_style("official")[:2])
         self.assertIn("threats", [t["name"] for t in srv.current_tools()])
 

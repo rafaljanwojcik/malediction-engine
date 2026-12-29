@@ -156,6 +156,35 @@ class Files(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(B.BuildError):
             B.staged_files(Path(tmp))
 
+    def test_the_male_lab_pick_and_the_mstats_set_ship(self):
+        """S407: malelab_decks.json always; every Malediction Stats content file the repository holds."""
+        self.assertIn("scripts/agent_bridge/malelab_decks.json", self.names)
+        for name in sorted(n for n in os.listdir(HERE) if n in core_mstats_files()):
+            self.assertIn("scripts/agent_bridge/" + name, self.names, name)
+
+    def test_the_mstats_files_are_optional(self):
+        """S407: a repository without the *_MSTATS.* files builds (they are left out), one with a stray one ships it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for src, _dst in B.staged_files():
+                if src.name in core_mstats_files():
+                    continue
+                p = root / src.resolve().relative_to(REPO.resolve())
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(src.read_bytes())
+            names = [d for _, d in B.staged_files(root)]
+            self.assertEqual([], [n for n in names if Path(n).name in core_mstats_files()])
+            (root / "scripts/agent_bridge/DECKS_MSTATS.md").write_text("## x\n", encoding="utf-8")
+            names = [d for _, d in B.staged_files(root)]
+            self.assertIn("scripts/agent_bridge/DECKS_MSTATS.md", names)
+
+
+def core_mstats_files() -> set:
+    """The Malediction Stats content set's file names (core.CONTENT_SET_FILES' values)."""
+    import core as C
+
+    return set(C.CONTENT_SET_FILES.values())
+
 
 class PlanModules(unittest.TestCase):
     """(2026-12-24, the plan rework: spec 2.12) the game plan's two new modules ship with the server: core loads

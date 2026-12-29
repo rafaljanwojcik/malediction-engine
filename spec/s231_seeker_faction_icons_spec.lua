@@ -134,7 +134,9 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         -- 12 portraits + 12 badges + the custom-deck tile + 6 landing menu images + the panel's background
         -- AMENDED 2026-12-28 (S387): + the Decks loading card's 24 matchup pictures (12 Seekers x red / blue): 56
         -- + the Deck Workshop menu icon: 57; + the Malediction Stats logo and the magnifier: 59
-        assert.are.equal(60, count) -- AMENDED 2026-12-29: + the Top ranked icon (was 59)
+        -- AMENDED 2026-12-29: + the Top ranked icon (was 59); S407: + the Male Lab icon; S407 round 5: + the eight
+        -- credit badge: 69
+        assert.are.equal(69, count)
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
@@ -255,11 +257,12 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         assert.are.equal(1, sets)
         -- AMENDED 2026-12-16: 33, was 32 (one more: the panel's background, engineSeekerPanelArt)
         -- AMENDED 2026-12-28 (S387): 57, the 24 matchup pictures added
-        assert.are.equal(61, #stored) -- AMENDED 2026-12-29: + the Top ranked icon
+        -- AMENDED 2026-12-29: + the Top ranked icon; S407: + the Male Lab icon; round 5: + the eight credit badges
+        assert.are.equal(70, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 61 do -- AMENDED 2026-12-29: was 60 (+ the Top ranked icon)
+        for i = 2, 70 do -- AMENDED: was 60; S407: 62 (+ Male Lab); round 5: 70 (+ the eight badges)
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -294,7 +297,9 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         end)
         assert.is_true(Setup.ensure_faction_assets())
         -- AMENDED 2026-12-28 (S387): 56, the 24 matchup pictures added
-        assert.are.equal(60, #stored) -- AMENDED 2026-12-29: + the Top ranked icon (was 59)
+        -- AMENDED 2026-12-29: + the Top ranked icon (was 59); S407: + the Male Lab icon; round 5: + the eight
+        -- credit badges
+        assert.are.equal(69, #stored)
         assert.are.equal(first.url, stored[1].url)
     end)
 

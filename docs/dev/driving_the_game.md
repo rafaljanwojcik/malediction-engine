@@ -136,10 +136,14 @@ onSeekerBlue_thundersteps()
 onConfirmSeekers()          -- -> Setup.open_decks() -> DecksUI.open: the Decks screen
 
 -- exec 3 — the Decks screen. Optionally pick a deck per half first (as the icon
--- buttons do): DecksUI.choose("blue", "mstats") (keys official | mstats | custom;
--- a Hard opponent's half: style_official | style_strategist | style_mstats), or
--- the button globals onDecksIcon_Blue_2(player) and so on. Then every human half
--- Ready on its current pick (a custom pick with no deck loaded plays Official):
+-- buttons do): DecksUI.choose("blue", "mstats") (keys official | malelab | mstats |
+-- custom; a Hard opponent's half: style_official | style_malelab | style_mstats), or
+-- the button globals onDecksIcon_Blue_2(player) and so on (S407: slot 2 Malediction Stats,
+-- slot 3 Male Lab pick; a Hard half: 2 Strategist (Malediction Stats), 3 Strategist (Male Lab pick)). Then every human half
+-- Ready on its current pick (a custom pick with no deck loaded plays Official).
+-- S407: a half OPENS on the recommended option (DecksUI.DEFAULT_ORDER: Male Lab pick, else
+-- Malediction Stats, else the box deck; a Hard half: Strategist (Male Lab pick)), so a driver
+-- that needs the box deck must say so: DecksUI.choose("red", "official").
 onConfirmDecks()            -- -> DecksUI.confirm_all() -> Setup.confirm_decks(choices)
 -- Read DecksUI.stage afterwards, not the return value: "loading" means the unpack
 -- started. (onConfirmDecks returns false when a seat change already confirmed
@@ -3679,9 +3683,9 @@ It is **panel state, not a decision**: nothing is raised while it waits (`DecksU
 loop that only answers `State.pending_decision` never sees it, and a driver that polls for a decision hangs.
 
 - **A bot never presses anything here.** A bot or agent half is not a human half: it has no READY, and the human
-  sets its deck (Easy / Normal: Official or Malediction Stats, no Custom; the Hard agent: one of three STYLES). With
+  sets its deck (Easy / Normal: Official Box Deck, Malediction Stats or Male Lab pick, no Custom; the Hard agent: one of three STYLES). With
   no human half at all (bot against bot) `DecksUI.open` confirms at once with the defaults (both box decks, the
-  agent's style Official). So the unattended bot-vs-bot soak needs no Decks call, and the bot needs no Decks
+  agent's style Base, key `official`). So the unattended bot-vs-bot soak needs no Decks call, and the bot needs no Decks
   answer. Its first decision is still `setup_ready`, which it answers (`start_game`) only when it owns it:
   `State.setup_ready_owner()` names Red unless Red is a bot seat and Blue is not ("no bot or agent reveals the
   board for a human", owner 2026-12-27).
@@ -3834,7 +3838,7 @@ only in its own half; on a bot or agent half the other seat's colour clicks (`De
 
 | Global | Panel element | Does |
 |---|---|---|
-| `onDecksIcon_<Red\|Blue>_<1..4>(player)` | the round icons of a half | → `DecksUI.click_icon`: human half 1 Official, 2 Malediction Stats, 3 Top ranked, 4 Custom (S394: Custom was 3); bot half 1 Official, 2 Malediction Stats, 3 Top ranked; agent half 1 Official, 2 Strategist, 3 Malediction Stats powered, 4 Top ranked (`DecksUI.ROLE_ICONS`; the agent half's pills are `onDecksStyle_<Cap>_<1..4>`). A greyed icon (no list for that Seeker) changes nothing. Engine call without the gate: `DecksUI.choose(side, key)` |
+| `onDecksIcon_<Red\|Blue>_<1..4>(player)` | the round icons of a half | → `DecksUI.click_icon`: human half 1 Official Box Deck, 2 Malediction Stats, 3 Male Lab pick, 4 Custom (S407: Male Lab in Top ranked's place, after Malediction Stats, owner's final order 2026-12-29; S394: Custom was 3); bot half 1 Official Box Deck, 2 Malediction Stats, 3 Male Lab pick (greyed while it is the Malediction Stats list); agent half 1 Base, 2 Strategist (Malediction Stats), 3 Strategist (Male Lab pick). No popups on the icons: under every half's row the chosen icon's credit badges show in `engineDecksBadges_<Cap>` (words `engineDecksBadgeWord_<Cap>_<group>`, badges `engineDecksBadge_<Cap>_<group>_<key>`, each with a declared hover text above it; `DecksUI.badges_of(side_state, icon)`); the row's link to its icon is `engineDecksLinkBand_<Cap>` with `engineDecksLinkTab_<Cap>` or `engineDecksLinkLine_<Cap>` by `DecksUI.BADGE_LINK` ("tab" | "line", read at paint: set it, then reopen the screen or repaint) (`DecksUI.ROLE_ICONS`; S407: the styles are the agent half's icons, the `onDecksStyle_*` pills are gone; `DecksUI.click_style(side, n, color)` stays for drivers). An older caller's key `ranked` is taken as `malelab`. A greyed icon (no list for that Seeker) changes nothing. Engine call without the gate: `DecksUI.choose(side, key)` |
 | `onDecksUrl_<Cap>(player, value)` / `onDecksLoadUrl_<Cap>(player)` | the Custom link row | the deck-builder link, then LOAD (`DeckBuild.fetch_import`, a `WebRequest`; a deck of another Seeker switches the half to it; a refusal is said on the half's status line, online only "refused" there and the reason in the owner's chat) |
 | `onDecksCardHover_<Cap>` / `onDecksCardHoverEnd_<Cap>` | a wall card | the enlarged card, per viewer colour online |
 | `onDecksReadyRed(player)` / `onDecksReadyBlue(player)` | READY of a human half | toggles Ready; the last human Ready confirms (`DecksUI.confirm` → `Setup.confirm_decks`). A Custom pick with no deck loaded refuses |

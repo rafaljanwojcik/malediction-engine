@@ -913,9 +913,17 @@ def community_effects(own: dict | None, enemy: dict | None, own_extra=(), enemy_
 
 
 def community_path() -> Path:
-    """The community notes store: COMMUNITY_ENV when set, else notes_community.json beside this module."""
+    """The community notes store: COMMUNITY_ENV when set, else notes_community.json beside this module (S407: the
+    content set's file, core.content_path: notes_mstats.json for the Malediction Stats set when present)."""
     p = os.environ.get(COMMUNITY_ENV)
-    return Path(p) if p else COMMUNITY_FILE
+    if p:
+        return Path(p)
+    try:
+        import core  # noqa: PLC0415 (imported at call time: core imports this module)
+
+        return Path(core.content_path(COMMUNITY_FILE))
+    except ImportError:
+        return COMMUNITY_FILE
 
 
 def community_snapshot(path=None) -> dict | None:

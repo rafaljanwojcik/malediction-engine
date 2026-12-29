@@ -346,9 +346,11 @@ describe("S95 R-8: the release build", function()
     it("make_release declares the seeker menu art in the save's CustomUIAssets", function()
         local log = make_release("function onSave() return '' end\n")
         assert.truthy(log:find("RC 0", 1, true), log)
+        -- AMENDED 2026-12-28: 59 (+ Workshop icon, 24 loading pictures, Malediction Stats logo, magnifier)
+        -- AMENDED S407 (2026-12-29): 61 (+ the Top ranked icon, + the Male Lab icon); round 5: 69 (+ the eight credit
+        -- badges, engineMenu_badge_*, which sort first)
         assert.truthy(
-            -- AMENDED 2026-12-28: 59 (+ Workshop icon, 24 loading pictures, Malediction Stats logo, magnifier)
-            log:find("MENU_ASSETS 60 engineMenu_bot engineSeekerBadge_ingor engineSeekerVs_vorendal_red", 1, true),
+            log:find("MENU_ASSETS 69 engineMenu_badge_base engineMenu_learn engineSeekerVs_vorendal_red", 1, true),
             log
         )
         assert.truthy(log:find("ASSET_TYPES [0]", 1, true), log)

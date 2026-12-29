@@ -168,6 +168,9 @@ describe("S351 A: the panel's XML", function()
     end)
 end)
 
+-- AMENDED S407 (owner, 2026-12-29, final order): Malediction Stats before Male Lab: a human or bot half's Malediction
+-- Stats is its second icon (as before S407); the Hard half's Strategist (Malediction Stats) is its second style and
+-- the Strategist (Male Lab pick) its third
 describe("S351 B: a half painted from the real lists", function()
     it("B1. friend game: names, portrait, icons, the wall and the count line", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
@@ -180,6 +183,10 @@ describe("S351 B: a half painted from the real lists", function()
         -- AMENDED 2026-12-28: Malediction Stats shows its logo, faded when there is no list
         assert.are.equal("#FFFFFF55", writes["engineDecksIconImg_Red_2.color"])
         assert.are.equal("Malediction Stats\ncommunity list", writes["engineDecksIconLabel_Blue_2.text"])
+        -- AMENDED S407: a half opens on the recommended option (Sigrith: the Male Lab pick, the third icon); the
+        -- wall below is the box deck's, so pick it
+        assert.are.equal(DecksUI.COLOR.gold, writes["engineDecksIconRing_Red_3.color"])
+        assert.is_true(DecksUI.click_icon("red", 1, "Red"))
         assert.are.equal(DecksUI.COLOR.gold, writes["engineDecksIconRing_Red_1.color"])
         local lists = DeckBuild.lists_for("sigrith")
         local entries = lists.official.entries
@@ -223,7 +230,8 @@ describe("S351 B: a half painted from the real lists", function()
     it("B2. Malediction Stats: inert without a list; with one the wall and hint follow the first list", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         assert.is_false(DecksUI.click_icon("red", 2, "Red"))
-        assert.are.equal("official", DecksUI.choice_of("red").kind)
+        -- AMENDED S407: a half opens on the recommended option (Sigrith: the Male Lab pick); the inert click keeps it
+        assert.are.equal("malelab", DecksUI.choice_of("red").kind)
         assert.is_true(DecksUI.click_icon("blue", 2, "Blue"))
         local cv = DeckBuild.lists_for("thundersteps").community[1]
         local c = DecksUI.choice_of("blue")
@@ -276,6 +284,8 @@ end)
 describe("S351 D: Ready and the confirm", function()
     it("D1. both halves Ready: Setup.confirm_decks gets each half's choice; the panel goes to loading", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
+        -- AMENDED S407: a half opens on the recommended option; Red picks the box deck
+        DecksUI.click_icon("red", 1, "Red")
         DecksUI.click_icon("blue", 2, "Blue")
         DecksUI.click_ready("red", "Red")
         assert.is_nil(confirmed)
@@ -360,35 +370,38 @@ describe("S351 E: the Hard opponent's half", function()
 
     -- AMENDED S384 (owner, 2026-12-28): the styles are text pills now (spec/s384_hard_style_pills_spec.lua), and
     -- the style called "Official" is labelled "Base"; the key sent stays "official" (E2..E4)
-    it("E1. three style pills and their labels; the hint; no Ready, no Custom", function()
+    -- AMENDED S407 (owner, 2026-12-29): the styles are icons again (Base, Strategist (Male Lab), Strategist
+    -- (Malediction Stats); spec/s407_male_lab_spec.lua); the box-deck Strategist left the menu
+    it("E1. three style icons and their labels; the hint; no Ready, no Custom", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         assert.are.equal("agent", DecksUI.sides.blue.role)
         assert.are.equal("HARD OPPONENT - THUNDERSTEPS", writes["engineDecksName_Blue.text"])
         assert.are.equal("choose its style - different styles, not harder levels", writes["engineDecksHint_Blue.text"])
-        assert.are.equal("Base", writes["engineDecksStyle_Blue_1.text"])
-        -- (the connector ships no notes store and records nothing a later game shows: no "notes", no "learns")
-        assert.are.equal("Strategist", writes["engineDecksStyle_Blue_2.text"])
-        assert.are.equal("Malediction Stats", writes["engineDecksStyle_Blue_3.text"])
-        assert.are.equal("false", writes["engineDecksIconRing_Blue_2.active"])
+        assert.are.equal("Base\nplays from the board", writes["engineDecksIconLabel_Blue_1.text"])
+        assert.are.equal("Strategist\nMale Lab pick", writes["engineDecksIconLabel_Blue_3.text"])
+        assert.are.equal("Strategist\nMalediction Stats", writes["engineDecksIconLabel_Blue_2.text"])
+        assert.are.equal("true", writes["engineDecksIconRing_Blue_3.active"])
+        assert.are.equal("false", writes["engineDecksIconRing_Blue_4.active"])
         assert.are.equal("false", writes["engineDecksReady_Blue.active"])
         assert.is_false(DecksUI.choose("blue", "custom"))
     end)
 
-    it("E2. Strategist plays the box deck; Ready sends the style before the confirm", function()
+    it("E2. Strategist (Male Lab) plays the Male Lab pick; Ready sends the style before the confirm", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
-        DecksUI.click_icon("blue", 2, "Red")
+        DecksUI.click_icon("blue", 3, "Red")
         DecksUI.click_ready("red", "Red")
         assert.are.equal(1, #sent)
+        local ml = DeckBuild.lists_for("thundersteps").malelab[1]
         assert.are.same(
-            { style = "strategist", seeker = "thundersteps", deck = { kind = "official", name = "Official" } },
+            { style = "malelab", seeker = "thundersteps", deck = { kind = "malelab", name = ml.name } },
             sent[1]
         )
-        assert.are.equal("official", confirmed.blue.kind)
+        assert.are.equal("malelab", confirmed.blue.kind)
     end)
 
     it("E3. Malediction Stats style implies its community deck, named by its community_decks key", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
-        DecksUI.click_icon("blue", 3, "Red")
+        DecksUI.click_icon("blue", 2, "Red")
         onConfirmDecks()
         local cv = DeckBuild.lists_for("thundersteps").community[1]
         assert.are.same(
@@ -401,11 +414,14 @@ describe("S351 E: the Hard opponent's half", function()
 
     it("E4. a Seeker with no community list: the style icon is greyed and inert", function()
         DecksUI.open({ red = "thundersteps", blue = "sigrith" })
-        -- AMENDED S384: the greyed pill (was the greyed icon's "no list yet" label)
-        assert.are.equal(DecksUI.COLOR.dim, writes["engineDecksStyle_Blue_3.textColor"])
-        assert.is_false(DecksUI.click_icon("blue", 3, "Red"))
+        -- AMENDED S384: the greyed pill (was the greyed icon's "no list yet" label). AMENDED S407: the greyed icon
+        -- again
+        assert.are.equal(DecksUI.COLOR.dim, writes["engineDecksIconLabel_Blue_2.color"])
+        assert.is_false(DecksUI.click_icon("blue", 2, "Red"))
         onConfirmDecks()
-        assert.are.equal("official", sent[1].style)
+        -- AMENDED S407: a half opens on the recommended option (Sigrith: Strategist (Male Lab)); the inert click
+        -- keeps it
+        assert.are.equal("malelab", sent[1].style)
     end)
 end)
 
@@ -525,6 +541,8 @@ describe("S351 G: the enlarged card", function()
     -- AMENDED S381 (owner, 2026-12-28): on the hovered card's OWN half, beside it (was: over the other half)
     it("G1. hot seat: the shared panel, on the card's own half; leaving hides it", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
+        -- AMENDED S407: a half opens on the recommended option; the card below is the box deck's
+        DecksUI.choose("red", "official")
         _G.onDecksCardHover_Red({ color = "Red" }, nil, "engineDecksCard_Red_3")
         -- AMENDED S386 (owner, second review): a hover only lifts the card; the full-size card comes on a click
         _G.onDecksCardClick_Red({ color = "Red" }, "-1", "engineDecksCard_Red_3")
@@ -737,7 +755,7 @@ describe("S351 S: the Hard opponent's style before Start (U8, U13)", function()
         State.bot_players = { player2 = true }
         State.remote_players = { player2 = true }
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
-        DecksUI.click_icon("blue", 2, "Red")
+        DecksUI.click_icon("blue", 3, "Red")
         DecksUI.click_ready("red", "Red")
         State.set_pending_decision({
             type = "setup_ready",
@@ -760,7 +778,8 @@ describe("S351 S: the Hard opponent's style before Start (U8, U13)", function()
             return settled or "pending"
         end
         to_loading_vs_agent()
-        assert.are.same({ "strategist" }, sent)
+        -- (AMENDED S407: the second style is the Strategist (Male Lab), key "malelab")
+        assert.are.same({ "malelab" }, sent)
         assert.is_true(DecksUI.show_start())
         assert.are.equal("false", writes["engineDecksStartBtn.active"])
         assert.is_truthy(writes["engineDecksLoadHint.text"]:find("Waiting for the connector", 1, true))

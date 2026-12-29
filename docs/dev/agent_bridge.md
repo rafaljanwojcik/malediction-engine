@@ -4267,7 +4267,7 @@ Tests: `scripts/agent_bridge/tests/test_plan_wiring.py` (the hooks on recorded s
 
 ## The opponent style (S3, the Decks screen, 2026-12-27)
 
-Against Hard the Decks screen offers three styles for the agent's half. The mod tells the connector which one per
+Against Hard the Decks screen offers three styles for the agent's half (S407: Base, Strategist (Malediction Stats), Strategist (Male Lab pick)). The mod tells the connector which one per
 game; the connector no longer needs a restart with other flags to change how the agent plays.
 
 - **Route.** `POST /setup` `{game_id, style, seeker, deck: {kind, name}}` (`http_adapter.HttpAdapter._r_setup`),
@@ -4290,11 +4290,23 @@ game; the connector no longer needs a restart with other flags to change how the
     keeps a report in the game folder for an offline review and never shows it in a later game, and only
     `mine_lessons.py`, run by hand, makes a notes store. The plan's copy check reads the same tuned
     section the handbook shows.
-  - `mstats`: the `community_deck` (csd) arm: the community mode `seeker`, the tuned deck guide, no combo sheet, the
-    passages naming `threats` / `combos` dropped and both commands refused (`--lookups-seat none`: no MCP tool, `cli`
-    refuses them), and the Seeker's community list noted (`deck_list_block`, with its list advice) when `deck.kind` is
-    `community` and `community_decks.json` holds `deck.name` for that Seeker (the Decks screen sends its first list).
-  Change the table after the evaluation games; nothing else names the switches.
+    (S407: no longer offered by the mod; kept for an older mod that sends it.)
+  - `malelab` (S407, owner 2026-12-29, "Strategist (Male Lab pick)"): the `community_plan_deck` (cpd) arm: game plan,
+    lessons and lookups on, the tuned deck guide, the community mode `plan` (the community notes store
+    `notes_community.json` ships), content set `community`, and the Male Lab pick noted (`deck.kind` `malelab`,
+    `core.malelab_entry`: `malelab_decks.json` names the list and the file it is read from, community_decks.json or
+    ranked_decks.json; the handbook gets the list itself as `deck_entry`).
+  - `mstats` (S407, "Strategist (Malediction Stats)"; was the csd arm): the same switches with the content set
+    `mstats` (`core.content_path`: HANDBOOK_MSTATS.md, DECKS_MSTATS.md, COMBOS_MSTATS.json, MSTATS_PLAN.json,
+    MATCHUPS_MSTATS.json, notes_mstats.json, each falling back to its community file while missing) and the Seeker's
+    first Malediction Stats list noted (`deck.kind` `community`). An older mod's `mstats` gets this style on the list
+    it loaded. The eval arm is `mstats_plan_deck` (mpd: cpd with `--content-set mstats`; kept in the harness, not
+    run: the owner wants no comparison of the two, 2026-12-29), and
+    `test_style_setup.TestArms` checks the two Strategists' handbooks byte for byte against cpd and mpd;
+    `test_s407_styles.TestBaseFloor` that neither is barer than the Base seat for any Seeker.
+  The content set is the style's (`Core.set_style` calls `core.set_content_set`), else the host's
+  `AGENT_BRIDGE_CONTENT_SET` (`serve --content-set`). Change the table after the evaluation games; nothing else names
+  the switches.
 - **With the process flags.** No `/setup` (an older mod): the flags given at start (`--game-plan`, `--lessons`,
   `--lookups`, `--community`) decide, byte for byte as before. A `/setup` REPLACES them (and the deck note, the guide
   and the sheet; `tuned` None leaves `--released-guides` in force) for its game, whatever the flags say: `official` on

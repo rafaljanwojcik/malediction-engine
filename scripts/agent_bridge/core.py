@@ -1579,7 +1579,8 @@ def _deck_section(key: str | None, tuned: bool | None = None, community: str | b
         tuned = tuned_guides_on()
     files = [HERE / DECKS_TUNED, HERE / "DECKS.md"] if tuned else [HERE / "DECKS.md"]
     if mode == "seeker":
-        files.insert(0, DECKS_COMMUNITY_PATH)
+        # (S407: the content set's file, content_path: DECKS_MSTATS.md for the Malediction Stats set when present)
+        files.insert(0, content_path(DECKS_COMMUNITY_PATH))
     for f in files:
         if not key or not f.exists():
             continue
@@ -1618,6 +1619,56 @@ def community_mode() -> str | None:
     return v if v in COMMUNITY_MODES else None
 
 
+# S407 (owner's decision 2026-12-29; docs/decisions.md): the CONTENT SET the community advice is read from. "community"
+# (the default): the mixed community files above (Malediction Stats and Seekers of the Malediction material, tuned by
+# us; the Strategist (Male Lab) style). "mstats": Malediction Stats' own guidelines only (the Strategist (Malediction
+# Stats) style), read from the *_MSTATS.* files, each falling back to its community file while it is missing. A game's
+# style sets it (Core.set_style: STYLES "content"); else the host's AGENT_BRIDGE_CONTENT_SET (`serve --content-set`;
+# the eval arm mstats_plan_deck). Every reader resolves its file through content_path.
+CONTENT_SETS = ("community", "mstats")
+CONTENT_SET_ENV = "AGENT_BRIDGE_CONTENT_SET"
+# a community file's name -> its Malediction Stats set's file (same folder, same shape)
+CONTENT_SET_FILES = {
+    "HANDBOOK_COMMUNITY.md": "HANDBOOK_MSTATS.md",
+    "DECKS_COMMUNITY.md": "DECKS_MSTATS.md",
+    "MATCHUPS_COMMUNITY.json": "MATCHUPS_MSTATS.json",
+    "COMBOS_COMMUNITY.json": "COMBOS_MSTATS.json",
+    "notes_community.json": "notes_mstats.json",
+    "COMMUNITY_PLAN.json": "MSTATS_PLAN.json",
+}
+# the content set a game's opponent style asked for (set_content_set); None: the host's (content_set)
+_CONTENT_SET: str | None = None
+
+
+def content_set() -> str:
+    """The content set in force: the game's style's (set_content_set), else the host's AGENT_BRIDGE_CONTENT_SET,
+    else "community"; read at each call."""
+    if _CONTENT_SET in CONTENT_SETS:
+        return _CONTENT_SET
+    v = os.environ.get(CONTENT_SET_ENV, "").strip().lower()
+    return v if v in CONTENT_SETS else "community"
+
+
+def set_content_set(cset: str | None) -> None:
+    """S407: a game's style's content set (Core.set_style); None or an unknown word: the host's again."""
+    global _CONTENT_SET
+    _CONTENT_SET = cset if cset in CONTENT_SETS else None
+
+
+def content_path(community_file, cset: str | None = None) -> Path:
+    """S407: THE one place a community content file's name is resolved: `community_file` (the community set's Path,
+    e.g. DECKS_COMMUNITY_PATH) as it is for the "community" set; for "mstats" its Malediction Stats file beside it
+    (CONTENT_SET_FILES) when that file exists, else `community_file` (a missing file falls back, file by file).
+    `cset` None: the set in force (content_set)."""
+    p = Path(community_file)
+    cs = cset if cset in CONTENT_SETS else content_set()
+    if cs == "mstats":
+        alt = CONTENT_SET_FILES.get(p.name)
+        if alt and (p.parent / alt).is_file():
+            return p.parent / alt
+    return p
+
+
 def _community_of(community: str | bool | None) -> str | None:
     """A seat's community mode: its own switch ("general" / "seeker" / "plan"; anything else is off), or with None the
     host's (community_mode: never "plan")."""
@@ -1631,7 +1682,7 @@ def community_parts(sources: bool = False) -> tuple[str, list]:
     """HANDBOOK_COMMUNITY.md read: (the block added to the handbook, [(old, new)] the HANDBOOK.md passages it swaps;
     with `sources`, [(source, old, new)])); ("", []) without the file. The setup block's marker lines are not shown."""
     try:
-        text = HANDBOOK_COMMUNITY_PATH.read_text(encoding="utf-8")
+        text = content_path(HANDBOOK_COMMUNITY_PATH).read_text(encoding="utf-8")
     except OSError:
         return "", []
     m = _BLOCK_RX.search(text)
@@ -1659,8 +1710,9 @@ def community_plan_parts() -> tuple[str, list]:
     COMMUNITY_PLAN.json's `plan_swaps` names the OLD passage). ("", []) without the files."""
     cc = _community_content_module()
     try:
-        text = HANDBOOK_COMMUNITY_PATH.read_text(encoding="utf-8")
-        new_of = dict(cc.plan_swaps()) if cc is not None else {}
+        text = content_path(HANDBOOK_COMMUNITY_PATH).read_text(encoding="utf-8")
+        plan = community_data("plan")
+        new_of = dict(cc.plan_swaps(plan if plan is not None else {})) if cc is not None else {}
     except (OSError, ValueError):
         return "", []
     _block, swaps = community_parts()
@@ -1679,16 +1731,26 @@ _COMMUNITY_DATA: dict = {}
 
 
 def community_data(name: str):
-    """Step 12, the `plan` mode's content as loaded (read once): "plan" (COMMUNITY_PLAN.json), "combos"
-    (COMBOS_COMMUNITY.json), "matchups" (MATCHUPS_COMMUNITY.json); None when it cannot be read."""
-    if name not in _COMMUNITY_DATA:
-        cc = _community_content_module()
-        load = {"plan": "load_plan", "combos": "load_combos", "matchups": "load_matchups"}[name]
+    """Step 12, the `plan` mode's content as loaded (read once per file): "plan" (COMMUNITY_PLAN.json), "combos"
+    (COMBOS_COMMUNITY.json), "matchups" (MATCHUPS_COMMUNITY.json); None when it cannot be read. S407: each read from
+    the content set's file (content_path: the Malediction Stats set's MSTATS_PLAN.json, COMBOS_MSTATS.json,
+    MATCHUPS_MSTATS.json where they exist)."""
+    cc = _community_content_module()
+    if cc is None:
+        return None
+    load, const = {
+        "plan": ("load_plan", "PLAN_FILE"),
+        "combos": ("load_combos", "COMBOS_FILE"),
+        "matchups": ("load_matchups", "MATCHUPS_FILE"),
+    }[name]
+    path = content_path(getattr(cc, const))
+    key = (name, str(path))
+    if key not in _COMMUNITY_DATA:
         try:
-            _COMMUNITY_DATA[name] = getattr(cc, load)() if cc is not None else None
+            _COMMUNITY_DATA[key] = getattr(cc, load)(path)
         except (OSError, ValueError):
-            _COMMUNITY_DATA[name] = None
-    return _COMMUNITY_DATA[name]
+            _COMMUNITY_DATA[key] = None
+    return _COMMUNITY_DATA[key]
 
 
 # Step 12, fix round 3 (R2, decision 10): the four files the `plan` mode reads (the treatment of the cpr arm). Their
@@ -1700,8 +1762,9 @@ _COMMUNITY_SHA: dict = {}
 
 
 def community_file_paths() -> dict:
-    """{file name: the path the `plan` mode reads it from} (COMMUNITY_FILES)."""
-    out = {n: HERE / n for n in COMMUNITY_FILES}
+    """{file name: the path the `plan` mode reads it from} (COMMUNITY_FILES; S407: the content set's file,
+    content_path, under the community file's name)."""
+    out = {n: content_path(HERE / n) for n in COMMUNITY_FILES}
     nv = _notes_module()
     if nv is not None and hasattr(nv, "community_path"):
         out["notes_community.json"] = Path(nv.community_path())
@@ -1711,7 +1774,8 @@ def community_file_paths() -> dict:
 def community_files_sha(fresh: bool = False) -> dict:
     """{file name: sha256 of its bytes, None when it cannot be read} for COMMUNITY_FILES; read once per process (as the
     content is) unless `fresh` (the eval design reads the files as they are now)."""
-    if fresh or not _COMMUNITY_SHA:
+    cs = content_set()
+    if fresh or not _COMMUNITY_SHA.get(cs):
         got = {}
         for n, p in community_file_paths().items():
             try:
@@ -1720,8 +1784,9 @@ def community_files_sha(fresh: bool = False) -> dict:
                 got[n] = None
         if fresh:
             return got
-        _COMMUNITY_SHA.update(got)
-    return dict(_COMMUNITY_SHA)
+        # (S407: per content set, as the files read are the set's)
+        _COMMUNITY_SHA[cs] = got
+    return dict(_COMMUNITY_SHA[cs])
 
 
 def community_problem() -> str | None:
@@ -1793,6 +1858,57 @@ def community_deck_entry(key: str | None, name: str | None) -> dict | None:
     return e if isinstance(e, dict) and isinstance(e.get("cards"), dict) else None
 
 
+# S407 (owner's decision 2026-12-29): the Male Lab pick per Seeker, THE one table both sides read
+# (scripts/gen_deck_lists.py writes it into lua/data/deck_lists.lua `malelab`; the Strategist (Male Lab) style notes
+# it here): {"<seeker>": {"source": "mstats" | "ranked", "list": "<key in that file>", "why"}}
+MALELAB_DECKS_PATH = HERE / "malelab_decks.json"
+RANKED_DECKS_PATH = HERE / "ranked_decks.json"
+
+
+def malelab_pick(key: str | None) -> dict | None:
+    """malelab_decks.json's row of a Seeker ({"source", "list", "why"}), or None."""
+    try:
+        data = json.loads(MALELAB_DECKS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    e = data.get(str(key or "")) if isinstance(data, dict) else None
+    return e if isinstance(e, dict) and e.get("source") in ("mstats", "ranked") and e.get("list") else None
+
+
+def _list_in(path: Path, key: str, name: str) -> dict | None:
+    """A list {"cards", "source"} of a Seeker in a file of the shape of community_decks.json, or None."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    e = (data.get(str(key)) or {}).get(str(name)) if isinstance(data, dict) else None
+    return e if isinstance(e, dict) and isinstance(e.get("cards"), dict) and e["cards"] else None
+
+
+def malelab_entry(key: str | None, name: str | None = None) -> dict | None:
+    """S407: the Male Lab list of a Seeker as {"name", "cards", "source", "from"}: its pick (malelab_pick) read from
+    the file the pick names (mstats: community_decks.json; ranked: ranked_decks.json). `name` (the list the mod says it
+    loaded) other than the pick: that list, looked up in community_decks.json, then ranked_decks.json (a mod whose data
+    is older or newer than this connector's still gets the deck it plays noted). None: no such list."""
+    if not key:
+        return None
+    pick = malelab_pick(key)
+    files = {"mstats": COMMUNITY_DECKS_PATH, "ranked": RANKED_DECKS_PATH}
+    if pick and (not name or name == pick["list"]):
+        e = _list_in(files[pick["source"]], key, pick["list"])
+        if e:
+            return {"name": pick["list"], "cards": dict(e["cards"]), "source": str(e.get("source") or ""),
+                    "from": pick["source"]}  # fmt: skip
+        return None
+    if not name:
+        return None
+    for src in ("mstats", "ranked"):
+        e = _list_in(files[src], key, name)
+        if e:
+            return {"name": name, "cards": dict(e["cards"]), "source": str(e.get("source") or ""), "from": src}
+    return None
+
+
 def _deck_entry_of(key: str | None, name: str | None, entry: dict | None = None) -> dict | None:
     """S395: the list a seat plays as {"cards", "source"}: `entry` (the resolved list, two_seats.seat_decks', read
     from the seat's deck file) when it holds cards, else community_decks.json's entry by name (community_deck_entry)."""
@@ -1804,7 +1920,7 @@ def _deck_entry_of(key: str | None, name: str | None, entry: dict | None = None)
 def _list_advice(key: str, cards: dict) -> list:
     """The "### <key>" block of DECKS_COMMUNITY.md's list advice: its lines whose cards the list holds, untagged."""
     try:
-        text = DECKS_COMMUNITY_PATH.read_text(encoding="utf-8")
+        text = content_path(DECKS_COMMUNITY_PATH).read_text(encoding="utf-8")
     except OSError:
         return []
     sec = next((p for p in re.split(r"(?m)^(?=## )", text) if p.split("\n", 1)[0].strip() == LIST_ADVICE_HEAD), "")
@@ -2292,10 +2408,18 @@ def plan_help(plan: bool | None = None, lessons: bool | None = None) -> str:
 #   --lookups-seat X --guide-seat both (the tuned guide). The arm also passed --notes-file (the frozen notes store):
 #   the notes are shown only when the process has one (AGENT_BRIDGE_NOTES_FILE); none ships with the connector
 #   (scripts/build_mcpb.py), so a player's connector shows no notes (style_label says so).
-# - mstats: the community_deck arm (csd): --lookups-seat none (no combo sheet, the passages naming `threats` /
-#   `combos` dropped, both commands refused), --guide-seat both, --community-mode seeker and the Seeker's community
-#   list with its list advice (the deck note: its name in the /setup's deck, community_decks.json).
-# Keys: "community" None (off) or a community mode; "deck" True notes the community list the mod built; "tuned" the
+#   (S407: kept for an older mod that still sends it; the new mod does not offer it.)
+# - malelab (S407, owner's decision 2026-12-29: "Strategist (Male Lab)"): the community_plan_deck arm (cpd, measured
+#   2026-12-29): --game-plan-seat X --lessons-seat X --lookups-seat X --guide-seat both --community-seat X
+#   --community-mode plan (the community content inside the plan, the lookups and the notes: the community notes
+#   store notes_community.json ships), playing the Male Lab pick (malelab_decks.json; the deck note: the /setup's
+#   deck {"kind": "malelab", "name"}, malelab_entry). Content set "community".
+# - mstats (S407: "Strategist (Malediction Stats)"; was the csd arm, the community deck with the seeker mode and no
+#   plan): the same switches as malelab, the Seeker's first Malediction Stats list (the /setup's deck
+#   {"kind": "community", "name"}) and the content set "mstats" (only Malediction Stats' guidelines: the *_MSTATS.*
+#   files, content_path). An older mod sending "mstats" with its community deck gets this style, on the same list.
+# Keys: "community" None (off) or a community mode; "deck" True notes the community list the mod built ("deck_kinds":
+# the /setup deck kinds it notes; S407); "content" the content set (S407; None: the host's); "tuned" the
 # deck guide (True: DECKS_TUNED.md where it has a section; None: the host's switch); "sheet" False: no combo sheet
 # and the `threats` / `combos` commands refused (a two-seat seat's --lookups-seat none); "drop_lookups" True drops
 # the handbook passages that name those commands.
@@ -2325,24 +2449,44 @@ STYLES = {
         "sheet": True,
         "drop_lookups": False,
     },
-    "mstats": {
-        "plan": False,
-        "lessons": False,
-        "lookups": False,
-        "community": "seeker",
+    "malelab": {
+        "plan": True,
+        "lessons": True,
+        "lookups": True,
+        "community": "plan",
         "deck": True,
+        "deck_kinds": ("malelab", "community", "ranked"),
+        "content": "community",
         "tuned": True,
-        "sheet": False,
-        "drop_lookups": True,
+        "sheet": True,
+        "drop_lookups": False,
+    },
+    "mstats": {
+        "plan": True,
+        "lessons": True,
+        "lookups": True,
+        "community": "plan",
+        "deck": True,
+        "deck_kinds": ("community",),
+        "content": "mstats",
+        "tuned": True,
+        "sheet": True,
+        "drop_lookups": False,
     },
 }
 # an unknown style plays this one (the /setup is refused with a 400 that says so; the game goes on)
 DEFAULT_STYLE = "official"
 # the words the agent's notice uses for each style (style_label: the Strategist's names the notes only when there are)
 STYLE_LABELS = {
-    "official": "Official (the box deck, playing from the board)",
-    "strategist": "Strategist (game plan and lookups)",
-    "mstats": "Malediction Stats powered (a community deck and community advice)",
+    "official": "Base (AI connector engine: plays the box deck from the board, with our standard instructions)",
+    "strategist": "Strategist (the box deck; game plan and lookups)",
+    # (owner, 2026-12-29: the engine is the mod's AI connector, the deck and advice are named after it; the mod's
+    # lua/decks_ui.lua popups say the same)
+    "malelab": "Strategist, Male Lab pick (AI connector engine: game plan, lookups and notes; deck and advice: Male "
+    "Lab's pick, started from a Malediction Stats or top-ranked malediction.gg list and community notes, tuned on AI vs "
+    "AI games)",
+    "mstats": "Strategist, Malediction Stats (AI connector engine: game plan, lookups and notes; deck and advice: "
+    "Malediction Stats' list and guidelines)",
 }
 
 
@@ -2382,10 +2526,12 @@ def host_switches() -> dict:
 
 
 def resolve_style(style, seeker=None, deck=None) -> tuple[str, dict, bool]:
-    """A /setup's style: (the style played, its switches {plan, lessons, lookups, community, deck}, known). An unknown
-    style (or not a string) plays DEFAULT_STYLE (known False). "deck" is the community list noted (core's deck_switch
-    shape {"seeker", "name", "cards", "source"}) when the style notes one, `deck` is {"kind": "community", "name"} and
-    community_decks.json holds that name for `seeker`; else None."""
+    """A /setup's style: (the style played, its switches {plan, lessons, lookups, community, deck, content}, known).
+    An unknown style (or not a string) plays DEFAULT_STYLE (known False). "deck" is the list noted (core's deck_switch
+    shape {"seeker", "name", "cards", "source"}) when the style notes one and `deck` is {"kind", "name"} of a kind the
+    style notes (STYLES "deck_kinds"): "community" a list community_decks.json holds for `seeker`; S407: "malelab" (or
+    "ranked") the Male Lab list malelab_entry finds by that name; else None. "content" the style's content set (None:
+    the host's)."""
     name = style.strip().lower() if isinstance(style, str) else ""
     known = name in STYLES
     if not known:
@@ -2400,13 +2546,22 @@ def resolve_style(style, seeker=None, deck=None) -> tuple[str, dict, bool]:
         "tuned": None if row.get("tuned") is None else bool(row.get("tuned")),
         "sheet": row.get("sheet") is not False,
         "drop_lookups": bool(row.get("drop_lookups")),
+        "content": row.get("content") if row.get("content") in CONTENT_SETS else None,
     }
-    if row.get("deck") and isinstance(seeker, str) and isinstance(deck, dict) and deck.get("kind") == "community":
+    kinds = tuple(row.get("deck_kinds") or ("community",))
+    kind = deck.get("kind") if isinstance(deck, dict) else None
+    if row.get("deck") and isinstance(seeker, str) and kind in kinds:
         key = seeker_key(seeker) or _seeker_norm(seeker)
         dname = deck.get("name")
-        e = community_deck_entry(key, dname) if key and isinstance(dname, str) and dname else None
-        if e:
-            sw["deck"] = {"seeker": key, "name": dname, "cards": dict(e["cards"]), "source": str(e.get("source") or "")}
+        if key and isinstance(dname, str) and dname:
+            e = community_deck_entry(key, dname) if kind == "community" else malelab_entry(key, dname)
+            if e:
+                sw["deck"] = {
+                    "seeker": key,
+                    "name": dname,
+                    "cards": dict(e["cards"]),
+                    "source": str(e.get("source") or ""),
+                }
     return name, sw, known
 
 
@@ -2423,6 +2578,12 @@ def style_handbook_kw(sw: dict) -> dict:
         "community": sw.get("community") or "off",
         **({"tuned": bool(sw["tuned"])} if sw.get("tuned") is not None else {}),
         **({"deck_list": str(dk["name"])} if isinstance(dk, dict) and dk.get("name") else {}),
+        # S407: the list itself (a Male Lab list may come from ranked_decks.json, which a name alone does not reach)
+        **(
+            {"deck_entry": {"cards": dict(dk["cards"]), "source": dk.get("source")}}
+            if isinstance(dk, dict) and dk.get("name") and isinstance(dk.get("cards"), dict) and dk["cards"]
+            else {}
+        ),
     }
 
 
@@ -4896,6 +5057,8 @@ class Core:
         the combo sheet is the style's "sheet" (mstats: none, as the csd arm's --lookups-seat none). A plan already
         kept (the same game re-paired) is kept while the plan stays on; the plan off drops it."""
         self.style = dict(sw) if isinstance(sw, dict) else None
+        # S407: the style's content set (the files its community advice is read from); None: the host's again
+        set_content_set(self.style.get("content") if self.style is not None else None)
         h = self.style if self.style is not None else host_switches()
         self.plan_switch = bool(h.get("plan"))
         self.lessons_switch = bool(h.get("lessons"))

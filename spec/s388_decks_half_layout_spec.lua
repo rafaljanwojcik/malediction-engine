@@ -86,25 +86,18 @@ describe("S388 L: a Decks half's layout", function()
         assert.are.same({ D.WALL_X, D.WALL_Y, w }, { cover.x, cover.y, cover.w })
     end)
 
-    it(
-        "L4. the style pills: taller, larger text, level with the icon ring; the description where the labels are",
-        function()
-            local ring = box(tag_of(xml, "Panel", "engineDecksIconRing_Red_1"))
-            local label = box(tag_of(xml, "Text", "engineDecksIconLabel_Red_1"))
-            local ptag = tag_of(xml, "Button", "engineDecksStyle_Red_1")
-            local pill = box(ptag)
-            assert.is_true(pill.h >= 50)
-            assert.is_true(tonumber(attr(ptag, "fontSize")) >= 18)
-            assert.is_true(math.abs((pill.y + pill.h / 2) - (ring.y + ring.h / 2)) <= 1)
-            local dtag = tag_of(xml, "Text", "engineDecksStyleDesc_Red")
-            assert.are.equal(label.y, box(dtag).y)
-            assert.is_true(tonumber(attr(dtag, "fontSize")) >= 14)
-            assert.is_true(box(dtag).y + box(dtag).h <= box(tag_of(xml, "Panel", "engineDecksCustom_Red")).y)
-        end
-    )
+    -- AMENDED S407 (owner, 2026-12-29): no pills any more (the styles are icons, spec/s407_male_lab_spec.lua H2);
+    -- round 5: under the label row the badge row, above the count line
+    it("L4. the badge row: under the labels, above the count line", function()
+        local label = box(tag_of(xml, "Text", "engineDecksIconLabel_Red_1"))
+        local row = box(tag_of(xml, "Panel", "engineDecksBadges_Red"))
+        assert.is_nil(tag_of(xml, "Button", "engineDecksStyle_Red_1"))
+        assert.is_true(row.y >= label.y + label.h)
+        assert.is_true(row.y + row.h <= box(tag_of(xml, "Text", "engineDecksCount_Red")).y)
+    end)
 
     it("L5. both halves are laid out alike", function()
-        local ids = { "IconRing_%s_2", "IconLabel_%s_3", "RowHead_%s", "Style_%s_2", "Count_%s", "Card_%s_32" }
+        local ids = { "IconRing_%s_2", "IconLabel_%s_3", "RowHead_%s", "Badges_%s", "Count_%s", "Card_%s_32" }
         for _, id in ipairs(ids) do
             local r = xml:match('<%a+ id="engineDecks' .. id:format("Red") .. '"[^>]*>')
             local b = xml:match('<%a+ id="engineDecks' .. id:format("Blue") .. '"[^>]*>')

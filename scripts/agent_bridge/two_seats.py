@@ -328,8 +328,11 @@ def arm_of(sw: dict | None) -> str | None:
     cm = sw.get("community")
     if cm == "plan":
         # Step 12: the community content inside the plan, the lookups and the notes (eval_pairs community_plan);
-        # S395: with a deck list as well, "community_plan_deck"
-        return "community_plan_deck" if sw.get("deck") else "community_plan"
+        # S395: with a deck list as well, "community_plan_deck"; S407: that with the Malediction Stats content set
+        # (`serve --content-set mstats`), "mstats_plan_deck"
+        if sw.get("deck"):
+            return "mstats_plan_deck" if sw.get("content_set") == "mstats" else "community_plan_deck"
+        return "community_plan"
     if cm in COMMUNITY_MODES and not gp and not lk:
         # the community arms: the tuned arm's seat with the community mode ("community_general", "community_seeker");
         # S302: with a community deck list as well, "community_deck"
@@ -391,6 +394,12 @@ def apply_seat_switches(game: TwoSeatGame, sessions: dict, switches: dict) -> No
     decks = seat_decks(switches, game.seekers()) if any((switches.get(s) or {}).get("deck") for s in SEATS) else {}
     if decks:
         game.set_decks(decks)
+    if C.content_set() == "mstats":
+        # S407: a `plan` community seat reads the Malediction Stats content set (the host's --content-set): recorded
+        # beside its switches (and so in its arm); a host on the default set records nothing new
+        for s in SEATS:
+            if (switches.get(s) or {}).get("community") == "plan":
+                switches[s] = {**switches[s], "content_set": "mstats"}
     # S298: the record says each seat's measurement arm (arm_of) beside its switches
     game.seat_switches = {s: {**switches[s], "arm": arm_of(switches[s])} for s in SEATS}
     for s, d in decks.items():

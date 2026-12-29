@@ -49,7 +49,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from core import Orders  # noqa: E402
+from core import CONTENT_SETS, Orders  # noqa: E402
 from http_adapter import HANDLER_TIMEOUT_S, ExclusiveHTTPServer, local_host  # noqa: E402
 from session import (  # noqa: E402
     CLIENT_TIMEOUT_S,
@@ -302,6 +302,9 @@ def serve(args) -> int:
         # the community mode ON for this host (core.community_mode; off by default): every seat without its own
         # --community-seat switch reads the community advice
         os.environ["AGENT_BRIDGE_COMMUNITY"] = str(args.community)
+    if getattr(args, "content_set", None):
+        # S407: the content set the community advice is read from (core.content_set), before any seat reads it
+        os.environ["AGENT_BRIDGE_CONTENT_SET"] = str(args.content_set)
     two = args.two_seats or args.me == "both"
     try:
         # a two-agent host's per-seat switches (docs/dev/agent_game_plan.md, "Per-seat switches"); None: host-wide
@@ -669,6 +672,11 @@ def main(argv=None) -> int:
     s.add_argument("--community", default=None, choices=COMMUNITY_MODES, help=argparse.SUPPRESS)
     s.add_argument("--community-seat", default=None, choices=SEAT_CHOICES, help=argparse.SUPPRESS)
     s.add_argument("--community-mode", default=None, choices=SEAT_COMMUNITY_MODES, help=argparse.SUPPRESS)
+    # S407: the content set the community advice is read from (core.content_set; the same as
+    # AGENT_BRIDGE_CONTENT_SET): community (default; the mixed community files) or mstats (Malediction Stats' own
+    # guidelines, the *_MSTATS.* files, each falling back to its community file while missing). The eval arm
+    # mstats_plan_deck. Not in the help text.
+    s.add_argument("--content-set", default=None, choices=CONTENT_SETS, help=argparse.SUPPRESS)
     # S302 (community content step 3): the seat that plays a community deck list (scripts/agent_bridge/
     # community_decks.json) instead of its Seeker's box deck (p1, p2, both or none), and the list (NAME for every such
     # seat, or p1=NAME,p2=NAME; default each Seeker's first). Not in the help text.

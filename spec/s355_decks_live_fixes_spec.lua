@@ -127,10 +127,11 @@ describe("S355 B: every icon label fits its box", function()
         end
     end)
 
-    it("B3. the labels' wording is unchanged", function()
-        assert.are.equal("plans ahead, uses lookups", DecksUI.ICONS.style_strategist.line2)
+    -- AMENDED S407 (owner, 2026-12-29): the styles are Base, Strategist (Male Lab), Strategist (Malediction Stats)
+    it("B3. the labels' wording", function()
         assert.are.equal("plays from the board", DecksUI.ICONS.style_official.line2)
-        assert.are.equal("their deck and strategy", DecksUI.ICONS.style_mstats.line2)
+        assert.are.equal("Male Lab pick", DecksUI.ICONS.style_malelab.line2)
+        assert.are.equal("Malediction Stats", DecksUI.ICONS.style_mstats.line2)
     end)
 end)
 
