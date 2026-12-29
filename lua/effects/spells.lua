@@ -7298,6 +7298,18 @@ _resolvers["shatter"] = function(_def, targets, player_key, resolver_done)
             -- only the PHYSICAL half below is gated, where a wrong move would
             -- fling a real card off a real table.
             table.insert(State.players[owner].discard, item_name)
+            -- S405 (item H, planeval17 g18): the destroyed item is named (a declared target, public); before, no
+            -- line said which item went.
+            if came_off and printToAll then
+                printToAll(
+                    "Shatter destroys "
+                        .. tostring(item_name)
+                        .. " ("
+                        .. tostring(victim.card_name or target_id)
+                        .. "'s item); it goes to its owner's discard pile.",
+                    { r = 0.8, g = 0.8, b = 0.8 }
+                )
+            end
 
             -- 🔴 S28 B2 — the unfiled bug. Until now this resolver moved NO
             -- card at all: the item left the engine and its physical card

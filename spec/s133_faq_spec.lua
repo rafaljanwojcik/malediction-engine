@@ -274,9 +274,13 @@ describe("S133 LW -- IHRENIV: Last Wail may use an ability that costs AP", funct
             assert.is_nil(APSkills.grant_refusal(def, 2, { last_wail = true }), name .. ": allowed in a Last Wail")
         end
         -- Not built (no picker in the granted loop; a Battle Cry grant would be lost):
-        for _, name in ipairs({ "Battle Cry", "Teleport", "Spell Recall" }) do
+        for _, name in ipairs({ "Battle Cry", "Spell Recall" }) do
             assert.is_string(APSkills.grant_refusal(APSkills.DEFINITIONS[name], 2, { last_wail = true }), name)
         end
+        -- S405 (the pin was wrong by this FAQ answer): Teleport runs its own position picker in a Last Wail grant;
+        -- an ordinary grant still refuses it.
+        assert.is_nil(APSkills.grant_refusal(APSkills.DEFINITIONS["Teleport"], 2, { last_wail = true }))
+        assert.is_string(APSkills.grant_refusal(APSkills.DEFINITIONS["Teleport"], 2))
     end)
 
     it("LW2. a defeated Spirit with a Sacred Prayerbook Prays through its Last Wail", function()

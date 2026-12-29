@@ -2848,6 +2848,11 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
   (this is also how a Seeker with no box tile, such as Kar-Mamok, is played); picking Official or Malediction Stats
   afterwards brings the picked Seeker back. A custom deck's wall is visible only to its owner online; box and
   community lists are public.
+- **The Strategist stays the choice for community decks, for every Seeker (owner, 2026-12-29).** In the three
+  24-game arms (`docs/dev/community_content_test_plan.md`) the Strategist with the Malediction Stats list had the
+  highest margin (+17.25, 17 of 24) against the list alone (+9.00, 16 of 24) and the top-ranked list alone (+8.46,
+  16 of 24); the intervals overlap. Nar'Tak is no exception although her results are the weakest (even with a
+  community list, 4 of 18 on the box deck): she keeps the Strategist like the others, and it is tuned later.
 - **The Deck Workshop** (the code's "Deck Analyser"; renamed for players 2026-12-28): a main menu card, then the
   connector pairing, then one screen in three columns: your deck | analysis | counter deck. For solo play against
   the bot or the agent, not online. Updated 2026-12-29 (S395) to what the screen does now:

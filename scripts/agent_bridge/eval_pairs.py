@@ -32,7 +32,7 @@ The agreed measurement (docs/dev/game_metrics.md, "The paired design"):
 
     python scripts/agent_bridge/eval_pairs.py design auric:vorendal=8 londriel:morrida=7 ... --token-dir T
         --workdir-base W --notes-file N [--arm plan|notes] [--against control|notes] [--seeds 9] [--manifest M.json]
-        [--brief-dir D [--repo R]] [--used-seeds FILE ...] [--seed 4001] [--port-base 9900]
+        [--brief-dir D [--repo R]] [--used-seeds FILE ...] [--seed 4001] [--port-base 9900] [--pilot-model NAME]
     python scripts/agent_bridge/eval_pairs.py analyze mined.json [--manifest M.json ...] [--json]
     python scripts/agent_bridge/eval_pairs.py stop mined.json [--manifest M.json ...] [--outcome mean_lead_r2_on]
 
@@ -65,6 +65,13 @@ stage's rule), per arm pairing: no verdict under 20 complete seed pairs; the loo
 interval stops when it is clear or when the treated seat's mean is not above zero (futility); the final look at 80
 games (40 pairs) on a 95% one. The 24-game mechanism check has no stop rule. Both read mine_games.py's `--json`
 output.
+
+S406: a manifest `design` writes starts with a `run` block: `created` (UTC), `code` (git commit and dirty, and
+`tree_hash`: one sha256 over the code files, TREE_GLOBS, CRLF read as LF), `content` (the sha256 of each file a seat
+can be given, CONTENT_FILES, and the run's frozen notes store and deck file), `pilot_model` (`--pilot-model`) and the
+games' options keys; each game carries `options` and `options_key` (option_switches: the switches that define its arm,
+the same for both games of a seed pair). eval_index.py indexes every run's games by them; a manifest without the
+block is read as before.
 
 No `--seat-timeout` is emitted: with one, a pilot's thinking time between calls counts against it, and planning
 takes about 25 seconds.
@@ -776,6 +783,9 @@ def manifest(rows: list, lessons_dir: str, brief_dir: str | None = None, **kw) -
             # its file, its sha256 (deck_sha) and whether its advice is shown; the handbooks checked against it
             g["decks"] = seat_deck_lists(g)
             check_deck_handbooks(g)
+        # S406: the options key that groups the games of one arm across runs (option_switches)
+        g["options"] = options_text(arm, against, args, plan_seat)
+        g["options_key"] = options_key(arm, against, args, plan_seat)
         games.append(g)
     return {
         "design": {
@@ -807,6 +817,202 @@ def manifest(rows: list, lessons_dir: str, brief_dir: str | None = None, **kw) -
         },
         "pairings": pairing_lines(rows),
         "games": games,
+    }
+
+
+# --- S406: the run's version: which code and content played it, and each game's options key --------------------------
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# the files whose contents are the code a run played (tree_hash): (folder, glob) under the repo root; CRLF read as LF
+TREE_GLOBS = (
+    ("lua", "**/*.lua"),
+    ("scripts/agent_bridge", "*.py"),
+    ("scripts/agent_bridge", "*.lua"),  # bridge.lua and the hosts beside it
+    ("scripts/agent_bridge", "*.md"),
+    ("scripts/agent_bridge", "*.json"),
+    ("scripts/bot_match", "**/*"),
+)
+# the files a seat can be given as text (handbooks, deck guides, deck lists, sheets, community content, the rules)
+CONTENT_FILES = (
+    "scripts/agent_bridge/HANDBOOK.md",
+    "scripts/agent_bridge/HANDBOOK_COMMUNITY.md",
+    "scripts/agent_bridge/DECKS.md",
+    "scripts/agent_bridge/DECKS_TUNED.md",
+    "scripts/agent_bridge/DECKS_COMMUNITY.md",
+    "scripts/agent_bridge/community_decks.json",
+    "scripts/agent_bridge/ranked_decks.json",
+    "scripts/agent_bridge/COMBOS.json",
+    "scripts/agent_bridge/COMBOS_COMMUNITY.json",
+    "scripts/agent_bridge/COMMUNITY_PLAN.json",
+    "scripts/agent_bridge/MATCHUPS_COMMUNITY.json",
+    "scripts/agent_bridge/notes_community.json",
+    "scripts/agent_bridge/STRATEGY.json",
+    "scripts/agent_bridge/COUNTER_RULES.json",
+    "docs/reference/game_rules.md",
+)
+# the options key: switches that say nothing about the arm (the game's own port, files, seed and Seekers) are left
+# out; switches naming a file or a Seeker's list count by presence only; the per-seat switches name the treated seat
+# and the other seat, so the two games of a seed pair (the plan on player1, then player2) share one key
+OPTION_DROP = ("--port", "--token-file", "--workdir", "--seed", "--p1-seeker", "--p2-seeker", "--pilot1", "--pilot2")
+OPTION_DROP += ("--mod-port", "--my-seeker", "--bot-seeker")
+OPTION_PRESENCE = ("--notes-file", "--lessons-file", "--deck-list")
+OPTION_SEAT = (
+    "--game-plan-seat",
+    "--lessons-seat",
+    "--lookups-seat",
+    "--guide-seat",
+    "--community-seat",
+    "--deck-seat",
+)
+
+
+def normalised_bytes(path) -> bytes:
+    """A file's bytes with CRLF read as LF (a checkout's line endings do not change a hash)."""
+    return Path(path).read_bytes().replace(b"\r\n", b"\n")
+
+
+def tree_files(root) -> list:
+    """The repo-relative POSIX paths of the code files (TREE_GLOBS) under `root`, sorted; no caches."""
+    root = Path(root)
+    out = set()
+    for folder, pat in TREE_GLOBS:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for p in base.glob(pat):
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":
+                out.add(p.relative_to(root).as_posix())
+    return sorted(out)
+
+
+def tree_hash(root) -> dict | None:
+    """{"sha256", "files"}: one sha256 over the sorted relative paths and the CRLF-normalised contents of the code
+    files under `root` (TREE_GLOBS); None when `root` has none of them."""
+    import hashlib
+
+    files = tree_files(root)
+    if not files:
+        return None
+    h = hashlib.sha256()
+    for rel in files:
+        h.update(rel.encode("utf-8") + b"\0")
+        h.update(hashlib.sha256(normalised_bytes(Path(root) / rel)).hexdigest().encode("ascii") + b"\n")
+    return {"sha256": h.hexdigest(), "files": len(files)}
+
+
+def content_hashes(root) -> dict:
+    """{repo-relative path: sha256 of the CRLF-normalised file, None when absent} of CONTENT_FILES under `root`."""
+    import hashlib
+
+    out = {}
+    for rel in CONTENT_FILES:
+        p = Path(root) / rel
+        out[rel] = hashlib.sha256(normalised_bytes(p)).hexdigest() if p.is_file() else None
+    return out
+
+
+def git_facts(root) -> tuple:
+    """(commit, dirty) of the checkout at `root` (`git rev-parse HEAD`, `git status --porcelain`); None for what git
+    cannot say (no git, not a checkout)."""
+    import subprocess
+
+    def run(*cmd):
+        try:
+            r = subprocess.run(["git", "-C", str(root), *cmd], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r.stdout if r.returncode == 0 else None
+
+    head = run("rev-parse", "HEAD")
+    status = run("status", "--porcelain")
+    return (head.strip() or None) if head else None, None if status is None else bool(status.strip())
+
+
+def _seat_word(value: str, treated: str | None) -> str:
+    """A per-seat switch's value seen from the treated seat: "treated", "other", or as it is (both, none)."""
+    if value in ("p1", "p2", "player1", "player2") and treated in ("p1", "p2"):
+        return "treated" if value[-1] == treated[-1] else "other"
+    return value
+
+
+def option_switches(args, plan_seat: str | None = None) -> list:
+    """The sorted switches of a game's `cli.py` arguments that define its arm: OPTION_DROP left out, OPTION_PRESENCE
+    and any value that looks like a path as "yes", --deck-file as its file stem (the frozen copy's hash suffix off),
+    the per-seat switches (OPTION_SEAT) as treated / other / both / none. `plan_seat` the treated seat (p1, p2,
+    player1 or player2)."""
+    treated = None if plan_seat is None else ("p1" if str(plan_seat)[-1] == "1" else "p2")
+    args = [str(a) for a in args or []]
+    out = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("--"):
+            i += 1  # the subcommand (serve)
+            continue
+        val = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("--") else None
+        i += 2 if val is not None else 1
+        if a in OPTION_DROP:
+            continue
+        if val is None:
+            out.append(a[2:])
+            continue
+        if a == DECK_FILE_FLAG:
+            val = re.sub(r"_[0-9a-f]{16}$", "", Path(val.replace("\\", "/")).stem)
+        elif a in OPTION_PRESENCE or "/" in val or "\\" in val or ":" in val:
+            val = "yes"
+        elif a in OPTION_SEAT:
+            val = _seat_word(val, treated)
+        out.append(f"{a[2:]}={val}")
+    return sorted(out)
+
+
+def options_text(arm: str | None, against: str | None, args, plan_seat: str | None = None) -> str:
+    """The canonical text of a game's options: arm, against, then option_switches, space-separated."""
+    return " ".join([f"arm={arm or 'plan'}", f"against={against or 'control'}", *option_switches(args, plan_seat)])
+
+
+def options_key(arm: str | None, against: str | None, args, plan_seat: str | None = None) -> str:
+    """A stable short key of a game's options: '<arm>_vs_<against>:<10 hex of sha256(options_text)>'; the same for
+    both games of a seed pair and for any order of the arguments."""
+    import hashlib
+
+    text = options_text(arm, against, args, plan_seat)
+    return f"{arm or 'plan'}_vs_{against or 'control'}:{hashlib.sha256(text.encode('utf-8')).hexdigest()[:10]}"
+
+
+def game_options_key(g: dict) -> str:
+    """A manifest game's options key: its own (S406 manifests), else computed from its arguments (older ones)."""
+    return g.get("options_key") or options_key(g.get("arm"), g.get("against"), g.get("args"), g.get("plan_seat"))
+
+
+def run_block(man: dict, root=None, pilot_model: str | None = None, now=None) -> dict:
+    """S406: the run's version, written into a manifest at design time: when (`created`, UTC), which code (`code`:
+    git commit, dirty, tree_hash of TREE_GLOBS), which content a seat can be given (`content`: CONTENT_FILES' hashes,
+    with the run's frozen notes store and deck file), the pilot model (`--pilot-model`, else None) and the options
+    keys of its games."""
+    import datetime
+
+    root = Path(root) if root is not None else REPO_ROOT
+    commit, dirty = git_facts(root)
+    th = tree_hash(root)
+    content = content_hashes(root)
+    d = man.get("design") or {}
+    if (d.get("notes") or {}).get("sha256"):
+        content["run_notes_store"] = d["notes"]["sha256"]
+    if (d.get("deck_file") or {}).get("sha256"):
+        content["run_deck_file"] = d["deck_file"]["sha256"]
+    now = now or datetime.datetime.now(datetime.UTC)
+    return {
+        "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "code": {
+            "git_commit": commit,
+            "git_dirty": dirty,
+            "tree_hash": th["sha256"] if th else None,
+            "tree_files": th["files"] if th else 0,
+        },
+        "content": content,
+        "pilot_model": pilot_model,
+        "options_keys": sorted({g.get("options_key") for g in man.get("games") or [] if g.get("options_key")}),
     }
 
 
@@ -2236,6 +2442,8 @@ def _run_measurement(args) -> int:
             **({"deck_file": deck["path"], "deck_info": deck} if deck else {}),
         )
         _check_against_ledger(man, rows, ledger, ap if args.replay_seeds else None)
+        # S406: which code, content and pilot model played the run (eval_index.py reads it)
+        man = {"run": run_block(man, pilot_model=args.pilot_model), **man}
         if args.brief_dir is not None:
             write_briefs(man, args.brief_dir, args.repo)
         text = json.dumps(man, indent=1)
@@ -2369,6 +2577,11 @@ def main(argv=None) -> int:
         default=None,
         nargs="+",
         help="files of seeds played before (a manifest, mine_games output or a list): none of them is used again",
+    )
+    dz.add_argument(
+        "--pilot-model",
+        default=None,
+        help="S406: the model that pilots the seats (recorded in the manifest's run block; default unrecorded)",
     )
     for q in (p, r, m):
         q.add_argument("--games", type=int, default=4, help="games per pairing (even; default 4)")

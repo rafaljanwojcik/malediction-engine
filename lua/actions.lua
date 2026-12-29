@@ -4236,6 +4236,24 @@ function Actions.execute_granted_ap_action(unit_id, sub_action, params, callback
             if skill_def.target_filter == "discard_spell" then
                 return true
             end
+            -- S405: Teleport in a Last Wail grant (grant_refusal let it through): its one target is a point, judged
+            -- by the position picker's own read (Phases._skill_position_status), the point it settles forwarded.
+            if skill_def.target_filter == "position" then
+                local t = type(params.targets) == "table" and params.targets[1] or nil
+                local okp, status, dest, why_p = false, nil, nil, nil
+                if P._skill_position_status then
+                    okp, status, dest, why_p = pcall(P._skill_position_status, unit_id, sn, t)
+                end
+                if not okp or status ~= "ok" or type(dest) ~= "table" then
+                    callback({
+                        valid = false,
+                        reason = skill_label .. ": " .. tostring((okp and why_p) or "not a legal point"),
+                    })
+                    return false
+                end
+                skill_targets = { dest }
+                return true
+            end
             if not (P._get_valid_skill_targets and P._skill_answer_refusal) then
                 callback({ valid = false, reason = skill_label .. ": target check unavailable" })
                 return false

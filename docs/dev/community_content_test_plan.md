@@ -122,6 +122,55 @@ refuses games whose treated seat played other content.
 at each decision which community conditions held. Adherence is counted only where the condition held, for the treated
 and the untreated seat alike, by round. Plan items are judged every round of their range.
 
+## How runs are versioned, and the index over all runs
+
+**Options key.** Each manifest game carries `options` and `options_key` (`eval_pairs.option_switches`): the arm, the
+other seat's arm and every host switch from the game's arguments, sorted. Ports, token files, game folders, seeds and
+Seekers are left out. A file or a list name counts only as present (`notes-file=yes`, `deck-list=yes`; `--deck-file`
+by its file stem). Seat switches are written as `treated` / `other` / `both` / `none`, so both games of a seed pair
+share one key. An older manifest's key is computed from its arguments in the same way, so old and new runs of one arm
+fall into one group.
+
+**Run block.** `eval_pairs.py design --manifest M` now writes a `run` block at the top of the manifest:
+
+- `created` (UTC);
+- `code`: `git_commit`, `git_dirty` and `tree_hash`. The tree hash is one sha256 over the sorted paths and contents of
+  `lua/**/*.lua`, `scripts/agent_bridge/*.py|*.lua|*.md|*.json` and `scripts/bot_match/**`, with CRLF read as LF;
+- `content`: the sha256 of each file a seat can be given (handbooks, deck guides, deck lists, combo sheets, the
+  community files, `STRATEGY.json`, `COUNTER_RULES.json`, `game_rules.md`), plus the run's frozen notes store and
+  deck file;
+- `pilot_model`, from `--pilot-model NAME`; leave it out and it is null.
+
+Manifests without the block still work for `analyze`, `stop` and the index.
+
+**The index.** This writes one row per manifest game across every `scripts/cache/planeval*/` folder of each root.
+Run it from a checkout (it only reads):
+
+    python scripts/agent_bridge/eval_index.py build --root ../me-games15 --root ../me-games16 --root ../me-fix ...
+        --frozen ../me-games15 --frozen ../me-games16 --out scripts/cache/eval_index/games.jsonl --csv games.csv
+    python scripts/agent_bridge/eval_index.py summary --index scripts/cache/eval_index/games.jsonl
+
+Each row holds:
+
+- the run, the manifest, the arm, the options key, the matchup and Seekers, the seed, the treated seat and Seeker;
+- the code fingerprint, the git commit and the pilot model;
+- whether the game was played and finished, the winner, each seat's final mastery and the rounds. These come from the
+  game folder's `summary_<seat>.json`, else from a mined record;
+- the treated seat's margin and its `mean_lead_r2_on`. The lead comes from the run's `mined*.json`, newest file last,
+  and is null when no mined file has the game;
+- each seat's deck list (`decks.json`; `box` for the box deck).
+
+Where a fingerprint comes from (`fingerprint_source`):
+
+- `manifest`: the run block's tree hash;
+- `backfilled_from_tree`: the root's current files, for a root named by `--frozen` (a copy kept as it was when its
+  runs were played);
+- `backfilled_from_tree_may_differ`: the root's current files, for a worktree that may have changed since its runs;
+- `unknown`: the root has no code files.
+
+Paths in the index are the root's folder name plus the path below it, never absolute. `summary` groups the games by
+options key and short fingerprint: planned, played, finished, treated wins, mean margin, mean lead from round 2 on.
+
 ## Results so far
 
 Step 1 (general advice in the always-read text against today's default Hard) was played twice. Run data is local
@@ -256,6 +305,42 @@ games copy). All 24 games finished and the delivery check was clean for all 48 s
   excludes zero. The ranked lists alone show no clear gain over the lists we had.
 - Griza's ranked list is her Malediction Stats list. Nar'Tak's ranked list lost all three of its first-half games
   and won two of three in the second half.
+
+### Malediction Stats lists, no advice (24 games, 2026-12-29)
+
+The treated seat played its Seeker's first Malediction Stats list with the released prompt: no community advice, no
+list advice, no plan, lookups or notes. The other seat was the released default on the box deck. The same pairings,
+seeds and seats (`scripts/cache/planeval16` of the games copy). All 24 games finished; delivery clean for all 48 seats.
+
+| Measure | Stats deck seat minus the other seat |
+|---|---|
+| Mean mastery lead from round 2 | +5.59 (+0.94 to +10.25) |
+| Final margin | +9.00 (+3.44 to +14.56) |
+| Games won by the Stats deck seat | 16 of 24 |
+
+| Pairing | Lead | Margin | Won by the treated seat (of 4) |
+|---|---|---|---|
+| nartak:jonru | +12.96 | +15.75 | 3 |
+| thundersteps:jonru | +10.57 | +7.75 | 3 |
+| morrida:nartak | +6.89 | +9.75 | 3 |
+| polinore:jonru | +3.23 | +7.75 | 3 |
+| polinore:nartak | +0.34 | +5.75 | 2 |
+| griza:polinore | -0.41 | +7.25 | 2 |
+
+### The three arms side by side (72 games, 2026-12-28 and 29)
+
+| Treated seat | Lead from round 2 | Final margin | Won |
+|---|---|---|---|
+| Strategist + Malediction Stats list | +7.87 (+1.59 to +14.15) | +17.25 (+5.70 to +28.80) | 17 of 24 |
+| Malediction Stats list, no advice | +5.59 (+0.94 to +10.25) | +9.00 (+3.44 to +14.56) | 16 of 24 |
+| Top-ranked malediction.gg list, no advice | +4.84 (-1.91 to +11.58) | +8.46 (-3.68 to +20.60) | 16 of 24 |
+
+- A community list on its own gains over the box deck (the Stats list's intervals exclude zero; the ranked list's do
+  not). The two list sources are not told apart by these games.
+- The Strategist on top of the Stats list has the highest margin (+17.25 against +9.00), but the intervals overlap:
+  24 games per arm do not prove the Strategist adds to the list.
+- The three arms ran on two close code states (fix rounds lie between arm 1 and arms 2 and 3); the index of runs
+  records which.
 
 ### Where the community deck lists come from (state on 2026-12-28)
 

@@ -3321,9 +3321,7 @@ function Phases._action_attack(uid, target_id, attack_type)
         -- by an effect that owes no chain-back — the `State.enqueue_decision`
         -- class, of which the draw prompt is the live example.
         if State.current_activation then
-            Phases._drain_cleave_attacks(uid, function()
-                Phases._prompt_action({ queue = true })
-            end)
+            Phases._drain_cleave_attacks(uid, Phases._menu_after_attack)
         else
             -- Activation ended (e.g. unit killed by retaliation)
             local unit = State.units[uid]
@@ -3331,6 +3329,23 @@ function Phases._action_attack(uid, target_id, attack_type)
             Phases._action_after_activation(owner, { queue = true })
         end
     end, { free = free })
+end
+
+---S405 (item B, planeval17 g3): the menu after an attack or a charge -- first any grant a spell cast INSIDE the
+---attack recorded on the activation (Reclaim Spell's cast in the defeat's drain: Adrenaline Rush, "An ally performs
+---an action or uses an ability that costs 1AP"). Before, the tail raised the menu with the grant undriven, so the
+---ally never acted. With no open grant the menu is raised exactly as before.
+function Phases._menu_after_attack()
+    local act = State.current_activation
+    for _, ga in ipairs((act and act.granted_actions) or {}) do
+        if not ga.consumed and not ga.skipped then
+            Phases._drain_granted_actions(function()
+                Phases._prompt_action({ queue = true })
+            end)
+            return
+        end
+    end
+    Phases._prompt_action({ queue = true })
 end
 
 -- =========================================================
@@ -4317,9 +4332,7 @@ function Phases._action_charge_execute(uid, target_id, dest, opts)
                     live.free_melee_source = charge_skill
                 end
                 if State.current_activation then
-                    Phases._drain_cleave_attacks(uid, function()
-                        Phases._prompt_action({ queue = true })
-                    end)
+                    Phases._drain_cleave_attacks(uid, Phases._menu_after_attack)
                 else
                     local unit = State.units[uid]
                     local owner = unit and unit.owner or State.active_player
@@ -6050,7 +6063,9 @@ end
 ---@param uid string
 ---@param skill_name string
 ---@param def table Skill definition (only forwarded to its own re-raise)
-function Phases._prompt_skill_position(uid, skill_name, def)
+---@param opts table|nil S405: a granted door (Teleport in a Last Wail grant) -- `on_pick(dest)` replaces the
+--- action menu's Phases._action_skill, `on_cancel()` its return to the menu; nil: the action menu's door, as before.
+function Phases._prompt_skill_position(uid, skill_name, def, opts)
     -- S50 W11: a malformed destination re-raises THIS picker through
     -- _bounded_reraise, so the raise joins the consecutive-streak protocol.
     _note_prompt_raised("action_select_skill_position")
@@ -6058,6 +6073,13 @@ function Phases._prompt_skill_position(uid, skill_name, def)
     Phases._pending_position_skill = { unit_id = uid, skill_name = skill_name }
 
     local unit = State.units[uid]
+    local function back()
+        if opts and opts.on_cancel then
+            opts.on_cancel()
+            return
+        end
+        Phases._prompt_action()
+    end
     State.set_pending_decision({
         type = "action_select_skill_position",
         player_key = unit and unit.owner or State.active_player,
@@ -6079,7 +6101,7 @@ function Phases._prompt_skill_position(uid, skill_name, def)
         on_refused = function()
             Phases._action_mode = nil
             Phases._pending_position_skill = nil
-            Phases._prompt_action()
+            back()
         end,
         callback = function(choice)
             local function snap_back()
@@ -6096,7 +6118,7 @@ function Phases._prompt_skill_position(uid, skill_name, def)
                 Phases._action_mode = nil
                 Phases._pending_position_skill = nil
                 snap_back()
-                Phases._prompt_action()
+                back()
                 return
             end
             if type(choice) == "table" and choice.destination then
@@ -6146,7 +6168,7 @@ function Phases._prompt_skill_position(uid, skill_name, def)
                             _safe_scalar(skill_name) .. ": destination: not a position {x, y, z}"
                         )
                     then
-                        Phases._prompt_skill_position(uid, skill_name, def)
+                        Phases._prompt_skill_position(uid, skill_name, def, opts)
                         return
                     end
                     -- Give-up: the cancel teardown -- nothing was spent and the
@@ -6164,7 +6186,7 @@ function Phases._prompt_skill_position(uid, skill_name, def)
                     Phases._action_mode = nil
                     Phases._pending_position_skill = nil
                     snap_back()
-                    Phases._prompt_action()
+                    back()
                     return
                 end
                 if status == "stack" then
@@ -6176,7 +6198,7 @@ function Phases._prompt_skill_position(uid, skill_name, def)
                     end
                     snap_back()
                     _reraise_pending = "action_select_skill_position"
-                    Phases._prompt_skill_position(uid, skill_name, def)
+                    Phases._prompt_skill_position(uid, skill_name, def, opts)
                     return
                 end
                 if was_nudged and printToAll then
@@ -6201,17 +6223,21 @@ function Phases._prompt_skill_position(uid, skill_name, def)
                     end
                     snap_back()
                     _reraise_pending = "action_select_skill_position"
-                    Phases._prompt_skill_position(uid, skill_name, def)
+                    Phases._prompt_skill_position(uid, skill_name, def, opts)
                     return
                 end
                 Phases._action_mode = nil
                 Phases._pending_position_skill = nil
+                if opts and opts.on_pick then
+                    opts.on_pick(dest)
+                    return
+                end
                 Phases._action_skill(uid, skill_name, { dest })
                 return
             end
             Phases._action_mode = nil
             Phases._pending_position_skill = nil
-            Phases._prompt_action()
+            back()
         end,
     })
 end
@@ -14008,6 +14034,33 @@ function Phases._run_granted_ap_action(entry, continue)
                             on_cancel = function()
                                 Phases._action_mode = nil
                                 Phases._pending_discard_spell_skill = nil
+                                step()
+                            end,
+                        })
+                        return
+                    end
+                    if def.target_filter == "position" then
+                        -- S405 (planeval17 g17; FAQ IHRENIV: "can it perform an ability that costs AP through its
+                        -- Last Wail action? A: Yes."): Teleport in a Last Wail grant (APSkills.grant_refusal lets
+                        -- a position skill through for that grant only). The skill's own position picker, with the
+                        -- granted door: the point spends the grant's AP through Actions.execute_granted_ap_action,
+                        -- a cancel re-raises this prompt.
+                        local skill_name = choice.skill_name
+                        Phases._prompt_skill_position(uid, skill_name, def, {
+                            on_pick = function(dest)
+                                Actions.execute_granted_ap_action(
+                                    uid,
+                                    "skill",
+                                    { skill_name = skill_name, targets = { dest } },
+                                    function(result)
+                                        if type(result) == "table" and result.valid == false then
+                                            _print_door_refusal("action_granted_ap_choose", skill_name, result)
+                                        end
+                                        step()
+                                    end
+                                )
+                            end,
+                            on_cancel = function()
                                 step()
                             end,
                         })
