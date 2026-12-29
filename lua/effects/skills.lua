@@ -5395,7 +5395,16 @@ function APSkills.grant_refusal(def, ap_budget, grant)
     -- (`grant.entrap`) runs the discard-spell picker (Phases._run_granted_ap_action); every other picker, and the
     -- discard-spell picker in every other grant, stays out.
     local entrap_recall = type(grant) == "table" and grant.entrap == true and def.target_filter == "discard_spell"
-    if def.target_filter ~= nil and _GRANT_EXOTIC_TARGET[def.target_filter] and not entrap_recall then
+    -- S405 (planeval17 g17): the same FAQ IHRENIV answer for a POSITION ability (Teleport: "Place this unit anywhere
+    -- on the battlefield", 2 AP): a Last Wail grant runs the skill's own position picker
+    -- (Phases._prompt_skill_position with the granted door).
+    local wail_position = last_wail and def.target_filter == "position"
+    if
+        def.target_filter ~= nil
+        and _GRANT_EXOTIC_TARGET[def.target_filter]
+        and not entrap_recall
+        and not wail_position
+    then
         return "needs a picker, not available inside a granted action"
     end
     -- S76 Q1 (ruling GR-a): a multi-slot walk (Fervor, Soul Tithe) is a

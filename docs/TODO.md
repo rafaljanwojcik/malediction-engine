@@ -89,6 +89,8 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
      none.
    - Measure the options: results of the three arms are in `docs/dev/community_content_test_plan.md`.
    - The Deck Workshop is for solo play against the bot, not for online games.
+   - Tune the Strategist on community decks (owner, 2026-12-29): it stays the choice for every Seeker; start
+     with Nar'Tak, whose results are the weakest.
 
 4. **Release.** A short video that documents every improvement since the last update; a report for the people
    behind Malediction Stats with an overview of everything explored with their material; then the Workshop update.
