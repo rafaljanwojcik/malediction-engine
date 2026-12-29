@@ -483,7 +483,7 @@
    {
     "name": "The full Polinore turn",
     "how": "Two ranged attacks (RNG 12, Pinpoint); after a hit, a spell dealing 4 to a unit hit this activation (e.g. [Liastrum Discharge], 3 echo) deals 5, and Dual Spell adds a second channel from hand (e.g. [Twin Flames], 2 echo) for 3 and 3: two hits of 4, then 5 and 3, is 16 on one unit for 5 echo.",
-    "needs": "Both channels from hand; an absorbed hit still counts as a hit.",
+    "needs": "Both channels from hand, neither after a Runefold cast; an absorbed hit still counts as a hit.",
     "fails": "Spell Immunity may ignore each spell, and an enemy cancel answers either."
    },
    {
@@ -511,7 +511,7 @@
     "data/card_database.json Polinore RNG 12, POW 4/3, Pinpoint; Liastrum Discharge 'If a hit was scored against it during this activation, deal 4 damage instead' + Empower 1; Dual Spell 'if you played a channel from your hand you may play a second one from your hand'; Twin Flames 'Choose up to two enemies. Deal 2 damage to each' + Empower 1; 4 + 4 + 5 + 3 = 16; 3 + 2 = 5 echo"
    ],
    "plays.1.needs": [
-    "game_rules.md 7.1 'A Channel played from the discard ... is NOT \"from your hand\" for Dual Spell'; G.md G27 ('hit is a hit': an absorbed hit is scored, decisions.md)"
+    "game_rules.md 7.1 'A Channel played from the discard ... is NOT \"from your hand\" for Dual Spell: no second Channel after it, from hand or discard'; G.md G27 ('hit is a hit': an absorbed hit is scored, decisions.md)"
    ],
    "plays.1.fails": [
     "faq_december2026.md SPELL IMMUNITY; data/card_database.json Neutralizing Ward 'As a channel is played, cancel it'"

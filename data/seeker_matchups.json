@@ -1,0 +1,734 @@
+{
+  "_about": "Seeker against Seeker records: '<seeker>': {'<vs seeker>': {wins, games, rate_pct, read, source}}, the first key's side. Only figures the repository already holds, where both a win rate and a game count are stated: the Malediction Stats Seeker pages (maledictionstats.app, 'last 6 months', pool competitive/casual not stated) as transcribed in scripts/agent_bridge/DECK_BUILDING.md sections 4.x 'Record' lines and the 5.2 table (local copies dated 2026-12-26), then docs/dev/seeker_notes/griza_community.md (read 2026-12-18) and londriel_community.md (read 2026-12-21) for pairs DECK_BUILDING does not give. The first source listed wins a pair; the two directions of a pair come from different pages and need not add up. wins = round(rate_pct * games / 100): the pages print rounded percentages, so wins is approximate. Pairs not listed have no figure in the repository. Kar-Mamok is key 'liena'. No network was used.",
+  "auric": {
+    "nartak": {
+      "wins": 2,
+      "games": 11,
+      "rate_pct": 18,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:242"
+    },
+    "polinore": {
+      "wins": 9,
+      "games": 28,
+      "rate_pct": 32,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:242"
+    },
+    "sigrith": {
+      "wins": 12,
+      "games": 28,
+      "rate_pct": 43,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:242"
+    },
+    "thundersteps": {
+      "wins": 8,
+      "games": 24,
+      "rate_pct": 33,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:242"
+    },
+    "vorendal": {
+      "wins": 15,
+      "games": 23,
+      "rate_pct": 65,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:242"
+    }
+  },
+  "griza": {
+    "auric": {
+      "wins": 19,
+      "games": 35,
+      "rate_pct": 54,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "ingor": {
+      "wins": 13,
+      "games": 32,
+      "rate_pct": 41,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "jonru": {
+      "wins": 1,
+      "games": 7,
+      "rate_pct": 14,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "liena": {
+      "wins": 18,
+      "games": 28,
+      "rate_pct": 64,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "londriel": {
+      "wins": 12,
+      "games": 24,
+      "rate_pct": 50,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:419 (5.2)"
+    },
+    "morrida": {
+      "wins": 11,
+      "games": 34,
+      "rate_pct": 32,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "nartak": {
+      "wins": 4,
+      "games": 6,
+      "rate_pct": 67,
+      "read": "2026-12-18",
+      "source": "maledictionstats.app Seeker page via docs/dev/seeker_notes/griza_community.md:15"
+    },
+    "polinore": {
+      "wins": 11,
+      "games": 31,
+      "rate_pct": 35,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "sigrith": {
+      "wins": 16,
+      "games": 36,
+      "rate_pct": 44,
+      "read": "2026-12-18",
+      "source": "maledictionstats.app Seeker page via docs/dev/seeker_notes/griza_community.md:16"
+    },
+    "thundersteps": {
+      "wins": 11,
+      "games": 34,
+      "rate_pct": 32,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    },
+    "vorendal": {
+      "wins": 24,
+      "games": 52,
+      "rate_pct": 46,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:335"
+    }
+  },
+  "ingor": {
+    "griza": {
+      "wins": 19,
+      "games": 32,
+      "rate_pct": 59,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:272"
+    },
+    "jonru": {
+      "wins": 6,
+      "games": 7,
+      "rate_pct": 86,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:416 (5.2)"
+    },
+    "liena": {
+      "wins": 16,
+      "games": 22,
+      "rate_pct": 73,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:272"
+    },
+    "londriel": {
+      "wins": 22,
+      "games": 37,
+      "rate_pct": 59,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:272"
+    },
+    "morrida": {
+      "wins": 9,
+      "games": 15,
+      "rate_pct": 60,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:414 (5.2)"
+    },
+    "nartak": {
+      "wins": 7,
+      "games": 7,
+      "rate_pct": 100,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:417 (5.2)"
+    },
+    "sigrith": {
+      "wins": 12,
+      "games": 30,
+      "rate_pct": 40,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:272"
+    },
+    "thundersteps": {
+      "wins": 13,
+      "games": 36,
+      "rate_pct": 36,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:272"
+    }
+  },
+  "jonru": {
+    "griza": {
+      "wins": 6,
+      "games": 7,
+      "rate_pct": 86,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:349"
+    },
+    "ingor": {
+      "wins": 1,
+      "games": 7,
+      "rate_pct": 14,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:349"
+    },
+    "londriel": {
+      "wins": 3,
+      "games": 8,
+      "rate_pct": 38,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:349"
+    },
+    "morrida": {
+      "wins": 6,
+      "games": 7,
+      "rate_pct": 86,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:349"
+    },
+    "nartak": {
+      "wins": 8,
+      "games": 12,
+      "rate_pct": 67,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:349"
+    },
+    "polinore": {
+      "wins": 1,
+      "games": 5,
+      "rate_pct": 20,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:349"
+    }
+  },
+  "liena": {
+    "griza": {
+      "wins": 10,
+      "games": 28,
+      "rate_pct": 36,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "ingor": {
+      "wins": 6,
+      "games": 22,
+      "rate_pct": 27,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "londriel": {
+      "wins": 5,
+      "games": 15,
+      "rate_pct": 33,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "morrida": {
+      "wins": 11,
+      "games": 20,
+      "rate_pct": 55,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "nartak": {
+      "wins": 2,
+      "games": 9,
+      "rate_pct": 22,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "polinore": {
+      "wins": 4,
+      "games": 11,
+      "rate_pct": 36,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "sigrith": {
+      "wins": 16,
+      "games": 28,
+      "rate_pct": 57,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    },
+    "thundersteps": {
+      "wins": 6,
+      "games": 18,
+      "rate_pct": 33,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:283"
+    }
+  },
+  "londriel": {
+    "auric": {
+      "wins": 13,
+      "games": 22,
+      "rate_pct": 59,
+      "read": "2026-12-21",
+      "source": "maledictionstats.app Seeker page via docs/dev/seeker_notes/londriel_community.md:18"
+    },
+    "griza": {
+      "wins": 12,
+      "games": 24,
+      "rate_pct": 50,
+      "read": "2026-12-21",
+      "source": "maledictionstats.app Seeker page via docs/dev/seeker_notes/londriel_community.md:18"
+    },
+    "ingor": {
+      "wins": 15,
+      "games": 37,
+      "rate_pct": 41,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:296"
+    },
+    "jonru": {
+      "wins": 5,
+      "games": 8,
+      "rate_pct": 63,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:416 (5.2)"
+    },
+    "liena": {
+      "wins": 10,
+      "games": 15,
+      "rate_pct": 67,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:296"
+    },
+    "morrida": {
+      "wins": 8,
+      "games": 15,
+      "rate_pct": 53,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:414 (5.2)"
+    },
+    "nartak": {
+      "wins": 8,
+      "games": 13,
+      "rate_pct": 62,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:296"
+    },
+    "polinore": {
+      "wins": 13,
+      "games": 22,
+      "rate_pct": 59,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:296"
+    },
+    "sigrith": {
+      "wins": 15,
+      "games": 32,
+      "rate_pct": 47,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:296"
+    },
+    "thundersteps": {
+      "wins": 25,
+      "games": 48,
+      "rate_pct": 52,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:411 (5.2)"
+    },
+    "vorendal": {
+      "wins": 17,
+      "games": 37,
+      "rate_pct": 46,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:296"
+    }
+  },
+  "morrida": {
+    "griza": {
+      "wins": 23,
+      "games": 34,
+      "rate_pct": 68,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "ingor": {
+      "wins": 6,
+      "games": 15,
+      "rate_pct": 40,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "jonru": {
+      "wins": 1,
+      "games": 7,
+      "rate_pct": 14,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "liena": {
+      "wins": 9,
+      "games": 20,
+      "rate_pct": 45,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "londriel": {
+      "wins": 7,
+      "games": 15,
+      "rate_pct": 47,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "nartak": {
+      "wins": 3,
+      "games": 12,
+      "rate_pct": 25,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "polinore": {
+      "wins": 19,
+      "games": 30,
+      "rate_pct": 63,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "sigrith": {
+      "wins": 16,
+      "games": 32,
+      "rate_pct": 50,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:409 (5.2)"
+    },
+    "thundersteps": {
+      "wins": 23,
+      "games": 39,
+      "rate_pct": 59,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:323"
+    },
+    "vorendal": {
+      "wins": 21,
+      "games": 39,
+      "rate_pct": 54,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:413 (5.2)"
+    }
+  },
+  "nartak": {
+    "auric": {
+      "wins": 9,
+      "games": 11,
+      "rate_pct": 82,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "griza": {
+      "wins": 2,
+      "games": 6,
+      "rate_pct": 33,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "ingor": {
+      "wins": 0,
+      "games": 7,
+      "rate_pct": 0,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "jonru": {
+      "wins": 4,
+      "games": 12,
+      "rate_pct": 33,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "liena": {
+      "wins": 7,
+      "games": 9,
+      "rate_pct": 78,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "londriel": {
+      "wins": 5,
+      "games": 13,
+      "rate_pct": 38,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "morrida": {
+      "wins": 9,
+      "games": 12,
+      "rate_pct": 75,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    },
+    "sigrith": {
+      "wins": 2,
+      "games": 6,
+      "rate_pct": 33,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:360"
+    }
+  },
+  "polinore": {
+    "auric": {
+      "wins": 19,
+      "games": 28,
+      "rate_pct": 68,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:374"
+    },
+    "griza": {
+      "wins": 20,
+      "games": 31,
+      "rate_pct": 65,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:374"
+    },
+    "ingor": {
+      "wins": 13,
+      "games": 26,
+      "rate_pct": 50,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:412 (5.2)"
+    },
+    "jonru": {
+      "wins": 4,
+      "games": 5,
+      "rate_pct": 80,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:416 (5.2)"
+    },
+    "londriel": {
+      "wins": 9,
+      "games": 22,
+      "rate_pct": 41,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:374"
+    },
+    "morrida": {
+      "wins": 11,
+      "games": 30,
+      "rate_pct": 37,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:374"
+    },
+    "sigrith": {
+      "wins": 15,
+      "games": 37,
+      "rate_pct": 41,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:374"
+    },
+    "thundersteps": {
+      "wins": 18,
+      "games": 30,
+      "rate_pct": 60,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:374"
+    }
+  },
+  "sigrith": {
+    "auric": {
+      "wins": 16,
+      "games": 28,
+      "rate_pct": 57,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "griza": {
+      "wins": 20,
+      "games": 36,
+      "rate_pct": 56,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "ingor": {
+      "wins": 18,
+      "games": 30,
+      "rate_pct": 60,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "liena": {
+      "wins": 12,
+      "games": 28,
+      "rate_pct": 43,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "londriel": {
+      "wins": 17,
+      "games": 32,
+      "rate_pct": 53,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:419 (5.2)"
+    },
+    "nartak": {
+      "wins": 4,
+      "games": 6,
+      "rate_pct": 67,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "polinore": {
+      "wins": 22,
+      "games": 37,
+      "rate_pct": 59,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "thundersteps": {
+      "wins": 27,
+      "games": 59,
+      "rate_pct": 46,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    },
+    "vorendal": {
+      "wins": 32,
+      "games": 57,
+      "rate_pct": 56,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:229"
+    }
+  },
+  "thundersteps": {
+    "auric": {
+      "wins": 16,
+      "games": 24,
+      "rate_pct": 67,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "griza": {
+      "wins": 23,
+      "games": 34,
+      "rate_pct": 68,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "ingor": {
+      "wins": 23,
+      "games": 36,
+      "rate_pct": 64,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "liena": {
+      "wins": 12,
+      "games": 18,
+      "rate_pct": 67,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "londriel": {
+      "wins": 23,
+      "games": 48,
+      "rate_pct": 48,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "morrida": {
+      "wins": 16,
+      "games": 39,
+      "rate_pct": 41,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "polinore": {
+      "wins": 12,
+      "games": 30,
+      "rate_pct": 40,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:257"
+    },
+    "sigrith": {
+      "wins": 32,
+      "games": 59,
+      "rate_pct": 54,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:409 (5.2)"
+    }
+  },
+  "vorendal": {
+    "auric": {
+      "wins": 8,
+      "games": 23,
+      "rate_pct": 35,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    },
+    "griza": {
+      "wins": 28,
+      "games": 52,
+      "rate_pct": 54,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    },
+    "ingor": {
+      "wins": 16,
+      "games": 32,
+      "rate_pct": 50,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:412 (5.2)"
+    },
+    "liena": {
+      "wins": 23,
+      "games": 39,
+      "rate_pct": 59,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    },
+    "londriel": {
+      "wins": 20,
+      "games": 37,
+      "rate_pct": 54,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    },
+    "morrida": {
+      "wins": 18,
+      "games": 39,
+      "rate_pct": 46,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    },
+    "polinore": {
+      "wins": 18,
+      "games": 35,
+      "rate_pct": 51,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:418 (5.2)"
+    },
+    "sigrith": {
+      "wins": 25,
+      "games": 57,
+      "rate_pct": 44,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    },
+    "thundersteps": {
+      "wins": 20,
+      "games": 42,
+      "rate_pct": 48,
+      "read": "2026-12-26",
+      "source": "Malediction Stats Seeker page (MS-seeker, last 6 months) via scripts/agent_bridge/DECK_BUILDING.md:312"
+    }
+  }
+}

@@ -13,7 +13,10 @@ require("lua.ui")
 require("lua.setup")
 require("lua.data.card_spawn_db")
 require("lua.data.deck_lists")
+-- AMENDED S395: the Workshop's builder rules and their data load with the screen (lua/_build_order.txt)
+require("lua.data.workshop_data")
 require("lua.deck_build")
+require("lua.workshop_build")
 require("lua.decks_ui")
 require("lua.analyser_ui")
 require("lua.agent_view")
@@ -21,6 +24,13 @@ require("lua.agent_link")
 
 local A = AnalyserUI
 local writes, order
+
+---AMENDED S395: the counter column follows WorkshopCounter.pick (lua/workshop_counter.lua, not loaded here); without
+---it, the stand-in A._fallback_candidates: every other Seeker's first Malediction Stats list in the seeker menu's
+---order after yours. The first candidate is what the old A.counter_for rule picked.
+local function counter_for(key)
+    return A._fallback_candidates(key)[1].seeker
+end
 
 ---Record UI.setAttribute as writes["id.attr"] = value (the last write wins) and the order of the writes.
 local function record()
@@ -115,7 +125,8 @@ before_each(function()
     AgentLink.reset()
     AgentLink.purpose = nil
     A.close(true)
-    A.sides = {}
+    -- AMENDED S395: A.reset (was A.sides = {}): the builder's list and the counter state are session state too
+    A.reset()
     UI_Engine.landing_open = true
     bot_calls = {}
     saved_bot = rawget(_G, "Bot")
@@ -133,7 +144,8 @@ end)
 
 after_each(function()
     A.close(true)
-    A.sides = {}
+    -- AMENDED S395: A.reset (was A.sides = {}): the builder's list and the counter state are session state too
+    A.reset()
     AgentLink.reset()
     rawset(_G, "Bot", saved_bot)
     _tts_mock.restore()
@@ -414,7 +426,8 @@ describe("S353 S: the analyser screen", function()
             assert.are.equal("YOUR DECK - SIGRITH ANDRAVOS", writes["engineAnalyserName_Mine.text"])
             assert.are.equal("engineSeekerPortrait_sigrith", writes["engineAnalyserPortrait_Mine.image"])
             -- the rule: the next Seeker after Sigrith with a community list is Thundersteps (Auric has none)
-            assert.are.equal("thundersteps", A.counter_for("sigrith"))
+            -- (AMENDED S395: the fallback candidates while WorkshopCounter is not loaded)
+            assert.are.equal("thundersteps", counter_for("sigrith"))
             assert.are.equal("thundersteps", A.sides.counter.seeker)
             assert.are.equal("COUNTER DECK - THUNDERSTEPS", writes["engineAnalyserName_Counter.text"])
             assert.are.equal("community", A.choice_of("counter").kind)
@@ -460,15 +473,21 @@ describe("S353 S: the analyser screen", function()
         end
     )
 
+    -- AMENDED S395: the fallback candidates (WorkshopCounter not loaded): never your own Seeker, each with a list
     it("S2. the counter rule wraps, skips Seekers with no list and never picks your own Seeker", function()
         for _, k in ipairs(A.SEEKERS) do
-            local c = A.counter_for(k)
+            local c = counter_for(k)
             assert.are_not.equal(k, c)
             assert.is_truthy(DeckBuild.lists_for(c).community[1], k .. " -> " .. c)
+            for _, cand in ipairs(A._fallback_candidates(k)) do
+                assert.are_not.equal(k, cand.seeker)
+                assert.are.equal("community", cand.kind)
+                assert.is_table(cand.why)
+            end
         end
         -- liena is last: the rule wraps to the first Seeker with a list (sigrith and auric have none)
-        assert.are.equal("thundersteps", A.counter_for("liena"))
-        assert.are.equal("polinore", A.counter_for("morrida"))
+        assert.are.equal("thundersteps", counter_for("liena"))
+        assert.are.equal("polinore", counter_for("morrida"))
     end)
 
     -- AMENDED 2026-12-28 (owner): no Seeker chooser in your column (S391): a deck of another Seeker does it
@@ -481,14 +500,14 @@ describe("S353 S: the analyser screen", function()
         assert.are.equal("YOUR DECK - GRIZA", writes["engineAnalyserName_Mine.text"])
         local mine = DeckBuild.lists_for("griza").official.entries
         assert.are.equal(mine[1].face.url, writes["engineAnalyserCardImg_Mine_1.image"])
-        local ck = A.counter_for("griza")
+        local ck = counter_for("griza")
         assert.are.equal(ck, A.sides.counter.seeker)
         local cv = DeckBuild.lists_for(ck).community[1]
         assert.are.equal(cv.entries[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
         assert.is_truthy(writes["engineAnalyserDeckLine.text"]:find("Griza", 1, true))
         -- a Seeker whose counter is another Seeker: the counter follows (Polinore -> Mad Jonru)
         load_deck("polinore")
-        assert.are.equal("jonru", A.counter_for("polinore"))
+        assert.are.equal("jonru", counter_for("polinore"))
         assert.are.equal("jonru", A.sides.counter.seeker)
         assert.are.equal("COUNTER DECK - MAD JONRU", writes["engineAnalyserName_Counter.text"])
         -- your column offers no other source
@@ -497,32 +516,38 @@ describe("S353 S: the analyser screen", function()
     end)
 
     -- AMENDED 2026-12-28 (owner): only the counter column has icons (S391); they wake once your deck is loaded
+    -- AMENDED S395: the counter's icons are Built counter / Malediction Stats / Top ranked (no Official: a counter is a
+    -- community or top-ranked list, or the agent's); Built counter is inert until the link stage gives one
     it("S4. icons: greyed without a list (inert), the picked one gold; the built counter is inert", function()
         open()
         load_deck("sigrith")
-        -- AMENDED S383 (owner, 2026-12-28): Official shows a picture (the Malediction mark), not a glyph
-        assert.are.equal("true", writes["engineAnalyserIconImg_Counter_3.active"])
-        assert.are.equal(DecksUI.ART.logo.image, writes["engineAnalyserIconImg_Counter_3.image"])
+        assert.are.same({ "counter_built", "mstats", "ranked" }, A.ICONS.counter)
         assert.is_false(A.click_icon("mine", 2, "Red"))
-        -- the counter: Built counter greyed and inert, Malediction Stats picked, Official available
+        -- the counter: Built counter greyed and inert, Malediction Stats picked, Top ranked available
         assert.are.equal("Built counter\nnot built yet", writes["engineAnalyserIconLabel_Counter_1.text"])
         assert.are.equal(DecksUI.COLOR.dim, writes["engineAnalyserIconGlyph_Counter_1.color"])
         assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconRing_Counter_2.color"])
         assert.is_false(_G.onAnalyserIcon_Counter_1({ color = "Red" }) == true)
         assert.is_false(A.click_icon("counter", 1, "Red"))
-        assert.is_truthy(writes["engineAnalyserStatus_Counter.text"]:find("not built yet", 1, true))
+        assert.are.equal(A.NO_BUILT, writes["engineAnalyserStatus_Counter.text"])
         assert.are.equal("community", A.choice_of("counter").kind)
         assert.is_true(A.click_icon("counter", 3, "Red"))
-        assert.are.equal("official", A.choice_of("counter").kind)
+        assert.are.equal("ranked", A.choice_of("counter").kind)
         assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconRing_Counter_3.color"])
         assert.are.equal(DecksUI.COLOR.frame, writes["engineAnalyserIconRing_Counter_2.color"])
-        local ov = DeckBuild.lists_for("thundersteps").official.entries
-        assert.are.equal(ov[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
-        -- the counter offers no Custom
+        local rv = DeckBuild.lists_for("thundersteps").ranked[1].entries
+        assert.are.equal(rv[1].face.url, writes["engineAnalyserCardImg_Counter_1.image"])
+        -- the counter offers no Custom and no Official
         assert.is_false(A.choose("counter", "custom"))
-        -- (the counter rule always picks a Seeker with a Malediction Stats list, so its icon is always live)
+        assert.is_false(A.choose("counter", "official"))
+        -- (the fallback always picks a Seeker with a Malediction Stats list, so its icon is always live)
         load_deck("polinore")
         assert.is_true(A.icon_available("counter", "mstats"))
+        -- Mad Jonru's top-ranked list is its Malediction Stats list: Top ranked greyed, as on the Decks screen
+        load_deck("jonru")
+        assert.are.equal("griza", A.sides.counter.seeker)
+        assert.is_false(A.icon_available("counter", "ranked"))
+        assert.is_truthy(writes["engineAnalyserIconLabel_Counter_3.text"]:find("same as Stats list", 1, true))
     end)
 
     it("S5. the analysis column: cards by type and the echo curve, read from your list", function()
@@ -589,17 +614,29 @@ describe("S353 S: the analyser screen", function()
         assert.is_truthy(DecksUI.count_line(many, false):find("1 more not shown", 1, true))
     end)
 
-    it("S7. the three buttons only say they are not built yet; nothing else happens", function()
+    -- AMENDED S395: the buttons are real: the two test games call WorkshopPlay.start (not loaded here: they say the
+    -- test game is not built yet), Apply changes waits for the agent's changes, Build another counter shows the next
+    -- candidate
+    it("S7. the buttons: the test games, Apply changes, Build another counter; nothing else happens", function()
         open()
         -- AMENDED 2026-12-28 (owner): inert until your deck is loaded (S391)
         load_deck("sigrith")
+        local saved = rawget(_G, "WorkshopPlay")
+        finally(function()
+            rawset(_G, "WorkshopPlay", saved)
+        end)
+        rawset(_G, "WorkshopPlay", nil)
         record()
         _G.onAnalyserAction_1({ color = "Red" })
-        assert.are.equal("PLAY A TEST GAME: not built yet.", writes["engineAnalyserStatus.text"])
+        assert.are.equal(A.NO_PLAY, writes["engineAnalyserStatus.text"])
         _G.onAnalyserAction_2({ color = "Red" })
-        assert.are.equal("Apply changes: not built yet.", writes["engineAnalyserStatus.text"])
+        assert.are.equal(A.NO_PLAY, writes["engineAnalyserStatus.text"])
         _G.onAnalyserAction_3({ color = "Red" })
-        assert.are.equal("Build another counter: not built yet.", writes["engineAnalyserStatus.text"])
+        assert.are.equal(A.NO_SWAPS, writes["engineAnalyserStatus.text"])
+        local first = A.sides.counter.seeker
+        _G.onAnalyserAction_4({ color = "Red" })
+        assert.are.equal(A._fallback_candidates("sigrith")[2].seeker, A.sides.counter.seeker)
+        assert.are_not.equal(first, A.sides.counter.seeker)
         assert.are.same({}, bot_calls)
         assert.is_nil(State.pending_decision)
         assert.is_true(A.is_open)
@@ -666,7 +703,7 @@ describe("S353 C: a custom deck as yours", function()
         cb(import_of("griza"))
         assert.are.equal("griza", A.sides.mine.seeker)
         assert.are.equal("custom", A.choice_of("mine").kind)
-        assert.are.equal(A.counter_for("griza"), A.sides.counter.seeker)
+        assert.are.equal(counter_for("griza"), A.sides.counter.seeker)
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("Seeker switched to Griza", 1, true))
         -- AMENDED 2026-12-28 (owner): no Custom icon in your column any more (S391)
         assert.is_nil(writes["engineAnalyserIconRing_Mine_3.color"])

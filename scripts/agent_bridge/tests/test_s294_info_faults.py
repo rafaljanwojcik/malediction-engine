@@ -178,8 +178,9 @@ class PerPointFake(Fake):
 
 class TestG1QueuedLegsKeepWhatWasJudged(unittest.TestCase):
     """Pass 2, group 1: a queued later leg is not stopped again for what the first judgement already settled -- a
-    middle leg's EXPOSURE (the unit moves on from there) and a stop already shown and answered with '!' -- while a
-    fact not shown before still stops it ('!' does not cover a stop nobody saw)."""
+    middle leg's EXPOSURE (the unit moves on from there) and a stop already shown and answered with '!'. A fact not
+    shown before still stops a leg sent WITHOUT '!'; since planeval14 (item 1) the '!' of the one command sends every
+    move as written."""
 
     EXPO = [{"text": "E1 and E2 together kill it there: 80% at (2,3)", "kind": "exposure"}]
 
@@ -234,8 +235,10 @@ class TestG1QueuedLegsKeepWhatWasJudged(unittest.TestCase):
         out = core.act(["move toward E1 all!"])
         self.assertEqual(len(ad.answers), 2, out)
 
-    def test_bang_after_a_shown_stop_does_not_cover_a_new_fact_on_a_later_leg(self):
-        # leg 1's own stop is shown; leg 2 was clean when judged; at its send a free hit appears (the board moved)
+    def test_bang_after_a_shown_stop_covers_a_new_fact_on_a_later_leg(self):
+        # leg 1's own stop is shown; leg 2 was clean when judged; at its send a free hit appears (the board moved).
+        # planeval14 (item 1, game 000 p2): the '!' of the one command sends every move as written, as the stop
+        # says ("end the step with '!' to send every move as written"): this case reversed the S294 pass-2 rule
         ad = PerPointFake(
             [menu(1), menu(2, ap=1), menu(3, ap=0)],
             {2.0: {"valid": True, "stops": ["E3 gets a free hit as M1 leaves it"]}},
@@ -252,8 +255,7 @@ class TestG1QueuedLegsKeepWhatWasJudged(unittest.TestCase):
         out = core.act(["move toward E1 all"])
         self.assertEqual(ad.answers, [], out)
         out = core.act(["move toward E1 all!"])
-        self.assertEqual(len(ad.answers), 1, out)
-        self.assertIn("E3 gets a free hit as M1 leaves it", out)
+        self.assertEqual(len(ad.answers), 2, out)
 
 
 class TestG2HuskRouteNotes(unittest.TestCase):

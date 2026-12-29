@@ -83,17 +83,18 @@ describe("S385 I: the deck source icons", function()
 
     it("I2. Custom: the Seeker panel's spun logo, Red's vortex in Red's half and Blue's in Blue's", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.are.equal("engineSeekerPanelArt", writes["engineDecksIconImg_Red_3.image"])
-        assert.are.equal("engineSeekerPanelArt", writes["engineDecksIconImg_Blue_3.image"])
+        -- AMENDED S394: Custom is the fourth icon (Top ranked third)
+        assert.are.equal("engineSeekerPanelArt", writes["engineDecksIconImg_Red_4.image"])
+        assert.are.equal("engineSeekerPanelArt", writes["engineDecksIconImg_Blue_4.image"])
         local win, c = D.ICON_WIN.engineDecks, D.ICONS.custom.crop
         local k = win / c.span
         assert.are.equal(
             string.format("%d %d", r(win / 2 - c.red[1] * k), r(c.red[2] * k - win / 2)),
-            writes["engineDecksIconImg_Red_3.offsetXY"]
+            writes["engineDecksIconImg_Red_4.offsetXY"]
         )
         assert.are.equal(
             string.format("%d %d", r(win / 2 - c.blue[1] * k), r(c.blue[2] * k - win / 2)),
-            writes["engineDecksIconImg_Blue_3.offsetXY"]
+            writes["engineDecksIconImg_Blue_4.offsetXY"]
         )
     end)
 
@@ -106,10 +107,12 @@ describe("S385 I: the deck source icons", function()
             assert.are.equal(D.MSTATS_LOGO_URL, writes["engineDecksIconImg_Red_2.image"])
             assert.are.equal("true", writes["engineDecksIconImg_Red_2.active"])
             assert.are.equal("false", writes["engineDecksIconGlyph_Red_2.active"])
+            -- AMENDED S394: an asset name shows only when it is a registered asset (D.image_known)
             assert.are.same(
-                { image = "x", w = "46", h = "46", offset = "0 0" },
-                D.icon_picture({ image = "x" }, "red", 46)
+                { image = "engineMenu_mstats", w = "46", h = "46", offset = "0 0" },
+                D.icon_picture({ image = "engineMenu_mstats" }, "red", 46)
             )
+            assert.is_nil(D.icon_picture({ image = "x" }, "red", 46))
             assert.is_nil(D.icon_picture({ glyph = "MS" }, "red", 46))
             local pic = D.icon_picture({ image = "https://example.invalid/ms.png" }, "red", 46)
             assert.are.same({ image = "https://example.invalid/ms.png", w = "46", h = "46", offset = "0 0" }, pic)
@@ -147,11 +150,18 @@ describe("S385 I: the deck source icons", function()
 
     -- AMENDED 2026-12-28 (owner): your column has no deck icons any more (only your own deck, by its link: S391);
     -- the counter's Official keeps the mark, faded until your deck is loaded
-    it("I5. the Workshop's icons too: Official's mark in the counter's column", function()
+    -- AMENDED S400: the counter column's slot 3 is Top ranked now (S395: Built counter / Malediction Stats / Top
+    -- ranked; no Official icon). Its picture is not registered yet (no MENU_ART "ranked"), so it draws its "#1"
+    -- glyph, greyed until your deck is loaded; slot 2 keeps the Malediction Stats logo, faded.
+    it("I5. the Workshop's icons too: the counter's Top ranked draws its glyph, Malediction Stats its logo", function()
         A.open("Red")
         assert.is_nil(writes["engineAnalyserIconImg_Mine_1.image"])
-        assert.are.equal(D.ART.logo.image, writes["engineAnalyserIconImg_Counter_3.image"])
+        -- AMENDED 2026-12-29: the Top ranked picture is registered now (MENU_ART "ranked"), so slot 3 shows it, faded
+        assert.are.equal("engineMenu_ranked", writes["engineAnalyserIconImg_Counter_3.image"])
         assert.are.equal("#FFFFFF55", writes["engineAnalyserIconImg_Counter_3.color"])
+        assert.are.equal("false", writes["engineAnalyserIconGlyph_Counter_3.active"])
+        assert.are.equal("engineMenu_mstats", writes["engineAnalyserIconImg_Counter_2.image"])
+        assert.are.equal("#FFFFFF55", writes["engineAnalyserIconImg_Counter_2.color"])
     end)
 end)
 

@@ -1,0 +1,149 @@
+{
+  "_about": "Effect-level 'what counters what' rules for the Deck Workshop's counter deck (lua/workshop_counter.lua scores candidates by them; frozen into lua/data/workshop_data.lua by scripts/gen_workshop_data.py). A rule matches when the player's deck meets `when` and a candidate counter deck meets `counter`. A selector names one measure and its bounds (inclusive): `class` = copies of cards carrying that effect class (threats.CLASSES, read from printed card text: WORKSHOP_DATA.classes); `tag` = copies of cards carrying that card tag (mine_lessons EFFECT_TAGS and COMMUNITY_EFFECT_TAGS: WORKSHOP_DATA.card_tags), or, for the deck tags swarm and ranged_units (threats.deck_tags), 1 when the tag holds and 0 when not; `type` = copies of cards of that card type (unit, attachment, channel, swift). `min` / `max` bound the measure. `text` is shown to the player as a suggestion, never an order. It is read by the player on the Deck Workshop screen, so it speaks to the player: \"your\" / \"you\" is the PLAYER's deck (the deck that meets `when`) and \"its\" / \"this deck's\" is the candidate COUNTER deck (the deck that meets `counter`). Placeholders: {mine} = the player's measure for `when`; {its} = the candidate counter deck's measure for `counter` (lua/workshop_counter.lua rule_line fills both; scripts/agent_bridge/workshop.py writes {its} as N). Every rule cites where the material says it (`sources`: file and line, or the entry id). Bounds the sources state are cited in `thresholds`; the others are the rule author's reading of the shipped lists (no source states them) and say so. `weight` (0 to 1) is the rule author's reading of how directly the sources support the rule: a stated answer to a stated problem 0.6 to 0.8, an answer inferred from a weak-points line 0.3 to 0.5. Nothing here decides a game rule.",
+  "rules": [
+    {
+      "id": "swarm_area",
+      "when": { "tag": "swarm", "min": 1 },
+      "counter": { "tag": "area_damage", "min": 2 },
+      "weight": 0.8,
+      "text": "Your swarm of cheap units meets its {its} area-damage cards: one splash hits several units.",
+      "thresholds": "swarm as threats.deck_tags computes it; area damage min 2 is the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:389 (5.1 Swarm of cheap units)", "scripts/agent_bridge/DECK_BUILDING.md:422 (Thundersteps beats cheap swarms)"]
+    },
+    {
+      "id": "absorb_area",
+      "when": { "tag": "damage_absorb", "min": 2 },
+      "counter": { "tag": "area_damage", "min": 2 },
+      "weight": 0.7,
+      "text": "Your {mine} absorb cards meet its {its} area-damage cards: an absorb cannot take a whole splash.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/MATCHUPS_COMMUNITY.json M13", "scripts/agent_bridge/DECK_BUILDING.md:389", "scripts/agent_bridge/DECK_BUILDING.md:231 (Sigrith weak to splash and area damage)"]
+    },
+    {
+      "id": "absorb_forced",
+      "when": { "tag": "damage_absorb", "min": 2 },
+      "counter": { "class": "forced", "min": 3 },
+      "weight": 0.5,
+      "text": "Your {mine} absorb cards protect a group; its {its} push and pull cards pull it apart.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:396 (5.1 Protection and absorb walls: knockback and pushes onto the protectors)", "scripts/agent_bridge/DECK_BUILDING.md:259", "scripts/agent_bridge/DECK_BUILDING.md:376 (push/pull on Polinore's clustered units)"]
+    },
+    {
+      "id": "heal_no_roll",
+      "when": { "class": "heal", "min": 4 },
+      "counter": { "class": "no_roll", "min": 4 },
+      "weight": 0.6,
+      "text": "Your {mine} healing cards meet its {its} no-roll damage cards: units die before you heal them.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:395 (5.1 Healing and attrition: no-roll damage)", "scripts/agent_bridge/DECK_BUILDING.md:338 (Griza weak to no-roll damage on a wounded carrier)"]
+    },
+    {
+      "id": "heal_exhaust",
+      "when": { "class": "heal", "min": 4 },
+      "counter": { "class": "exhaust", "min": 2 },
+      "weight": 0.3,
+      "text": "Your {mine} healing cards play a long game; its {its} exhaust cards cut your activations.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:395 (5.1 Healing and attrition: cards that cut the enemy's activation)"]
+    },
+    {
+      "id": "prevent_unpreventable",
+      "when": { "tag": "damage_prevent", "min": 2 },
+      "counter": { "tag": "unpreventable_damage", "min": 2 },
+      "weight": 0.5,
+      "text": "Your {mine} damage-prevention cards meet its {its} cards whose damage cannot be prevented.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:395 (5.1: Relentless damage cannot be prevented, absorbed or reduced; aimed at Sigrith and Londriel, MS-pod:Fury and Dread)"]
+    },
+    {
+      "id": "spells_hand_discard",
+      "when": { "type": "unit", "max": 11 },
+      "counter": { "tag": "hand_discard", "min": 2 },
+      "weight": 0.6,
+      "text": "Your deck runs on spells ({mine} units); its {its} forced-discard cards strip your hand.",
+      "thresholds": "a spell deck shows 11 or fewer units: scripts/agent_bridge/DECK_BUILDING.md:451; hand discard min 2 is the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:393 (5.1 Spell-heavy list: Drown in Oblivion, MS-pod:Sideboarding)"]
+    },
+    {
+      "id": "channels_cancel",
+      "when": { "type": "channel", "min": 11 },
+      "counter": { "class": "cancel", "min": 3 },
+      "weight": 0.5,
+      "text": "Your {mine} channel spells meet its {its} cancels: one counter on a key channel can derail you.",
+      "thresholds": "both mins are the rule author's reading (the shipped Polinore lists hold 11 to 15 channels)",
+      "sources": ["scripts/agent_bridge/MATCHUPS_COMMUNITY.json M6", "scripts/agent_bridge/DECK_BUILDING.md:377 (Polinore: one counter derails him)"]
+    },
+    {
+      "id": "extra_cancel",
+      "when": { "class": "extra", "min": 6 },
+      "counter": { "class": "cancel", "min": 2 },
+      "weight": 0.4,
+      "text": "Your {mine} extra-attack cards start chains; its {its} cancels can stop the opening spell.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/MATCHUPS_COMMUNITY.json M7 (a counter on the Adrenaline Rush that starts a Cleave chain)", "scripts/agent_bridge/DECK_BUILDING.md:260"]
+    },
+    {
+      "id": "cancel_units",
+      "when": { "class": "cancel", "min": 3 },
+      "counter": { "type": "unit", "min": 22 },
+      "weight": 0.5,
+      "text": "Your {mine} cancels need spells to hit; its {its} units give them little to cancel.",
+      "thresholds": "a control deck shows 3 or more counters and a swarm 22 or more units: scripts/agent_bridge/DECK_BUILDING.md:451-452",
+      "sources": ["scripts/agent_bridge/MATCHUPS_COMMUNITY.json M11", "scripts/agent_bridge/DECK_BUILDING.md:299-300 (Londriel weak to a deck of units where there is nothing to counter)", "scripts/agent_bridge/DECK_BUILDING.md:394 (5.1 Counter-heavy list: units instead of spells)"]
+    },
+    {
+      "id": "cancel_hand_discard",
+      "when": { "class": "cancel", "min": 3 },
+      "counter": { "tag": "hand_discard", "min": 2 },
+      "weight": 0.5,
+      "text": "Your {mine} cancels sit in a small hand; its {its} forced-discard cards can hit them there.",
+      "thresholds": "a control deck shows 3 or more counters: scripts/agent_bridge/DECK_BUILDING.md:452; hand discard min 2 is the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:301 (discard that hits a small hand of counters)", "scripts/agent_bridge/DECK_BUILDING.md:393"]
+    },
+    {
+      "id": "cancel_ranged",
+      "when": { "class": "cancel", "min": 3 },
+      "counter": { "tag": "ranged_units", "min": 1 },
+      "weight": 0.3,
+      "text": "Your {mine} cancels answer spells, not shooters; its ranged units press you without spells.",
+      "thresholds": "a control deck shows 3 or more counters: scripts/agent_bridge/DECK_BUILDING.md:452; ranged_units as threats.deck_tags computes it",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:300 (Londriel weak to many ranged units, MS-pod:Polinore and In'Gor by the Numbers)"]
+    },
+    {
+      "id": "ranged_reach",
+      "when": { "tag": "ranged_units", "min": 1 },
+      "counter": { "class": "reach", "min": 4 },
+      "weight": 0.4,
+      "text": "Your ranged line wants distance; its {its} cards that move and then strike close the gap.",
+      "thresholds": "ranged_units as threats.deck_tags computes it; reach min 4 is the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:392 (5.1 Ranged line: fast gap-closers)", "scripts/agent_bridge/MATCHUPS_COMMUNITY.json M3"]
+    },
+    {
+      "id": "ranged_forced",
+      "when": { "tag": "ranged_units", "min": 1 },
+      "counter": { "class": "forced", "min": 2 },
+      "weight": 0.3,
+      "text": "Your ranged line wants to stay put; its {its} push and pull cards drag your shooters out.",
+      "thresholds": "ranged_units as threats.deck_tags computes it; forced min 2 is the rule author's reading",
+      "sources": ["scripts/agent_bridge/DECK_BUILDING.md:392 (5.1 Ranged line: Telekinesis, Momentum Weaver pull)"]
+    },
+    {
+      "id": "no_roll_swarm",
+      "when": { "class": "no_roll", "min": 6 },
+      "counter": { "tag": "swarm", "min": 1 },
+      "weight": 0.5,
+      "text": "Your {mine} no-roll damage cards pick off single units; its swarm is more than they can kill.",
+      "thresholds": "no-roll min 6 is the rule author's reading (the shipped Polinore lists hold 6 to 8); swarm as threats.deck_tags computes it",
+      "sources": ["scripts/agent_bridge/MATCHUPS_COMMUNITY.json M2", "scripts/agent_bridge/DECK_BUILDING.md:376 (Polinore weak to swarms: two Twin Flames kill a Boar beacon, but not a wave)"]
+    },
+    {
+      "id": "discard_recover",
+      "when": { "tag": "hand_discard", "min": 2 },
+      "counter": { "class": "recover", "min": 2 },
+      "weight": 0.3,
+      "text": "Your {mine} forced-discard cards fill its discard pile; its {its} cards that come back use it.",
+      "thresholds": "both mins are the rule author's reading",
+      "sources": ["scripts/agent_bridge/MATCHUPS_COMMUNITY.json M14 (the units you make Jonru discard feed his Graft and Necrophage)"]
+    }
+  ]
+}

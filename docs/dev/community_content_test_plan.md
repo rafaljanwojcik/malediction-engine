@@ -199,6 +199,64 @@ Reading:
   a lethal main shot). A fix round followed (PR #183); six check games on the fixed version, one per pairing,
   were started on 2026-12-28.
 
+### Strategist with the community deck lists (24 games, 2026-12-28 and 29)
+
+The treated seat played its Seeker's community deck list with that list's advice, and got the community content
+through the game plan, the lookups and the notes; the other seat was the released default on the box deck. The same
+six pairings, seeds and seats as the run above. Run data is local (`scripts/cache/planeval15` of the games copy).
+All 24 games finished, the delivery check was clean in all 24, and no reply went over the size limit.
+
+| Measure | Strategist + deck seat minus the other seat | Plain prompt + deck (the run above) |
+|---|---|---|
+| Mean mastery lead from round 2 | +7.87 (+1.59 to +14.15) | +3.98 (-4.05 to +12.00) |
+| Final margin | +17.25 (+5.70 to +28.80) | +7.46 (-4.94 to +19.85) |
+| Games won by the treated seat | 17 of 24 | 16 of 24 |
+
+| Pairing | Lead | Margin | Won by the treated seat (of 4) |
+|---|---|---|---|
+| griza:polinore | +13.14 | +36.75 | 4 |
+| morrida:nartak | +12.73 | +25.50 | 3 |
+| polinore:jonru | +7.20 | +10.25 | 3 |
+| thundersteps:jonru | +6.94 | +16.75 | 3 |
+| polinore:nartak | +3.73 | +5.50 | 2 |
+| nartak:jonru | +3.50 | +8.75 | 2 |
+
+- This is the first run of this comparison whose interval stays above zero.
+- The two runs are not a clean comparison of Strategist against plain prompt: the fix round of PR #183 and the
+  check-game fixes lie between them.
+- The gain shows in relic claims (+1.51 a round; +0.18 in the share of reachable claims taken) and in mastery given
+  away (1.73 less a round). Part of the lead is there after round 1 (+4.00, +0.50 to +7.50).
+- Jonru and Nar'Tak have no Malediction Stats list and played the lists built from the guides.
+- The pilots' fault reports (missed no-roll spells and movement in the threat figures, plan forms refused or
+  dropped, several possible engine faults) went into the fix rounds S402 to S404.
+
+### Top-ranked malediction.gg lists, no advice (24 games, 2026-12-29)
+
+The treated seat played its Seeker's top-ranked malediction.gg list (`scripts/agent_bridge/ranked_decks.json`) with
+the released prompt: no community advice, no list advice, no plan, lookups or notes. The other seat was the released
+default on the box deck. The same pairings, seeds and seats. Run data is local (`scripts/cache/planeval17` of the
+games copy). All 24 games finished and the delivery check was clean for all 48 seats.
+
+| Measure | Ranked deck seat minus the other seat |
+|---|---|
+| Mean mastery lead from round 2 | +4.84 (-1.91 to +11.58) |
+| Final margin | +8.46 (-3.68 to +20.60) |
+| Games won by the ranked deck seat | 16 of 24 |
+
+| Pairing | Lead | Margin | Won by the treated seat (of 4) |
+|---|---|---|---|
+| griza:polinore | +13.44 | +21.5 | 3 |
+| thundersteps:jonru | +10.58 | +16.0 | 3 |
+| polinore:jonru | +2.25 | +3.75 | 3 |
+| morrida:nartak | +1.91 | +2.0 | 2 |
+| polinore:nartak | +1.77 | +10.0 | 3 |
+| nartak:jonru | -0.94 | -2.5 | 2 |
+
+- About the same as the Malediction Stats lists with their advice on the plain prompt (+3.98, 16 of 24); no interval
+  excludes zero. The ranked lists alone show no clear gain over the lists we had.
+- Griza's ranked list is her Malediction Stats list. Nar'Tak's ranked list lost all three of its first-half games
+  and won two of three in the second half.
+
 ### Where the community deck lists come from (state on 2026-12-28)
 
 Six of the twelve Seekers have a list (`scripts/agent_bridge/community_decks.json`). None was chosen by win rate:

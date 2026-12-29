@@ -46,6 +46,10 @@ local function all_lists()
         for _, l in ipairs(box.community) do
             out[#out + 1] = { label = "community " .. key .. "/" .. l.name, key = key, cards = l.cards }
         end
+        -- (S394) the top-ranked lists too
+        for _, l in ipairs(box.ranked or {}) do
+            out[#out + 1] = { label = "ranked " .. key .. "/" .. l.name, key = key, cards = l.cards }
+        end
     end
     return out
 end

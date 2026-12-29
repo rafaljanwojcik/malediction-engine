@@ -5,6 +5,8 @@
 -- After a load everything is as for a custom deck before. Beside the link import, a "Build here" MOCK (a Seeker row
 -- that only marks a pick, placeholder slots, "0 / 30 cards", a preview line); it changes nothing of the deck, the
 -- analysis or the counter, and switching back to "Import by link" restores the real state.
+-- AMENDED S395: "Build here" is the real builder now (s395, s396); what stays from S391: switching ways changes
+-- nothing of the deck in use, the analysis or the counter, and switching back restores the link view.
 require("spec.tts_mock")
 require("lua.config")
 require("lua.cards")
@@ -16,7 +18,10 @@ require("lua.ui")
 require("lua.setup")
 require("lua.data.card_spawn_db")
 require("lua.data.deck_lists")
+-- AMENDED S395: the Workshop's builder rules and their data load with the screen (lua/_build_order.txt)
+require("lua.data.workshop_data")
 require("lua.deck_build")
+require("lua.workshop_build")
 require("lua.decks_ui")
 require("lua.analyser_ui")
 
@@ -67,13 +72,15 @@ before_each(function()
     UI_Engine.landing_open = true
     record()
     A.close(true)
-    A.sides = {}
+    -- AMENDED S395: A.reset (was A.sides = {}): the builder's list and the counter state are session state too
+    A.reset()
     record()
 end)
 
 after_each(function()
     A.close(true)
-    A.sides = {}
+    -- AMENDED S395: A.reset (was A.sides = {}): the builder's list and the counter state are session state too
+    A.reset()
     _tts_mock.restore()
 end)
 
@@ -97,7 +104,8 @@ describe("S391 X: your column's XML", function()
         assert.are.equal("onAnalyserMode_1", attr(m1, "onClick"))
         assert.are.equal("onAnalyserMode_2", attr(m2, "onClick"))
         assert.are.equal("Import by link", attr(m1, "text"))
-        assert.are.equal("Build here (preview)", attr(m2, "text"))
+        -- AMENDED S395: the builder is real: no "(preview)"
+        assert.are.equal("Build here", attr(m2, "text"))
         local x1, y1 = attr(m1, "offsetXY"):match("^(%d+) %-(%d+)$")
         local x2, y2 = attr(m2, "offsetXY"):match("^(%d+) %-(%d+)$")
         assert.are.equal(y1, y2)
@@ -118,25 +126,25 @@ describe("S391 X: your column's XML", function()
         end
     end)
 
-    it("X3. the empty lines and the mock are declared hidden, the preview line inside the mock", function()
+    -- AMENDED S395: the mock is the builder: no preview line; one "+" outline per rank row (declared hidden, placed
+    -- by the paint); the clickable parts are the Seeker row, the tiles, the three "+" and USE THIS DECK
+    it("X3. the empty lines and the builder are declared hidden", function()
         local xml = A.get_xml()
         for id, text in pairs({
-            engineAnalyserEmpty_Mine = "Paste your malediction.gg deck link and press LOAD",
+            engineAnalyserEmpty_Mine = "Paste your malediction.gg deck link and press LOAD, or build a deck here",
             engineAnalyserEmpty_Counter = "Load your deck to see counter decks",
             engineAnalyserMidEmpty = "Load your deck to see its analysis",
         }) do
-            local s = assert(xml:find('<Panel id="' .. id .. '" active="false"', 1, true), id)
-            assert.is_truthy(xml:find('text="' .. text .. '"', s, true), id)
+            local s0 = assert(xml:find('<Panel id="' .. id .. '" active="false"', 1, true), id)
+            assert.is_truthy(xml:find('text="' .. text .. '"', s0, true), id)
         end
-        local b = assert(xml:find('<Panel id="engineAnalyserBuild" active="false"', 1, true))
-        local pv = assert(xml:find("Preview: building a deck here comes in a later version", 1, true))
+        local b0 = assert(xml:find('<Panel id="engineAnalyserBuild" active="false"', 1, true))
+        assert.is_nil(xml:find("Preview", 1, true))
         local ring = assert(xml:find('id="engineAnalyserSeekerRing_1"', 1, true))
-        local head = assert(xml:find("Cards this Seeker may use", 1, true))
-        assert.is_true(b < ring and b < pv and b < head)
+        assert.is_true(b0 < ring)
         assert.is_truthy(xml:find('id="engineAnalyserBuildCount"', 1, true))
-        -- the mock's slots answer no pointer (none starts anything)
-        local mock = xml:sub(b, xml:find('id="engineAnalyserCount_Mine"', 1, true))
-        -- one labelled row with a single "+" outline per card rank, named and limited by DeckBuild.COPY_LIMIT
+        local mock = xml:sub(b0, xml:find('id="engineAnalyserCount_Mine"', 1, true))
+        -- one labelled row per card rank, named and limited by DeckBuild.COPY_LIMIT
         for _, rank in ipairs({ "basic", "elite", "unique" }) do
             local n = DeckBuild.COPY_LIMIT[rank]
             local label = rank:sub(1, 1):upper()
@@ -150,17 +158,21 @@ describe("S391 X: your column's XML", function()
         for _ in mock:gmatch('text="%+"') do
             plus = plus + 1
         end
-        -- one empty outline per row, the place after the row's cards (none in the mock)
         assert.are.equal(3, plus)
-        assert.is_truthy(mock:find('text="0 / 30 cards"', 1, true))
         local n = 0
         for tag in mock:gmatch("<%a+[^>]*>") do
             if tag:find("onClick=", 1, true) then
                 n = n + 1
-                assert.is_truthy(tag:find('onClick="onAnalyserSeeker_%d+"'), tag)
+                assert.is_truthy(
+                    tag:find('onClick="onAnalyserSeeker_%d+"')
+                        or tag:find('onClick="onAnalyserTileClick"', 1, true)
+                        or tag:find('onClick="onAnalyserPlus_%d"')
+                        or tag:find('onClick="onAnalyserUseDeck"', 1, true),
+                    tag
+                )
             end
         end
-        assert.are.equal(#A.SEEKERS, n)
+        assert.are.equal(#A.SEEKERS + A.BT_SLOTS + 3 + 1, n)
     end)
 end)
 
@@ -190,7 +202,9 @@ describe("S391 E: before a deck is loaded", function()
         -- the counter: one line, its icons greyed and inert
         assert.are.equal("true", writes["engineAnalyserEmpty_Counter.active"])
         assert.are.equal("COUNTER DECK", writes["engineAnalyserName_Counter.text"])
-        assert.are.equal("false", writes["engineAnalyserRule.active"])
+        -- AMENDED S395: the candidate's source and why lines (was the counter rule's line)
+        assert.are.equal("false", writes["engineAnalyserCounterInfo.active"])
+        assert.are.equal("false", writes["engineAnalyserAction_4.active"])
         for n = 1, 3 do
             assert.are.equal(C.frame, writes["engineAnalyserIconRing_Counter_" .. n .. ".color"], n)
             assert.are.equal(C.dim, writes["engineAnalyserIconLabel_Counter_" .. n .. ".color"], n)
@@ -201,15 +215,15 @@ describe("S391 E: before a deck is loaded", function()
             _G["onAnalyserIcon_Counter_" .. n]({ color = "Red" })
             assert.is_nil(writes["engineAnalyserStatus_Counter.text"], n)
         end
-        -- the three buttons: greyed and inert
+        -- the buttons: greyed and inert (AMENDED S395: four)
         A.close(true)
         record()
         A.open("Red")
-        for n = 1, 3 do
+        for n = 1, #A.ACTIONS do
             assert.are.equal("false", writes["engineAnalyserAction_" .. n .. ".interactable"], n)
             assert.are.equal(C.dim, writes["engineAnalyserAction_" .. n .. ".textColor"], n)
         end
-        for n = 1, 3 do
+        for n = 1, #A.ACTIONS do
             record()
             assert.is_false(A.action(n))
             _G["onAnalyserAction_" .. n]({ color = "Red" })
@@ -232,23 +246,29 @@ describe("S391 E: before a deck is loaded", function()
         assert.are.equal("true", writes["engineAnalyserMidSub.active"])
         assert.is_truthy(writes["engineAnalyserDeckLine.text"]:find("Custom, 30 cards", 1, true))
         assert.is_truthy(writes["engineAnalyserDeckLine.text"]:find("Griza", 1, true))
-        assert.are.equal(A.counter_for("griza"), A.sides.counter.seeker)
+        -- AMENDED S395: the counter is the first candidate (WorkshopCounter not loaded here: the fallback)
+        assert.are.equal(A._fallback_candidates("griza")[1].seeker, A.sides.counter.seeker)
         assert.are.equal("false", writes["engineAnalyserEmpty_Counter.active"])
-        assert.are.equal("true", writes["engineAnalyserRule.active"])
+        assert.are.equal("true", writes["engineAnalyserCounterInfo.active"])
         assert.are.equal("true", writes["engineAnalyserCard_Counter_1.active"])
         assert.are.equal(C.gold, writes["engineAnalyserIconRing_Counter_2.color"])
         -- the first load names no switch; a second deck of another Seeker does
         assert.is_nil(writes["engineAnalyserStatus_Mine.text"]:find("switched", 1, true))
-        for n = 1, 3 do
+        -- AMENDED S395: the two test games and Build another counter are live; Apply changes waits for the agent
+        for _, n in ipairs({ 1, 2, 4 }) do
             assert.are.equal("true", writes["engineAnalyserAction_" .. n .. ".interactable"], n)
         end
-        assert.are.equal("PLAY A TEST GAME: not built yet.", A.action(1))
+        assert.are.equal("false", writes["engineAnalyserAction_3.interactable"])
+        local saved = rawget(_G, "WorkshopPlay")
+        rawset(_G, "WorkshopPlay", nil)
+        assert.are.equal(A.NO_PLAY, A.action(1))
+        rawset(_G, "WorkshopPlay", saved)
         assert.is_true(A.apply_import(import_of("thundersteps"), nil, nil))
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("Seeker switched to Thundersteps", 1, true))
-        assert.are.equal(A.counter_for("thundersteps"), A.sides.counter.seeker)
-        -- the counter's own sources stay as they are
+        assert.are.equal(A._fallback_candidates("thundersteps")[1].seeker, A.sides.counter.seeker)
+        -- the counter's own sources stay as they are (AMENDED S395: Top ranked, not Official)
         assert.is_true(A.click_icon("counter", 3, "Red"))
-        assert.are.equal("official", A.choice_of("counter").kind)
+        assert.are.equal("ranked", A.choice_of("counter").kind)
     end)
 
     it("E3. a refused load keeps the empty state; your column offers no other source", function()
@@ -267,6 +287,7 @@ describe("S391 E: before a deck is loaded", function()
     end)
 end)
 
+-- AMENDED S395: the mock is the builder (s396 covers what it does); these keep what S391 asked of the switch
 describe("S391 B: the Build here mock", function()
     it("B1. the switch: the mock replaces the link row and the wall; Import by link brings them back", function()
         A.open("Red")
@@ -284,7 +305,8 @@ describe("S391 B: the Build here mock", function()
         assert.are.equal("false", writes["engineAnalyserStatus_Mine.active"])
         assert.are.equal("false", writes["engineAnalyserCount_Mine.active"])
         assert.are.equal(C.gold, writes["engineAnalyserMode_2.colors"]:match("^[^|]+"))
-        assert.are.equal("0 / 30 cards", writes["engineAnalyserBuildCount.text"])
+        -- AMENDED S395: the builder's status line (WorkshopBuild.status)
+        assert.are.equal("0 cards (30 to 50): pick a Seeker first", writes["engineAnalyserBuildCount.text"])
         _G.onAnalyserMode_1({ color = "Red" })
         assert.are.equal("link", A.mode)
         assert.are.equal("false", writes["engineAnalyserBuild.active"])
@@ -303,41 +325,46 @@ describe("S391 B: the Build here mock", function()
         assert.are.equal("true", writes["engineAnalyserEmpty_Mine.active"])
     end)
 
-    it("B2. a Seeker pick only marks it; nothing of the deck, the analysis or the counter changes", function()
-        A.open("Red")
-        A.apply_import(import_of("griza"), nil, nil)
-        local before = deep_copy(A.sides)
-        record()
-        A.set_mode("build", "Red")
-        _G.onAnalyserSeeker_3({ color = "Red" })
-        assert.are.equal(A.SEEKERS[3], A.build_pick)
-        assert.are.equal(C.gold, writes["engineAnalyserSeekerRing_3.color"])
-        assert.are.equal(C.frame, writes["engineAnalyserSeekerRing_1.color"])
-        assert.is_truthy(writes["engineAnalyserBuildHead.text"]:find("Thundersteps", 1, true))
-        _G.onAnalyserSeeker_5({ color = "Red" })
-        assert.are.equal(C.frame, writes["engineAnalyserSeekerRing_3.color"])
-        A.set_mode("link", "Red")
-        assert.are.same(before, A.sides)
-        for _, k in ipairs(order) do
-            for _, untouched in ipairs({
-                "engineAnalyserNumbers",
-                "engineAnalyserDeckLine",
-                "engineAnalyserType",
-                "engineAnalyserBar",
-                "engineAnalyserMidEmpty",
-                "engineAnalyserCard_Counter",
-                "engineAnalyserName_",
-                "engineAnalyserPortrait_",
-                "engineAnalyserIcon",
-                "engineAnalyserAction",
-                "engineAnalyserStatus.",
-            }) do
-                assert.is_nil(k:find(untouched, 1, true) == 1 and k or nil)
+    -- AMENDED S395: a Seeker pick picks the builder's pool (it is real now); still nothing of the deck in use, the
+    -- analysis or the counter changes until USE THIS DECK
+    it(
+        "B2. a Seeker pick picks the builder's; nothing of the deck in use, the analysis or the counter changes",
+        function()
+            A.open("Red")
+            A.apply_import(import_of("griza"), nil, nil)
+            local before = deep_copy(A.sides)
+            record()
+            A.set_mode("build", "Red")
+            _G.onAnalyserSeeker_3({ color = "Red" })
+            assert.are.equal(A.SEEKERS[3], A.build.seeker)
+            assert.are.equal(C.gold, writes["engineAnalyserSeekerRing_3.color"])
+            assert.are.equal(C.frame, writes["engineAnalyserSeekerRing_1.color"])
+            assert.is_truthy(writes["engineAnalyserBuildHead.text"]:find("Thundersteps", 1, true))
+            _G.onAnalyserSeeker_5({ color = "Red" })
+            assert.are.equal(C.frame, writes["engineAnalyserSeekerRing_3.color"])
+            A.set_mode("link", "Red")
+            assert.are.same(before, A.sides)
+            for _, k in ipairs(order) do
+                for _, untouched in ipairs({
+                    "engineAnalyserNumbers",
+                    "engineAnalyserDeckLine",
+                    "engineAnalyserType",
+                    "engineAnalyserBar",
+                    "engineAnalyserMidEmpty",
+                    "engineAnalyserCard_Counter",
+                    "engineAnalyserName_",
+                    "engineAnalyserPortrait_",
+                    "engineAnalyserIcon",
+                    "engineAnalyserAction",
+                    "engineAnalyserStatus.",
+                }) do
+                    assert.is_nil(k:find(untouched, 1, true) == 1 and k or nil)
+                end
             end
+            -- a pick outside the builder changes nothing
+            assert.is_false(A.pick_build_seeker(2, "Red"))
         end
-        -- a pick outside the mock changes nothing
-        assert.is_false(A.pick_build_seeker(2, "Red"))
-    end)
+    )
 
     it("B3. the mock hides your wall's zoom and refuses a new one; the counter's still zooms", function()
         A.open("Red")

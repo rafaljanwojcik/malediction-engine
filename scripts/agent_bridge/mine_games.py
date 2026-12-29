@@ -198,6 +198,12 @@ def load(path: str | Path, seat: str | None = None) -> dict:
             "arm": arm_of(sw),
             "seed": row.get("seed") if isinstance(row, dict) else None,
         }
+        if isinstance(sw, dict) and "deck" in sw:
+            # S393: the deck the seat played, as the host recorded it (--deck-seat: the list's name and card counts;
+            # None: its box deck); no key when the host had no --deck-seat (eval_pairs analyze checks it)
+            rec["two_seat"]["deck"] = (
+                {"name": str(sw["deck"]), "cards": dict(sw.get("deck_cards") or {})} if sw.get("deck") else None
+            )
     return rec
 
 
@@ -2331,6 +2337,8 @@ def mine(rec_or_path) -> dict:
         out["game_plan"] = ts.get("game_plan")
         out["lessons"] = ts.get("lessons")
         out["arm"] = ts.get("arm")
+        if "deck" in ts:
+            out["deck"] = ts["deck"]  # S393: the deck the seat played (load: the host's seat_switches row)
         if ts.get("seed") is not None:
             out["seed"] = ts.get("seed")
     out["scalars"] = scalars(out)

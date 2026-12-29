@@ -202,17 +202,31 @@ def plan_games(
 # (community_decks.json) with that list's advice
 # Step 12: "community_plan" (label cpr): the community content inside the treated seat's plan, lookups and notes
 # (--community-mode plan, with the game plan, the lessons and the frozen notes store, the lookups and the tuned guide)
-COMMUNITY_ARMS = ("community_general", "community_seeker", "community_deck", "community_plan")
+# S393: "community_plan_deck" (label cpd): exactly the community_plan seat, and it plays its Seeker's first community
+# deck list with that list's advice (the community_deck arm's --deck-seat / --deck-list: the handbook's YOUR DECK LIST
+# block with its LIST ADVICE)
+COMMUNITY_ARMS = ("community_general", "community_seeker", "community_deck", "community_plan", "community_plan_deck")
 # the community arms whose treated seat is shown the notes (--notes-file required); the others take none
-COMMUNITY_NOTES_ARMS = ("community_plan",)
+COMMUNITY_NOTES_ARMS = ("community_plan", "community_plan_deck")
 # each community arm's --community-mode
 COMMUNITY_MODE_OF = {
     "community_general": "general",
     "community_seeker": "seeker",
     "community_deck": "seeker",
     "community_plan": "plan",
+    "community_plan_deck": "plan",
 }
-ARMS = ("plan", "notes", "full", "tuned", *COMMUNITY_ARMS)
+# S393: the deck alone: the treated seat is the released seat of the community arms (no community advice, no plan, no
+# notes, no lookups; the tuned guide) playing a deck list in place of its box deck, without the list's advice:
+# "deck_only" (label dko) its Seeker's first list of community_decks.json, "ranked_deck" (label rdk) its first list
+# of ranked_decks.json (--deck-file)
+DECK_ONLY_ARMS = ("deck_only", "ranked_deck")
+# the arms whose treated seat plays a deck list in place of its box deck
+DECK_ARMS = ("community_deck", "community_plan_deck", *DECK_ONLY_ARMS)
+ARMS = ("plan", "notes", "full", "tuned", *COMMUNITY_ARMS, *DECK_ONLY_ARMS)
+# the arms played against the released seat, and the ones whose treated seat is shown no notes (--notes-file refused)
+RELEASED_ARMS = ("tuned", *COMMUNITY_ARMS, *DECK_ONLY_ARMS)
+NO_NOTES_ARMS = (*(a for a in COMMUNITY_ARMS if a not in COMMUNITY_NOTES_ARMS), *DECK_ONLY_ARMS)
 # S302 (M13): what the other seat gets: nothing (the control, the default) or the notes (plan + notes against notes).
 # S321: "bare": no notes, no plan, no combo sheet, no lookups (`threats` and `combos` refused); "sheets": the combo
 # sheet and the lookups, no notes, no plan. Every seat keeps the board facts and every fault fix.
@@ -231,6 +245,9 @@ ARM_PAIRINGS = {
     ("community_seeker", "released"): "community_seeker_vs_released",
     ("community_deck", "released"): "community_deck_vs_released",
     ("community_plan", "released"): "community_plan_vs_released",
+    ("community_plan_deck", "released"): "community_plan_deck_vs_released",
+    ("deck_only", "released"): "deck_only_vs_released",
+    ("ranked_deck", "released"): "ranked_deck_vs_released",
 }
 # the id's word for each arm pairing ("pvn": plan + notes against notes)
 ARM_WORDS = {
@@ -244,9 +261,14 @@ ARM_WORDS = {
     "community_seeker_vs_released": "csr",
     "community_deck_vs_released": "csd",
     "community_plan_vs_released": "cpr",
+    "community_plan_deck_vs_released": "cpd",
+    "deck_only_vs_released": "dko",
+    "ranked_deck_vs_released": "rdk",
 }
 WORD_PAIRING = {w: ap for ap, w in ARM_WORDS.items()}
 COMMUNITY_PAIRINGS = tuple(ARM_PAIRINGS[(a, "released")] for a in COMMUNITY_ARMS)
+# S393: every arm pairing against the released seat
+RELEASED_PAIRINGS = tuple(ARM_PAIRINGS[(a, "released")] for a in RELEASED_ARMS)
 # each arm pairing's (treated arm, other seat's arm)
 PAIRING_ARMS = {ap: arms for arms, ap in ARM_PAIRINGS.items()}
 # S321: the per-seat lookups switch the full / bare / sheets arms need from cli.py (`serve --two-seats --lookups-seat
@@ -264,6 +286,24 @@ COMMUNITY_MODE_FLAG = "--community-mode"
 # S302: the per-seat community deck list (`serve --two-seats --deck-seat p1|p2|both|none --deck-list NAME`)
 DECK_SEAT_FLAG = "--deck-seat"
 DECK_LIST_FLAG = "--deck-list"
+# S393: the host switches the deck_only / ranked_deck arms need, in the host since S395 (cli.py `serve`,
+# two_seats.seat_switches(deck_file=, deck_advice=), core.handbook_text): `--deck-file PATH` (the file the deck seat's
+# list is read from, the shape of community_decks.json; default community_decks.json) and `--deck-advice off` (the
+# deck seat's handbook has the list without its advice). DECK_HOST_CHANGE is now only the error for a host older than
+# S395 (seat_handbook's TypeError, the advice check)
+DECK_FILE_FLAG = "--deck-file"
+DECK_ADVICE_FLAG = "--deck-advice"
+DECK_HOST_CHANGE = (
+    "the host does not know --deck-file / --deck-advice yet: two_seats.seat_switches(deck_file=, deck_advice=) (the "
+    "list read from that file, its advice off), cli.py `serve` passing both, and core.handbook_text showing the deck "
+    "seat's list from its resolved cards without the LIST ADVICE block"
+)
+# S393: the ranked deck lists (the ranked_deck arm): the shape of community_decks.json, the first list per Seeker
+RANKED_DECKS_PATH = Path(__file__).resolve().parent / "ranked_decks.json"
+COMMUNITY_DECKS_NAME = "community_decks.json"
+# the handbook's deck block and its advice (core.deck_list_block): what the delivery check looks for
+DECK_LIST_HEAD = "YOUR DECK LIST:"
+LIST_ADVICE_HEAD = "LIST ADVICE ("
 # the commands of the lookups switch (what a bare seat's brief leaves out)
 LOOKUP_COMMANDS = ("threats", "combos")
 
@@ -287,9 +327,68 @@ def _arm_word(row: dict) -> str:
         return "notes"
     if row.get("arm") == "full":
         return ARM_WORDS[arm_pairing("full", row.get("against") or "bare")]
-    if row.get("arm") in ("tuned", *COMMUNITY_ARMS):
+    if row.get("arm") in RELEASED_ARMS:
         return ARM_WORDS[arm_pairing(row["arm"], row.get("against") or "released")]
     return "pvn" if row.get("against") == "notes" else "plan"
+
+
+def deck_sha(cards: dict) -> str:
+    """S393: the sha256 of a deck list's cards ({card: copies}, keys sorted): the list's identity in the manifest."""
+    import hashlib
+
+    return hashlib.sha256(json.dumps(dict(cards), sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def deck_file_list(path, seeker: str, name: str | None = None) -> dict:
+    """S393: a Seeker's deck list from a file of the shape of community_decks.json (the ranked_deck arm's
+    ranked_decks.json): by name (None or "first": its first list), checked as two_seats.community_list checks one:
+    {"seeker", "name", "cards", "source"}. ValueError with a plain message: no file, a file that is no JSON object, no
+    list for the Seeker, an unknown name, an illegal list."""
+    import two_seats as T
+
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(
+            f"no deck list file {p} (the ranked_deck arm reads the Seekers' lists from it: the shape of "
+            f'{COMMUNITY_DECKS_NAME}, {{"<seeker>": {{"<list>": {{"source": ..., "cards": {{...}}}}}}}})'
+        )
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ValueError(f"the deck list file {p} is not JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"the deck list file {p} holds no object of Seekers")
+    data = {k: v for k, v in data.items() if not str(k).startswith("_") and isinstance(v, dict)}
+    lists = data.get(str(seeker))
+    if not lists:
+        raise ValueError(
+            f"no deck list for {seeker} in {p.name} (it has lists for {', '.join(sorted(data)) or 'none'})"
+        )
+    key = next(iter(lists)) if name in (None, "", "first") else str(name)
+    if key not in lists:
+        raise ValueError(f"{seeker} has no deck list {key!r} in {p.name}; its lists: {', '.join(lists)}")
+    entry = lists[key] if isinstance(lists[key], dict) else {}
+    cards = dict(entry.get("cards") or {})
+    bad = T.deck_problems(cards)
+    if bad:
+        raise ValueError(f"the {seeker} list {key!r} of {p.name} is not a legal deck: " + "; ".join(bad))
+    return {"seeker": str(seeker), "name": key, "cards": cards, "source": str(entry.get("source") or "")}
+
+
+def _deck_flags(row: dict, seat: str, arm: str, deck_file=None) -> list:
+    """S393: the deck seat's `serve` flags of a deck arm: --deck-seat X --deck-list <the treated Seeker's first list>
+    (community_decks.json, checked by two_seats.community_list; ranked_deck: the deck file's, --deck-file F), and
+    --deck-advice off for the deck-only arms. A Seeker without a list, or an illegal list, is a ValueError."""
+    import two_seats as T
+
+    if arm == "ranked_deck":
+        f = Path(deck_file) if deck_file else RANKED_DECKS_PATH
+        out = [DECK_SEAT_FLAG, seat, DECK_LIST_FLAG, deck_file_list(f, row[seat])["name"], DECK_FILE_FLAG, str(f)]
+    else:
+        out = [DECK_SEAT_FLAG, seat, DECK_LIST_FLAG, T.community_list(row[seat])["name"]]
+    if arm in DECK_ONLY_ARMS:
+        out += [DECK_ADVICE_FLAG, "off"]
+    return out
 
 
 def label(row: dict) -> str:
@@ -307,13 +406,15 @@ def serve_args(
     arm: str | None = None,
     notes_file: str | None = None,
     against: str | None = None,
+    deck_file: str | None = None,
 ) -> list:
     """The exact argument list of `cli.py` for one game (the global options, then `serve`). S298: `arm` (default the
     row's, else "plan"): "plan" gives the treated seat (row["plan_seat"]) the game plan, and with `notes_file` the
     lessons switch and the notes; "notes" gives it the lessons switch and the notes (`notes_file` required) and no
     game plan. S302: `against` (default the row's, else "control"): "control" gives the other seat neither; "notes"
     gives it the lessons switch and the notes (`--lessons-seat both`; `notes_file` required), so the treated seat's
-    plan is measured against notes alone."""
+    plan is measured against notes alone. S393: `deck_file` (the ranked_deck arm: the deck list file; default
+    ranked_decks.json)."""
     missing = [n for n, v in (("--token-dir", token_dir), ("--workdir-base", workdir_base)) if v is None]
     if missing:
         raise ValueError(
@@ -357,6 +458,18 @@ def serve_args(
         seat = row["plan_seat"]
         out += ["--game-plan-seat", seat, "--lessons-seat", seat, LOOKUPS_SEAT_FLAG, seat, GUIDE_SEAT_FLAG, "both"]
         out += [COMMUNITY_SEAT_FLAG, seat, COMMUNITY_MODE_FLAG, COMMUNITY_MODE_OF[arm]]
+        if arm in DECK_ARMS:
+            # S393 (cpd): and the treated seat plays its Seeker's first community list, with its advice
+            out += _deck_flags(row, seat, arm)
+    elif arm in DECK_ONLY_ARMS:
+        # S393: the treated seat is the released seat (the tuned guide; no plan, notes, lookups or community advice:
+        # --community-seat none, so both seats' community mode is "off", as the other community arms' released seat)
+        # playing a deck list without its advice (--deck-advice off; ranked_deck: the list from --deck-file)
+        if notes_file:
+            raise ValueError(f"the {arm} arm shows no notes to either seat: leave out --notes-file")
+        seat = row["plan_seat"]
+        out += ["--game-plan-seat", "none", "--lessons-seat", "none", LOOKUPS_SEAT_FLAG, "none", GUIDE_SEAT_FLAG]
+        out += ["both", COMMUNITY_SEAT_FLAG, "none", *_deck_flags(row, seat, arm, deck_file)]
     elif arm in COMMUNITY_ARMS:
         # today's player default on both seats (the tuned deck guide; no plan, no notes, no lookups: --guide-seat both),
         # the community advice on the treated seat (--community-seat X --community-mode M; the other seat's mode off)
@@ -365,12 +478,10 @@ def serve_args(
         seat = row["plan_seat"]
         out += ["--game-plan-seat", "none", "--lessons-seat", "none", LOOKUPS_SEAT_FLAG, "none", GUIDE_SEAT_FLAG]
         out += ["both", COMMUNITY_SEAT_FLAG, seat, COMMUNITY_MODE_FLAG, COMMUNITY_MODE_OF[arm]]
-        if arm == "community_deck":
+        if arm in DECK_ARMS:
             # S302: the treated seat plays its Seeker's first community deck list (checked here: a Seeker without one,
             # or an illegal list, is a ValueError before any game)
-            import two_seats as T
-
-            out += [DECK_SEAT_FLAG, seat, DECK_LIST_FLAG, T.community_list(row[seat])["name"]]
+            out += _deck_flags(row, seat, arm)
     elif arm == "notes":
         if not notes_file:
             raise ValueError("the notes arm needs --notes-file FILE: the notes are all its seat gets")
@@ -390,7 +501,7 @@ def serve_args(
             out += ["--lessons-seat", row["plan_seat"], "--lessons-file", str(Path(lessons_dir) / LESSONS_FILE)]
         elif notes_file:
             out += ["--lessons-seat", row["plan_seat"]]
-    if arm not in ("tuned", *COMMUNITY_ARMS):
+    if arm not in RELEASED_ARMS:
         # (2026-12-26) both seats on the released DECKS.md, as before the tuned guide became the default (the tuned
         # and community arms give both seats their own guide switch)
         out += [RELEASED_GUIDES_FLAG]
@@ -592,7 +703,7 @@ def game_id(row: dict) -> str:
     return f"{row['p1']}_{row['p2']}_s{row['seed']}_{_arm_word(row)}{row['plan_seat']}"
 
 
-ARM_WORD_RX = "plan|notes|pvn|fvb|fvs|tvr|cgr|csr|csd|cpr"
+ARM_WORD_RX = "plan|notes|pvn|fvb|fvs|tvr|cgr|csr|csd|cpr|cpd|dko|rdk"
 
 
 def pair_of(gid: str) -> str:
@@ -614,6 +725,7 @@ def manifest(rows: list, lessons_dir: str, brief_dir: str | None = None, **kw) -
     lessons file) is optional."""
     games = []
     notes_info = kw.pop("notes_info", None)
+    deck_info = kw.pop("deck_info", None)  # S393: the frozen deck file (freeze_deck_file), ranked_deck
     arm = kw.get("arm") or "plan"
     against = kw.get("against") or "control"
     ap = arm_pairing(arm, against)
@@ -660,8 +772,10 @@ def manifest(rows: list, lessons_dir: str, brief_dir: str | None = None, **kw) -
         # (2026-12-26) the handbook each seat's server serves (what its brief carries): the delivery check's reference
         g["handbooks"] = {s: handbook_facts(seat_handbook(g, s)) for s in ("player1", "player2")}
         if DECK_SEAT_FLAG in args:
-            # S302: each seat's community deck list (its name, source and card counts); None: its box deck
+            # S302: each seat's community deck list (its name, source and card counts); None: its box deck. S393: with
+            # its file, its sha256 (deck_sha) and whether its advice is shown; the handbooks checked against it
             g["decks"] = seat_deck_lists(g)
+            check_deck_handbooks(g)
         games.append(g)
     return {
         "design": {
@@ -687,6 +801,9 @@ def manifest(rows: list, lessons_dir: str, brief_dir: str | None = None, **kw) -
             "notes_file": kw.get("notes_file"),
             "notes": notes_info,
             **({"community_files": dict(community_files)} if community_files is not None else {}),
+            # S393: the list each treated Seeker plays (name, file, sha256), and the deck file the design froze
+            **({"decks": treated_decks(games)} if arm in DECK_ARMS else {}),
+            **({"deck_file": dict(deck_info)} if deck_info is not None else {}),
         },
         "pairings": pairing_lines(rows),
         "games": games,
@@ -713,6 +830,14 @@ ARM_TEXT = {
     "plan and a line a round, community plays after the sheet, matchup notes after `threats deck`, the community notes "
     "merged into the notes; the handbook with the swaps and the setup block only (--game-plan-seat X --lessons-seat X "
     "--lookups-seat X --guide-seat both --community-seat X --community-mode plan --notes-file F)",
+    "community_plan_deck": "as community_plan, and it plays its Seeker's first community deck list "
+    "(community_decks.json) instead of the box deck, its handbook with the list and its advice (--deck-seat X "
+    "--deck-list NAME)",
+    "deck_only": "the released seat's configuration (no community advice, no plan, no notes, no combo sheet, no "
+    "lookups; the tuned guide), playing its Seeker's first community deck list (community_decks.json) instead of the "
+    "box deck: its handbook with the list, without the list's advice (--community-seat none --deck-seat X --deck-list "
+    "NAME --deck-advice off)",
+    "ranked_deck": "as deck_only, with its Seeker's first list of ranked_decks.json (--deck-file F)",
 }
 AGAINST_TEXT = {
     "control": "no plan and no notes",
@@ -773,20 +898,69 @@ def _flag(args: list, name: str):
 
 def seat_deck_lists(game: dict) -> dict:
     """S302: each seat's community deck list as a game's `serve` arguments name it (--deck-seat / --deck-list, read
-    as cli.serve reads them): {seat: {"name", "source", "cards"} or None (its box deck)}."""
+    as cli.serve reads them): {seat: {"name", "source", "cards", "file", "sha256", "advice"} or None (its box deck)}.
+    S393: "file" the list file's name (community_decks.json, or the --deck-file's), "sha256" deck_sha of the cards,
+    "advice" False with --deck-advice off. The lists are read here (two_seats.community_list; deck_file_list for a
+    --deck-file), not by the host, so the record is the design's own reading of the list."""
     import two_seats as T
 
     args = [str(a) for a in game["args"]]
     sw = T.seat_switches(True, deck_seat=_flag(args, DECK_SEAT_FLAG), deck_list=_flag(args, DECK_LIST_FLAG))
-    lists = T.seat_decks(sw, game["seekers"])
-    return {
-        s: (
-            {"name": lists[s]["name"], "source": lists[s]["source"], "cards": dict(lists[s]["cards"])}
-            if s in lists
-            else None
-        )
-        for s in ("player1", "player2")
-    }
+    path = _flag(args, DECK_FILE_FLAG)
+    advice = _flag(args, DECK_ADVICE_FLAG) != "off"
+    out: dict = {}
+    for s in ("player1", "player2"):
+        name = ((sw or {}).get(s) or {}).get("deck")
+        if not name:
+            out[s] = None
+            continue
+        seeker = game["seekers"][s]
+        lst = deck_file_list(path, seeker, name) if path else T.community_list(seeker, name)
+        out[s] = {
+            "name": lst["name"],
+            "source": lst["source"],
+            "cards": dict(lst["cards"]),
+            "file": Path(path).name if path else COMMUNITY_DECKS_NAME,
+            "sha256": deck_sha(lst["cards"]),
+            "advice": advice,
+        }
+    return out
+
+
+def treated_decks(games: list) -> dict:
+    """S393: the design's record of the lists the treated seats play: {Seeker: {"name", "file", "sha256"}}."""
+    out: dict = {}
+    for g in games:
+        d = (g.get("decks") or {}).get(g["plan_seat"])
+        if d:
+            out.setdefault(g["seekers"][g["plan_seat"]], {k: d[k] for k in ("name", "file", "sha256")})
+    return out
+
+
+def check_deck_handbooks(game: dict) -> None:
+    """S393: the handbook a deck seat's server serves names its list (DECK_LIST_HEAD, so the pilot knows its cards);
+    its LIST ADVICE is there exactly when the arm shows it (the deck-only arms never; community_deck and
+    community_plan_deck when the list has advice lines, core._list_advice); a seat on its box deck has neither. Else a
+    ValueError before any game: the host would serve another treatment than the design names."""
+    import core as C
+
+    for s in ("player1", "player2"):
+        d = (game.get("decks") or {}).get(s)
+        text = seat_handbook(game, s)
+        has_list, has_advice = DECK_LIST_HEAD in text, LIST_ADVICE_HEAD in text
+        if d is None:
+            if has_list or has_advice:
+                raise ValueError(f"{game['label']} {s}: a seat on its box deck would read a deck list block")
+            continue
+        if not has_list:
+            raise ValueError(f"{game['label']} {s}: the handbook would not show the deck list {d['name']!r}")
+        want = bool(d.get("advice", True)) and bool(C._list_advice(game["seekers"][s], d["cards"]))
+        if has_advice != want:
+            raise ValueError(
+                f"{game['label']} {s}: the handbook would {'show' if has_advice else 'leave out'} the list advice of "
+                f"{d['name']!r}, the {game.get('arm')} arm {'shows' if want else 'shows none'}"
+                + ("" if want else f" ({DECK_HOST_CHANGE})")
+            )
 
 
 def _community_files_now() -> dict:
@@ -814,20 +988,36 @@ def seat_handbook(game: dict, seat: str) -> str:
     import two_seats as T
 
     args = [str(a) for a in game["args"]]
-    sw = T.seat_switches(
-        True,
-        "--game-plan" in args,
-        "--lessons" in args,
-        _flag(args, "--game-plan-seat"),
-        _flag(args, "--lessons-seat"),
-        _flag(args, LOOKUPS_SEAT_FLAG),
-        guide_seat=_flag(args, GUIDE_SEAT_FLAG),
-        community_seat=_flag(args, COMMUNITY_SEAT_FLAG),
-        community_mode=_flag(args, COMMUNITY_MODE_FLAG),
-        deck_seat=_flag(args, DECK_SEAT_FLAG),
-        deck_list=_flag(args, DECK_LIST_FLAG),
-        seekers=game["seekers"],
-    )
+    # S393: the deck file and advice switches, only when the game names them (two_seats.seat_switches knows them since
+    # S395; a host older than that raises the TypeError below: DECK_HOST_CHANGE)
+    deck_kw = {
+        k: v
+        for k, v in (
+            ("deck_file", _flag(args, DECK_FILE_FLAG)),
+            ("deck_advice", None if DECK_ADVICE_FLAG not in args else _flag(args, DECK_ADVICE_FLAG) != "off"),
+        )
+        if v is not None
+    }
+    try:
+        sw = T.seat_switches(
+            True,
+            "--game-plan" in args,
+            "--lessons" in args,
+            _flag(args, "--game-plan-seat"),
+            _flag(args, "--lessons-seat"),
+            _flag(args, LOOKUPS_SEAT_FLAG),
+            guide_seat=_flag(args, GUIDE_SEAT_FLAG),
+            community_seat=_flag(args, COMMUNITY_SEAT_FLAG),
+            community_mode=_flag(args, COMMUNITY_MODE_FLAG),
+            deck_seat=_flag(args, DECK_SEAT_FLAG),
+            deck_list=_flag(args, DECK_LIST_FLAG),
+            seekers=game["seekers"],
+            **deck_kw,
+        )
+    except TypeError as e:
+        if deck_kw and "deck_" in str(e):
+            raise ValueError(f"{game.get('label')}: {DECK_HOST_CHANGE} ({e})") from None
+        raise
     env = {k: v for f, (k, v) in HOST_FLAG_ENV.items() if f in args}
     env.update({k: _flag(args, f) for f, k in HOST_VALUE_ENV.items() if _flag(args, f)})
     if sw is None:
@@ -898,7 +1088,7 @@ def brief_text(game: dict, seat: str, repo: str = ".", handbook: str | None = No
     base = [
         c
         for c in COMMANDS
-        if seat_arm not in ("bare", "tuned", "released", *COMMUNITY_ARMS)
+        if seat_arm not in ("bare", "released", *RELEASED_ARMS)
         or seat_arm in COMMUNITY_NOTES_ARMS
         or c not in LOOKUP_COMMANDS
     ]
@@ -1029,6 +1219,7 @@ def analysis_rows(mined: list, man: dict | None = None) -> list:
     out: list = []
     bad_notes: list = []
     bad_community: list = []
+    bad_deck: list = []  # S393
     _same_community_files(games)
     for g in mined:
         seat = g.get("seat")
@@ -1038,7 +1229,7 @@ def analysis_rows(mined: list, man: dict | None = None) -> list:
         word = word_of(folder) or (word_of(replay) if replay else None)
         if word is not None:
             ap = WORD_PAIRING[word]
-        elif g.get("arm") in ("full", "bare", "sheets", "tuned", "released", *COMMUNITY_ARMS):
+        elif g.get("arm") in ("full", "bare", "sheets", "released", *RELEASED_ARMS):
             ap = None  # S321: an arm the record names but no label: matched through the manifest only
         else:
             ap = "notes_vs_control" if g.get("arm") == "notes" or _notes_run(g) else "plan_vs_control"
@@ -1048,7 +1239,7 @@ def analysis_rows(mined: list, man: dict | None = None) -> list:
             p1, p2 = _seats(g)
             plan_seat = seat if treated else ("player2" if seat == "player1" else "player1")
             key = {"p1": p1, "p2": p2, "seed": g.get("seed"), "plan_seat": "p1" if plan_seat == "player1" else "p2"}
-            if ap in ("full_vs_bare", "full_vs_sheets", "tuned_vs_released", *COMMUNITY_PAIRINGS):
+            if ap in ("full_vs_bare", "full_vs_sheets", *RELEASED_PAIRINGS):
                 key["arm"], key["against"] = PAIRING_ARMS[ap]
             elif ap == "notes_vs_control":
                 key["arm"] = "notes"
@@ -1074,6 +1265,9 @@ def analysis_rows(mined: list, man: dict | None = None) -> list:
                 got_cf = (g.get("connector") or {}).get("community_files")
                 if got_cf != m["community_files"]:
                     bad_community.append(f"{folder}/{seat} ({_files_diff(m['community_files'], got_cf)})")
+            why = deck_mismatch(m, seat, g)
+            if why:
+                bad_deck.append(f"{folder}/{seat} ({why})")
         elif games or key is None:
             continue  # not a game of the manifest, or a seat whose plan switch is unknown
         else:
@@ -1111,6 +1305,12 @@ def analysis_rows(mined: list, man: dict | None = None) -> list:
             + ", ".join(bad_community)
             + "; their games are not this run's treatment (games of different content are never pooled)"
         )
+    if bad_deck:
+        raise ValueError(
+            f"{len(bad_deck)} seat(s) did not play the deck the design recorded: "
+            + ", ".join(bad_deck)
+            + "; their games are not this run's treatment (replay them on the designed lists)"
+        )
     out = _one_folder_per_game(out)
     # fix round 2 (verify #8): a game of the manifest with no mined row at all is left out by its id, as an unfinished
     # game is (its pair is in no measure)
@@ -1145,6 +1345,36 @@ def _files_diff(want: dict, got) -> str:
     return "differs: " + ", ".join(sorted(n for n in set(want) | set(got) if want.get(n) != got.get(n)))
 
 
+# S393: the arms whose mined seats must carry the deck they played (mine_games `deck`); a community_deck game mined
+# before mine_games recorded it is still read (its deck unchecked, as before)
+DECK_RECORD_REQUIRED = ("community_plan_deck", *DECK_ONLY_ARMS)
+
+
+def deck_mismatch(m: dict, seat: str, mined: dict) -> str | None:
+    """S393: why a mined seat did not play the deck its manifest game recorded (`decks`: a list for the deck seat,
+    None for a seat on its box deck), or None. The seat's record (mine_games `deck`: the host's seat_switches row,
+    {"name", "cards"} or None for its box deck) is compared by list name and cards. A record without the key: refused
+    in the DECK_RECORD_REQUIRED arms, else not checked (a game mined before the key)."""
+    decks = m.get("decks")
+    if not isinstance(decks, dict):
+        return None
+    want = decks.get(seat)
+    if "deck" not in mined:
+        if m.get("arm") in DECK_RECORD_REQUIRED:
+            return "no deck recorded (mine the games with a mine_games.py that records the seat's `deck`)"
+        return None
+    got = mined.get("deck")
+    if not want:
+        return None if not got else f"played the list {got.get('name')!r}, the design has its box deck"
+    if not isinstance(got, dict):
+        return f"played its box deck, the design has the list {want['name']!r}"
+    if got.get("name") != want["name"]:
+        return f"played the list {got.get('name')!r}, the design has {want['name']!r}"
+    if dict(got.get("cards") or {}) != dict(want["cards"]):
+        return f"the list {want['name']!r} it played has other cards than the design's (sha {want.get('sha256')})"
+    return None
+
+
 def _same_community_files(games: list) -> None:
     """Step 12, fix round 3 (R2): the manifest games (one manifest or several merged) of one arm pairing that record
     community files record the same hashes; else a ValueError (content edited between design calls: never pooled)."""
@@ -1167,7 +1397,7 @@ def _treated(g: dict):
     """S298: is a mined seat the treated one? By its recorded arm ("plan" / "notes" treated, "control" not; an older
     record without `arm`: its game-plan switch); None when neither is recorded."""
     arm = g.get("arm")
-    if arm in ("plan", "notes", "plan_only", "full", "tuned", *COMMUNITY_ARMS):
+    if arm in ("plan", "notes", "plan_only", "full", *RELEASED_ARMS):
         return True
     if arm in ("control", "bare", "sheets", "released"):
         return False
@@ -1341,6 +1571,12 @@ AP_TEXT = {
     "against today's default",
     "community_plan_vs_released": "community plan (plan, notes and lookups with the community content inside them) "
     "against today's default",
+    "community_plan_deck_vs_released": "community plan with the community deck (plan, notes and lookups with the "
+    "community content, playing the Seeker's first community deck list with its advice) against today's default",
+    "deck_only_vs_released": "the community deck alone (today's default playing the Seeker's first community deck "
+    "list, no advice) against today's default on the box deck",
+    "ranked_deck_vs_released": "the ranked deck alone (today's default playing the Seeker's first ranked deck list, no "
+    "advice) against today's default on the box deck",
 }
 
 
@@ -1750,6 +1986,10 @@ def delivery_check(man: dict | None, mined: list) -> list:
                     "server_chars": now.get("chars"),
                 }
             )
+            if isinstance(g.get("decks"), dict):
+                # S393: a deck seat's brief names its list (DECK_LIST_HEAD) and carries its advice exactly when the arm
+                # shows it; a box-deck seat's brief has neither
+                row.update(deck_delivery(g, s, text))
             c = by.get((g.get("label"), s))
             row["mined"] = c is not None
             row["replies_over_30000"] = (c or {}).get("replies_over_30000")
@@ -1759,6 +1999,35 @@ def delivery_check(man: dict | None, mined: list) -> list:
                 row["community_chars"] = c["community_chars"]
             out.append(row)
     return out
+
+
+def deck_delivery(game: dict, seat: str, handbook: str | None) -> dict:
+    """S393: the delivery check's deck fields of one seat: `deck` (its list's name, or None: its box deck),
+    `deck_list_in_brief` / `list_advice_in_brief` (DECK_LIST_HEAD / LIST_ADVICE_HEAD in the brief's handbook; None
+    without one) and `deck_ok`: the list named for a deck seat, its advice there exactly when the design shows it
+    (`advice` and advice lines for the list), neither for a box-deck seat."""
+    import core as C
+
+    d = (game.get("decks") or {}).get(seat)
+    if handbook is None:
+        return {
+            "deck": (d or {}).get("name"),
+            "deck_list_in_brief": None,
+            "list_advice_in_brief": None,
+            "deck_ok": False,
+        }
+    has_list, has_advice = DECK_LIST_HEAD in handbook, LIST_ADVICE_HEAD in handbook
+    if d is None:
+        ok = not has_list and not has_advice
+    else:
+        want = bool(d.get("advice", True)) and bool(C._list_advice(game["seekers"][seat], d["cards"]))
+        ok = has_list and has_advice == want
+    return {
+        "deck": (d or {}).get("name"),
+        "deck_list_in_brief": has_list,
+        "list_advice_in_brief": has_advice,
+        "deck_ok": ok,
+    }
 
 
 def delivery_text(rows: list) -> str:
@@ -1782,6 +2051,12 @@ def delivery_text(rows: list) -> str:
             if r.get("replies_over_30000") is not None
             else "replies: not mined"
         )
+        if "deck_ok" in r:
+            # S393: the deck list (and its advice) in the brief
+            hb += (
+                f"; deck {r['deck'] or 'box'}: list in brief {'yes' if r['deck_list_in_brief'] else 'no'}, advice "
+                f"{'yes' if r['list_advice_in_brief'] else 'no'} ({'as designed' if r['deck_ok'] else 'NOT AS DESIGNED'})"
+            )
         cc = r.get("community_chars")
         if isinstance(cc, dict):
             # Step 12: the community text shown in the game (start block, round lines, plays, matchups, notes)
@@ -1838,6 +2113,34 @@ def freeze_notes(notes_file: str, run_dir) -> dict:
     return {**facts, "path": str(copy), "source": str(notes_file)}
 
 
+def freeze_deck_file(deck_file, run_dir) -> dict:
+    """S393: the ranked_deck arm's deck list file copied into the run folder as `<stem>_<sha16>.json`, read-only (an
+    existing copy of the same hash is kept), so every game of the run reads the lists the design read. A missing file
+    is a ValueError naming it. Returns {path (the copy), source, sha256, sha}."""
+    import hashlib
+    import os
+    import stat
+
+    src = Path(deck_file)
+    if not src.is_file():
+        raise ValueError(
+            f"no deck list file {src}: the ranked_deck arm reads each Seeker's first list from it (the shape of "
+            f"{COMMUNITY_DECKS_NAME}; --deck-file names another)"
+        )
+    raw = src.read_bytes()
+    sha256 = hashlib.sha256(raw).hexdigest()
+    d = Path(run_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    copy = d / f"{src.stem}_{sha256[:16]}.json"
+    if copy.is_file():
+        if hashlib.sha256(copy.read_bytes()).hexdigest() != sha256:
+            raise ValueError(f"{copy} exists and is not a copy of {src}: remove it or use another run folder")
+    else:
+        copy.write_bytes(raw)
+        os.chmod(copy, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
+    return {"path": str(copy), "source": str(src), "sha256": sha256, "sha": sha256[:16]}
+
+
 def _same_ap(e: dict, ap: str | None) -> bool:
     """S321: a ledger entry of arm pairing `ap` (an entry without one: every arm pairing's)."""
     return ap is None or e.get("arm_pairing", ap) == ap
@@ -1876,8 +2179,10 @@ def _run_measurement(args) -> int:
     """`design`, `analyze` and `stop`."""
     if args.cmd == "design":
         # S302 (B3): both treated arms need the frozen notes store; it is copied into the run folder (--workdir-base).
-        # The community arms show no notes to either seat: they take none
-        community = args.arm in COMMUNITY_ARMS and args.arm not in COMMUNITY_NOTES_ARMS
+        # The community arms show no notes to either seat: they take none (S393: nor the deck-only arms)
+        community = args.arm in NO_NOTES_ARMS
+        if args.deck_file is not None and args.arm != "ranked_deck":
+            raise ValueError("--deck-file names the ranked_deck arm's lists: leave it out for --arm " + str(args.arm))
         if community and args.notes_file:
             raise ValueError(f"--arm {args.arm} shows no notes: leave out --notes-file")
         if not community and not args.notes_file:
@@ -1911,6 +2216,12 @@ def _run_measurement(args) -> int:
             stride=args.seed_stride,
         )
         notes = None if community else freeze_notes(args.notes_file, args.workdir_base)
+        # S393: the ranked lists are read from a frozen copy in the run folder
+        deck = (
+            freeze_deck_file(args.deck_file or RANKED_DECKS_PATH, args.workdir_base)
+            if args.arm == "ranked_deck"
+            else None
+        )
         man = manifest(
             rows,
             args.lessons_dir,
@@ -1922,6 +2233,7 @@ def _run_measurement(args) -> int:
             against=args.against,
             notes_file=notes["path"] if notes else None,
             notes_info=notes,
+            **({"deck_file": deck["path"], "deck_info": deck} if deck else {}),
         )
         _check_against_ledger(man, rows, ledger, ap if args.replay_seeds else None)
         if args.brief_dir is not None:
@@ -1950,7 +2262,12 @@ def _run_measurement(args) -> int:
                     f"live play notes of {notes['notes']}"
                 )
             else:
-                head.append("notes: none (the community arms show no notes)")
+                head.append("notes: none (the community and deck-only arms show no notes)")
+            for k, d in (man["design"].get("decks") or {}).items():
+                # S393: the list each treated Seeker plays
+                head.append(f"deck: {k} plays {d['name']} ({d['file']}, sha256 {d['sha256'][:16]})")
+            if deck:
+                head.append(f"deck file: {deck['path']} (copy of {deck['source']}), sha256 {deck['sha256']}")
             if args.lessons_dir is not None:
                 head.append("NOTE: " + ORDER_NOTE)
             print("\n".join(head))
@@ -2008,21 +2325,31 @@ def main(argv=None) -> int:
         help="what the treated seat gets: plan (plan + notes), notes (no plan), full (notes, sheet, lookups), tuned "
         "(the tuned deck guide and the notes), community_general or community_seeker (today's default with the "
         "community advice; no notes), community_deck (community_seeker playing the Seeker's first community list), "
-        "community_plan (plan, notes and lookups with the community content inside them)",
+        "community_plan (plan, notes and lookups with the community content inside them), community_plan_deck "
+        "(community_plan playing the Seeker's first community list with its advice; --notes-file), deck_only (the "
+        "released seat playing the Seeker's first community list, no advice), ranked_deck (the released seat playing "
+        "the Seeker's first list of ranked_decks.json, no advice)",
+    )
+    dz.add_argument(
+        "--deck-file",
+        default=None,
+        help="S393, --arm ranked_deck: the file of the ranked lists (default scripts/agent_bridge/ranked_decks.json; "
+        "the shape of community_decks.json); copied read-only into --workdir-base, its hash in the manifest",
     )
     dz.add_argument(
         "--against",
         default="control",
         choices=AGAINST,
         help="what the other seat gets: control (nothing; default), notes (--arm plan), bare or sheets (--arm full), "
-        "released (--arm tuned, community_general, community_seeker, community_deck, community_plan)",
+        "released (--arm tuned, community_general, community_seeker, community_deck, community_plan, "
+        "community_plan_deck, deck_only, ranked_deck)",
     )
     dz.add_argument(
         "--notes-file",
         default=None,
-        help="the notes store the treated seat is shown (required but for the community arms but community_plan, which "
-        "take none); copied "
-        "into --workdir-base, its hash in the manifest",
+        help="the notes store the treated seat is shown (required, but the community arms other than community_plan "
+        "and community_plan_deck, and deck_only and ranked_deck, take none); copied into --workdir-base, its hash in "
+        "the manifest",
     )
     dz.add_argument(
         "--seed-stride",

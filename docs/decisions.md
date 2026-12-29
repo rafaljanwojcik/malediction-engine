@@ -2830,26 +2830,121 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
   this flow; the decision stays, and the big button answers it. Online either player may press Start: a colour
   that is neither seat's (a spectator) is refused. No bot or agent reveals the board for a human: the decision
   belongs to Red unless only Red is a bot seat (`State.setup_ready_owner`).
-- **Layout: a half per side.** Each half: the Seeker's portrait and name; three round icons with a small label under
-  each (Official / Malediction Stats / Custom); a wall of card pictures with a count on each (the pointer on a card
-  enlarges it; a coloured bottom edge by card type); a READY button. A player clicks only in their own half (hot
+- **Layout: a half per side.** Each half: the Seeker's portrait and name; round icons with a small label under
+  each (Official / Malediction Stats / Top ranked / Custom; four since 2026-12-28, see below); a wall of card
+  pictures with a count on each (the pointer on a card enlarges it; a coloured bottom edge by card type); a READY
+  button. A player clicks only in their own half (hot
   seat: anyone). A greyed icon means there is no list for that Seeker.
-- **Against Hard** the opponent's half shows three STYLE icons instead: Official (the box deck, plays from the
+- **Against Hard** the opponent's half shows STYLE icons instead: Official (the box deck, plays from the
   board), Strategist (experimental: plan, lookups and notes, box deck), Malediction Stats powered (their deck and
-  their strategy). The style goes to the connector in a new mod-to-connector message sent at READY (not in
-  `/hello`, which leaves at pairing, before the Seekers are picked); an older connector ignores it.
-- **Against Easy / Normal** the bot's half shows its deck, and the human may pick Official or Malediction Stats for
-  the bot too (no Custom).
+  their strategy), and since 2026-12-28 Top ranked (the top-ranked deck with the Official advice). The style goes
+  to the connector in a new mod-to-connector message sent at READY (not in `/hello`, which leaves at pairing, before
+  the Seekers are picked); an older connector ignores it.
+- **Against Easy / Normal** the bot's half shows its deck, and the human may pick Official, Malediction Stats or
+  Top ranked for the bot too (no Custom).
 - **Custom** is a deck imported from a deck-builder link inside the half. The mod's own DECK IMPORTER button and the
   custom-deck tile on the Seeker panel are removed from the engine flow (an old driver's `none` seat still takes
   the old path). If the imported deck's Seeker differs from the one picked, the half switches to the deck's Seeker
   (this is also how a Seeker with no box tile, such as Kar-Mamok, is played); picking Official or Malediction Stats
   afterwards brings the picked Seeker back. A custom deck's wall is visible only to its owner online; box and
   community lists are public.
-- **The Deck Analyser**: a main menu card, then the connector pairing, then the analyser screen in three columns:
-  your deck (icons, wall, enlarge) | analysis | counter deck (icons, wall). For now the analysis column is a mockup
-  (placeholder content, buttons that do nothing); the screen, the flow and the shared parts are real. No preview
-  label: no Workshop upload happens before the analyser is fully built.
+- **The Deck Workshop** (the code's "Deck Analyser"; renamed for players 2026-12-28): a main menu card, then the
+  connector pairing, then one screen in three columns: your deck | analysis | counter deck. For solo play against
+  the bot or the agent, not online. Updated 2026-12-29 (S395) to what the screen does now:
+  - **Your deck** comes two ways, side by side: *Import by link* (a malediction.gg link; the wall of the deck in use,
+    and *Edit this deck*, which opens the builder with that list) and *Build here*. The builder: a row of the twelve
+    Seekers (a pick sets the pool; switching Seeker keeps only the cards the new Seeker may play and says how many
+    copies left), then a row per rank (basic, elite, unique) of small card tiles with copy counts and ONE "+"
+    outline after the row's last card, which moves right as the row fills and goes when the row can take no more.
+    Rows wrap to more lines; 50 tile slots are shared by the rows (a deck holds 50 cards, so 50 different cards at
+    most), so a row's limit is the pool's and the deck's, never the screen's. A "+" shows that rank's pool in the
+    middle column; a click on a pool card adds a copy (a refusal says why on the builder's line; a right click
+    takes one out), the card's magnifier shows it full size, a click on a tile takes one copy out. USE THIS DECK is
+    live only when the deck is legal; it makes the list your deck in the same shape as an import (every card the
+    builder offers has a card-face row, so a built deck is built on the table as an imported one is).
+  - **The builder's rules** (`lua/workshop_build.lua`): 30 to 50 deck cards, copies by rank (3 / 2 / 1), and the
+    faction rule of the rules' section 18: a card with a sigil only for a Seeker who bears it, a card with no sigil
+    for anyone. The sigils come from `data/seeker_sigils.json` (through `lua/data/workshop_data.lua`), which is
+    partly inferred from the shipped lists: it may hide a legal card, never allows an illegal one. An imported deck
+    is still taken by the Decks screen's check; one that breaks the faction rule shows the reason and cannot be
+    played in a test game until it is edited.
+  - **Analysis**, deterministic (`lua/workshop_analysis.lua`): cards by type, the echo curve, up to eight short lines
+    (ranks, units' average cost, most copies by effect, traits), two lines on what the deck does well and two on
+    where it is open (from the counter rules). The agent's view is kept apart: its comment and its suggested changes
+    show "No agent comment yet." / "No suggested changes yet." until the link stage gives them; its own well / open
+    lines then replace ours (marked "the agent"). *Apply changes* makes the agent's changes when the result is
+    legal, else says why.
+  - **Counter deck** (`lua/workshop_counter.lua`): every community and top-ranked list of every other Seeker is
+    scored 0.4 x the Seeker's record against yours ((wins + 10) / (games + 20) from Malediction Stats' matchups,
+    0.5 without one) + 0.3 x the list's own record (the lower bound of its win rate over its games) + 0.3 x how well
+    it meets the counter rules your deck triggers; ties go to the list with more games. The column shows the best
+    one with its source line and up to three "why" lines; *Build another counter* shows the next (and says which of
+    how many). Icons: *Built counter* (greyed with "not built yet" until the agent builds one), *Malediction Stats*
+    and *Top ranked* (the candidate Seeker's two lists; greyed where it has none, or where the two are one list).
+  - **Play vs Normal** and **Play vs Hard (agent)** start a test game of your deck against the counter shown; both
+    are greyed, with the reason, until your deck is legal.
+  - **The test game (S400, `lua/workshop_play.lua`).** Play vs Normal / Play vs Hard (agent) close the Workshop
+    (its agent request is cancelled) and run the very start the main menu's Play vs Bot runs for that level: Normal
+    = the menu's Normal button (the engine on, `Bot.setup_vs_bot(player, "hard")`, the Lua bot keyed `hard`); Hard =
+    the menu's Hard button on the pairing the Workshop already made (`AgentLink.reuse_start`). Then both Seekers are
+    picked and the Decks screen opens preset: Red your deck (a custom deck), Blue the counter shown (that very
+    Malediction Stats or top-ranked list, or the agent's built counter as a custom deck on the bot's seat), both
+    halves locked (no icon, style or link changes them) with the line "Deck Workshop test game". The player presses
+    READY; the loading bar and START THE GAME follow as in any game. Nothing changes how a game from the menu starts
+    or plays: an unpreset Decks screen behaves as before. Hard without a paired agent, or with the agent still
+    attached to a game, is refused with the reason and the Workshop stays as it was.
+  - **What the Hard agent is told of its deck.** At READY the connector gets the style and the deck as for any Hard
+    game: a Malediction Stats counter as the `mstats` style with that list's name (the connector finds the list and
+    its strategy by name, any of the Seeker's lists); a top-ranked counter as the Base style with `{kind="ranked",
+    name}`; the built counter as the Base style with `{kind="custom", name="Built counter"}`. **Known gap:** the
+    connector does not learn a built counter's cards through `/setup` (it carries kind and name only); the agent
+    built that list in the Workshop itself, but in the game it reads its cards only through the game view, as it
+    draws them. Sending the base list's name instead was refused here: the connector would then note the base
+    list's cards, which differ from the deck played.
+  - **The agent link on the screen (S400).** Asked on opening the Workshop with a deck in use and on every change of
+    the deck in use (an import, USE THIS DECK, Apply changes; the builder's clicks never change it), 1.5 s after the
+    last change, so a quick run of changes sends one request; the old request is cancelled at once and on closing.
+    Its states fill the agent's line (a text too long for the short line shows in the agent's comment box while the
+    agent has given no comment, never cut); its answer fills the agent's analysis and offers its counter as the
+    Built counter (checked again; one that breaks a rule is not taken, and the counter column says why). Not paired:
+    nothing is sent, the line says the agent's comment and counter need a paired agent, and everything else works.
+  - **The counter reasons speak to the player (S400).** The rule texts (`COUNTER_RULES.json`) say "your" for the
+    player's deck and "its" / "this deck's" for the counter, with `{mine}` and `{its}` for the two counts, and each
+    fits the 90-character why line whole. A recorded Seeker-vs-Seeker figure is shown as a reason only when the
+    counter's Seeker won at least half of at least 10 recorded games (the score uses the prior either way). "Heavy on
+    <effect>" (what your deck does well) needs at least 2 copies and a lead of at least 2 over the typical shipped
+    list.
+  - **The Top ranked icon** draws its "#1" glyph on the Decks screen and in the Workshop until its picture is
+    uploaded and registered (`MENU_ART` "ranked" in `lua/setup.lua`; nothing is registered yet).
+  - **Fix round after the independent review (2026-12-29).**
+    - *A card bearing two sigils needs a Seeker who bears both.* The card data records one faction per card; the
+      printed Jonru's Collector bears Conclave and Legion (see "One faction per card" above), so
+      `data/seeker_sigils.json` lists it under `_cards` with both, `WORKSHOP_DATA.card_faction` holds the list, and
+      the builder, the connector's check (`workshop.py legal`, the card pool text) and the generator's check of the
+      shipped lists all need every sigil. Jonru and Morrida may take it; Polinore, Londriel and Vorendal may not. No
+      other card is documented as bearing two sigils.
+    - *A Seeker pair recorded one way only* is read the other way as (games - wins, games) of that entry: every pair
+      the data holds both ways adds up exactly so (the same games, seen from the two Seekers' pages).
+    - *The counter column after a list icon* shows that list's own why-lines (`WorkshopCounter.why_of`) and no
+      "Counter k of n"; the candidate's lines and place belong to its own list. A Malediction Stats list is named by
+      its readable title ("Veloma oct 2026"), never its id.
+    - *Closing the Workshop tells the connector.* Back, or a test game starting, posts `/workshop_cancel {req_id}`
+      (token, no game id) for a request that was sent; the connector drops it and its news, and a game's `/hello`
+      drops one still pending. The agent's `workshop request` then says there is no open request.
+    - *Request ids are unique per Lua VM* (`w<n>-<tag of the VM token>`), and the connector keys a request by (vm,
+      req_id), so a reloaded mod's first request is never the old "w1". The same request posted again (a retry after
+      a stalled callback) keeps the current one and its answer. An answer whose reply cannot be built is refused,
+      never "done" without a reply.
+    - *A test game that fails after the Workshop closed* says why in chat ("[Workshop] The test game could not
+      start: ..."); the Workshop comes back when the failure came before the table was set up (no new game epoch).
+      A Hard start goes on to the Seekers only when the agent's game really started (a new game epoch, a game id on
+      the link and the agent's flag on Blue).
+    - *Smaller ones:* a LOAD still waited for when USE THIS DECK or Apply changes puts a deck in use is dropped (its
+      late reply no longer replaces that deck); Apply changes keeps the deck's own "built here" or "imported"; the
+      status lines are painted through the repaint's cache (no stale line after an icon); reopening the Workshop with
+      the agent's answer for the deck in use still held does not ask the agent again.
+    - *Open design question (behaviour unchanged):* "Edit this deck" replaces the builder's list with the deck in use
+      without a word, so an unsaved build list is lost.
 - **Technical choices (deliberate):** the deck lists reach Lua through a generated file (`scripts/gen_deck_lists.py`
   writes `lua/data/deck_lists.lua`: box lists from `data/card_effect_tags.json` `decks`, community lists with their
   source credit from `scripts/agent_bridge/community_decks.json`). `lua/data/card_spawn_db.lua` is no longer a
@@ -2857,6 +2952,22 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
   box as before, then replacing the box's 30-card deck by ONE deck made with `spawnObjectData` from the spawn DB
   (each card with its own GUID), then topping up the models; no network for community lists. A custom deck is
   fetched in engine code (`WebRequest`) and built the same way. `State.players[pk].deck_source` records `kind`
-  (official / community / custom), `name` and `seeker`; it is saved and reset for a new game. The card wall is made
-  of pre-declared slots repainted by `setAttribute`, never `setXml` or a custom-asset write at run time; the
+  (official / community / ranked / custom), `name` and `seeker`; it is saved and reset for a new game. The card wall
+  is made of pre-declared slots repainted by `setAttribute`, never `setXml` or a custom-asset write at run time; the
   enlarged card has a panel per viewer colour, so one player's pointer is not shown to the other.
+- **The fourth option, Top ranked (owner, 2026-12-28).** Each Seeker's top-ranked public list of the malediction.gg
+  Play Network deck listing, read 2026-12-28 and kept in `scripts/agent_bridge/ranked_decks.json` (one list per
+  Seeker, all twelve; main deck only; every card checked against the card data). The ranking rule: the win rate
+  weighted by the number of games (the lower bound of the win-rate range; within 0.05 the list with more games
+  wins), so a list with a high rate over few games does not beat a well-tested one. Where a Seeker has no
+  well-tested list, the best there is (several lists rest on 3 to 7 games; the source line on the screen gives the
+  rate and the game count). `scripts/gen_deck_lists.py` writes them into `lua/data/deck_lists.lua` as `ranked`,
+  checked by the same rules as the community lists. The icon sits between Malediction Stats and Custom (a bot half:
+  third of three); it plays the list as Malediction Stats plays its list (the wall, the count line, the source line,
+  the Seeker coming back after a custom deck switched it). **Where the ranked list is the very list of the Seeker's
+  first Malediction Stats one, the two are one option:** Top ranked is greyed there with "same as Stats list"
+  (Griza, as read on 2026-12-28). Against Hard, Top ranked sends the connector the default style (`official`, the
+  pill labelled Base) and the deck `{ kind = "ranked", name }`; the connector reads the deck from the game as it
+  does any deck. The icon's picture is the custom UI asset `engineMenu_ranked` (`DecksUI.RANKED_ICON_URL`);
+  until it is registered the icon draws "#1". Code: `lua/decks_ui.lua`, `lua/deck_build.lua`,
+  `Setup.confirm_decks`; spec s394.

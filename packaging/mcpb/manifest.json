@@ -46,7 +46,8 @@
     {"name": "deck", "description": "Claude's remaining deck, or the enemy Seeker's printed deck list."},
     {"name": "rules", "description": "Look up a rule, card, skill or relic."},
     {"name": "handbook", "description": "The playing handbook and the Seeker's deck guide."},
-    {"name": "concede", "description": "End the game (headless) or disconnect (Tabletop Simulator)."}
+    {"name": "concede", "description": "End the game (headless) or disconnect (Tabletop Simulator)."},
+    {"name": "workshop", "description": "The Deck Workshop: read the player's request, answer with a deck analysis and a counter deck."}
   ],
   "user_config": {
     "mod_file": {

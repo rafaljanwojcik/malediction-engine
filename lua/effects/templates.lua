@@ -3602,6 +3602,33 @@ function Templates.reduced_for(unit_id, amount)
     return math.max(0, p.amount)
 end
 
+---Check-games item 1 (planeval14 008 p1: Recoil's 1 on Athan reduced to 0 by a nearby Guardian's Aegis, nothing
+---said): Templates.reduced_for's walk, one row per reduction handler that took something off `amount`, in pipeline
+---order: { source_id = the handler's registry entry (EffectRegistry._effects key), by = what it took }. Read only
+---(the handlers write only the scratch payload), so the agent view can say where a unit's Resistance comes from.
+---@param unit_id string
+---@param amount number
+---@return table[]
+function Templates.reductions_for(unit_id, amount)
+    local p = {
+        target_id = unit_id,
+        amount = amount,
+        original_amount = amount,
+        source_context = { absorbed = true },
+    }
+    local out = {}
+    for _, entry in ipairs(Events._fire_order("on_damage_about_to_be_dealt")) do
+        if _reduction_fns[entry.fn] then
+            local before = p.amount
+            entry.fn(p)
+            if p.amount < before then
+                out[#out + 1] = { source_id = entry.source_id, by = before - p.amount }
+            end
+        end
+    end
+    return out
+end
+
 ---Create a Protection handler: on damage about to be dealt, redirect to protector.
 ---@param effect table
 ---@param def table

@@ -3834,14 +3834,14 @@ only in its own half; on a bot or agent half the other seat's colour clicks (`De
 
 | Global | Panel element | Does |
 |---|---|---|
-| `onDecksIcon_<Red\|Blue>_<1..3>(player)` | the three round icons of a half | → `DecksUI.click_icon`: human half 1 Official, 2 Malediction Stats, 3 Custom; bot half 1 Official, 2 Malediction Stats; agent half 1 Official, 2 Strategist, 3 Malediction Stats powered (`DecksUI.ROLE_ICONS`). A greyed icon (no list for that Seeker) changes nothing. Engine call without the gate: `DecksUI.choose(side, key)` |
+| `onDecksIcon_<Red\|Blue>_<1..4>(player)` | the round icons of a half | → `DecksUI.click_icon`: human half 1 Official, 2 Malediction Stats, 3 Top ranked, 4 Custom (S394: Custom was 3); bot half 1 Official, 2 Malediction Stats, 3 Top ranked; agent half 1 Official, 2 Strategist, 3 Malediction Stats powered, 4 Top ranked (`DecksUI.ROLE_ICONS`; the agent half's pills are `onDecksStyle_<Cap>_<1..4>`). A greyed icon (no list for that Seeker) changes nothing. Engine call without the gate: `DecksUI.choose(side, key)` |
 | `onDecksUrl_<Cap>(player, value)` / `onDecksLoadUrl_<Cap>(player)` | the Custom link row | the deck-builder link, then LOAD (`DeckBuild.fetch_import`, a `WebRequest`; a deck of another Seeker switches the half to it; a refusal is said on the half's status line, online only "refused" there and the reason in the owner's chat) |
 | `onDecksCardHover_<Cap>` / `onDecksCardHoverEnd_<Cap>` | a wall card | the enlarged card, per viewer colour online |
 | `onDecksReadyRed(player)` / `onDecksReadyBlue(player)` | READY of a human half | toggles Ready; the last human Ready confirms (`DecksUI.confirm` → `Setup.confirm_decks`). A Custom pick with no deck loaded refuses |
 | `onConfirmDecks()` | — (drivers and the harness) | every human half Ready on its current pick, then confirm (`DecksUI.confirm_all`). Returns false when the screen is not choosing any more; read `DecksUI.stage` |
 | `onDecksStart(player)` | START THE GAME (`engineDecksStartBtn`) | answers `setup_ready` (`DecksUI.click_start`); refused for a non-seat colour online, and while a Hard style is still pending |
 | `onLandingAnalyser(player)` | the main menu's Deck Analyser card (`lua/ui.lua`) | → `AnalyserUI.start`: the connector pairing panel, then the analyser screen (no game starts) |
-| `onAnalyserIcon_<Mine\|Counter>_<n>`, `onAnalyserSeeker_<1..12>`, `onAnalyserUrl` / `onAnalyserLoadUrl`, `onAnalyserCardHover_<Cap>`, `onAnalyserAction_<n>`, `onAnalyserBack` | the analyser's columns | your deck, the counter deck, the mockup actions (they only say "not built yet"), BACK to the main menu |
+| `onAnalyserIcon_Counter_<1..3>`, `onAnalyserMode_<1\|2>`, `onAnalyserSeeker_<1..12>`, `onAnalyserPlus_<1..3>`, `onAnalyserPoolClick`, `onAnalyserTileClick`, `onAnalyserUseDeck`, `onAnalyserEdit`, `onAnalyserUrl` / `onAnalyserLoadUrl`, `onAnalyserCardHover_<Cap>`, `onAnalyserAction_<1..4>`, `onAnalyserBack` | the Workshop's columns | the counter's icons (1 Built counter, 2 Malediction Stats, 3 Top ranked), your deck's two ways (1 Import by link, 2 Build here), the builder, the buttons (1 Play vs Normal, 2 Play vs Hard (agent), 3 Apply changes, 4 Build another counter), BACK to the main menu. S400: the two Play buttons start the test game (below) |
 
 Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), `DecksUI.sides.<red|blue>` (`seeker`,
 `role`, `choice`, `style`, `ready`, `status`), `DecksUI.choice_of(side)`, `State.players[pk].deck_source` (saved) and
@@ -3872,6 +3872,43 @@ Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), 
   press the button in one go; a plain `menu inspect --limit 200` can miss its buttons.
 - The official deck builder page (malediction.gg/play-network/decks) lists public decks; their share ids work in
   the JSON link `https://malediction.gg/wp-json/malediction/v1/deck/<id>/tts`.
+
+**Driving a Deck Workshop test game (S400; from the code and spec s400, not yet driven live).** The globals a
+player's buttons call, in order. Each is its own exec where a reply is awaited.
+
+1. Engine on and the Workshop: `EngineMode.set_enabled(true)`, then `onLandingAnalyser(Player.getPlayers()[1])` →
+   `AnalyserUI.start`: the pairing panel (`AgentLink.open_panel("analysis")`; pair with the code as for Hard:
+   `onAgentCodeChanged(p, "<code>")`, `onAgentPair(p)`), and once paired AgentLink opens the Workshop itself. Paired
+   already this session: the Workshop opens at once. Read `AnalyserUI.is_open`.
+2. Your deck, by link: `onAnalyserUrl(p, "<malediction.gg JSON link>")`, `onAnalyserLoadUrl(p)` (a `WebRequest`;
+   poll `AnalyserUI.loaded()`). Or built: `onAnalyserMode_2(p)`, `onAnalyserSeeker_<i>(p)` (i in
+   `AnalyserUI.SEEKERS`), `onAnalyserPlus_<1..3>(p)` (that rank's pool), `onAnalyserPoolClick(p, "-1",
+   "engineAnalyserPool_<j>")` per copy (`"-2"` takes one out), then USE THIS DECK = `onAnalyserUseDeck(p)`. A script
+   may also set `AnalyserUI.build.cards` and call `AnalyserUI.use_build(color)`.
+3. The deck in use (an import, USE THIS DECK, Apply changes; never a builder click) bumps `AnalyserUI.version`;
+   `AnalyserUI.ASK_DELAY_S` (1.5 s) later the agent is asked (`AgentLink.workshop_ask`; `AgentLink.ws` holds the
+   request). Its answer: `AnalyserUI.agent` (`state`, `analysis`) and `AnalyserUI.built_counter`.
+4. Another counter: `onAnalyserAction_4(p)` (the next candidate, wrapping; `AnalyserUI.counter_skip`), or an icon
+   `onAnalyserIcon_Counter_<1..3>(p)` (1 the agent's built counter, once it gave one). Read
+   `AnalyserUI.choice_of("counter")`.
+5. Play: `onAnalyserAction_1(p)` (vs Normal) or `onAnalyserAction_2(p)` (vs Hard, the paired agent) →
+   `AnalyserUI.play` → `WorkshopPlay.start(level, AnalyserUI.mine_for_play(), AnalyserUI.counter_for_play(),
+   color)`. A refusal leaves the Workshop open with the reason on its status line (`engineAnalyserStatus`). Else, in
+   one call: the Workshop closes (its link request cancelled), the menu's start runs (Normal:
+   `EngineMode.set_enabled(true)` + `Bot.setup_vs_bot(player, "hard", true)`, the menu's `setupVsBotHard`; Hard:
+   `AgentLink.reuse_start(color)`, the menu's `setupVsAgent` on a kept pairing), both Seekers are picked
+   (`Setup.select_seeker`), `Setup.open_decks()` opens the Decks screen and `DecksUI.preset` locks both halves (hint
+   "Deck Workshop test game"; `DecksUI.sides.<side>.locked` / `.preset`). Read `WorkshopPlay.last`.
+6. READY: `onDecksReadyRed(p)` → `DecksUI.confirm` (Hard: the agent is told its deck: a Malediction Stats counter as
+   style `mstats` + that list's name, a top-ranked one as `official` + `{kind="ranked"}`, the built counter as
+   `official` + `{kind="custom", name="Built counter"}`) → `Setup.confirm_decks` → the loading bar. Poll
+   `DecksUI.stage == "start"` and `State.pending_decision.type == "setup_ready"`.
+7. Start: `onDecksStart(p)` (`DecksUI.click_start`). The game then runs as any vs-Bot / Hard game.
+
+Traps: the locked halves refuse every icon, pill and LOAD (`DecksUI.choose` returns false), so a driver that picks
+icons there sees nothing change; that is the design. The Hard chat line printed by `AgentLink._on_paired` still says
+"Pick Red's seeker" although the Workshop picked both; the Workshop's own line follows it. `WorkshopPlay.start` with
+the engine off still works (it switches it on, as the menu's buttons do).
 
 #### 8.2.4 The engine HUD — `lua/ui.lua`
 

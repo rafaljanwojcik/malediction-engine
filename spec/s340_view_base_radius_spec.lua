@@ -146,11 +146,13 @@ describe("S340 the view's unit base radius", function()
             u.base_r = nil
             j1[#j1 + 1] = AV.json(u)
         end
-        State.units.A.base_radius = 1.5
-        State.units.B.base_radius = 1.5
+        -- AMENDED S403 (planeval15 game 009 follow-up: a base of radius AB.LARGE_BASE_RADIUS (1.0") or more is said on
+        -- the unit line's traits): the field-only check is made below that threshold (0.9)
+        State.units.A.base_radius = 0.9
+        State.units.B.base_radius = 0.9
         local AV2, v2 = view("player1")
         for i, u in ipairs(v2.units) do
-            assert.are.equal(1.5, u.base_r)
+            assert.are.equal(0.9, u.base_r)
             u.base_r = nil
             assert.are.equal(j1[i], AV2.json(u))
         end

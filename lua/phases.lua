@@ -12173,6 +12173,30 @@ function Phases._get_granted_attack_targets(uid)
     return out
 end
 
+---S392 (check games item 5): a granted attack's pairs less the ranged ones of a Reload unit that has made its one
+---ranged attack this activation (Actions.reload_spent; the granted doors refuse them). The granted prompts offer
+---this list, so a seat (a bot included) is never offered a pair its door would refuse and re-raise. A copy; the
+---list unchanged for any other unit.
+---@param uid string
+---@param targets table[]
+---@return table[]
+function Phases._drop_reload_spent(uid, targets)
+    if type(targets) ~= "table" or not (Actions and Actions.reload_spent) then
+        return targets
+    end
+    local ok, spent = pcall(Actions.reload_spent, uid)
+    if not (ok and spent) then
+        return targets
+    end
+    local out = {}
+    for _, t in ipairs(targets) do
+        if type(t) == "table" and t.attack_type ~= "ranged" then
+            table.insert(out, t)
+        end
+    end
+    return out
+end
+
 ---S135: the Target buttons for a pair list -- ONE entry per enemy (two buttons
 ---on one standee would sit on top of each other), the first pair's attack type
 ---(melee where both are legal), marked `also_ranged` when a ranged pair for the
@@ -13056,6 +13080,7 @@ function Phases._prompt_granted_attack(entry, continue)
     if not ok_targets or type(targets) ~= "table" then
         targets = {}
     end
+    targets = Phases._drop_reload_spent(uid, targets) -- S392
     if #targets == 0 then
         if printToAll then
             printToAll(
@@ -13386,6 +13411,7 @@ function Phases._prompt_granted_choice(entry, continue, track)
     if not ok_targets or type(targets) ~= "table" then
         targets = {}
     end
+    targets = Phases._drop_reload_spent(uid, targets) -- S392
     -- S292 fix round (ring E1): Dreadheart's Presence -- the banned active unit
     -- is offered the move half only (the attack door refuses it). Said once
     -- per grant, not on every re-raise.
@@ -13717,6 +13743,7 @@ function Phases._run_granted_ap_action(entry, continue)
         if not ok_targets or type(targets) ~= "table" or banned then
             targets = {}
         end
+        targets = Phases._drop_reload_spent(uid, targets) -- S392
         if mode == "charge" then
             -- S151: the chargeable enemies' red marks (a click charges with the
             -- engine landing; main.lua onUnitTargetClick).

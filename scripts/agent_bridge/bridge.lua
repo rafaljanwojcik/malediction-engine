@@ -784,6 +784,16 @@ function AB.install_damage_log()
         -- the unit by id between \1 marks (AB.seat_line names it by the reading seat's code)
         local hp0, code, card = tonumber(u.health) or 0, "\1" .. tostring(tid) .. "\1", u.card_name
         AB._landed[tid] = nil
+        -- S392 (check games item 2, planeval14 008 p1: Recoil's 1 on Athan reduced to 0 by the Aegis aura, no line):
+        -- the unit's own damage modifiers as it is dealt (AB.damage_mod_words), read before the damage changes them
+        local okm0, mods0 = pcall(AB.damage_mod_words, tid)
+        mods0 = (okm0 and type(mods0) == "string") and mods0 or ""
+        -- and what its own reductions alone leave of it (Templates.reduced_for, the pipeline's reduction handlers)
+        local oke0, own0 = false, nil
+        if Templates and Templates.reduced_for and tonumber(amount) then
+            oke0, own0 = pcall(Templates.reduced_for, tid, tonumber(amount))
+        end
+        own0 = (oke0 and tonumber(own0)) or nil
         local noted = false
         local function note()
             if noted then
@@ -793,6 +803,38 @@ function AB.install_damage_log()
             forget()
             local u1 = State.units[tid]
             local lost = hp0 - math.max(0, tonumber(u1 and u1.health) or 0)
+            -- S392: what landed (GameLog.damage's figure; nothing landed with the landing hooked: 0) when the unit's
+            -- own reductions or increases made it differ from the damage dealt: its own line, after the "lost" line
+            -- (that line is read whole by core.py and mine_games.py and keeps its shape)
+            local asked = tonumber(amount)
+            local got = AB._landed[tid]
+            if got == nil and AB._landing_hooked then
+                got = 0
+            end
+            local function suffered_line()
+                if mods0 ~= "" and asked and got and got ~= asked and C and type(C.log) == "table" then
+                    local before = " before its reductions and other effects: an absorb, a ward or a prevention"
+                    if got > asked then
+                        before = " before its increases"
+                    elseif own0 == nil or own0 == got then
+                        before = " before its reductions"
+                    end
+                    C.log[#C.log + 1] = "[damage] "
+                        .. code
+                        .. " ("
+                        .. tostring(card)
+                        .. ") suffered "
+                        .. got
+                        .. " from "
+                        .. src
+                        .. " ("
+                        .. asked
+                        .. before
+                        .. "; it has "
+                        .. mods0
+                        .. ")"
+                end
+            end
             if lost > 0 and C and type(C.log) == "table" then
                 C.log[#C.log + 1] = "[damage] "
                     .. code
@@ -818,6 +860,7 @@ function AB.install_damage_log()
                         .. " health it had"
                 end
             end
+            suffered_line()
             AB._landed[tid] = nil
         end
         local unhook = AB.at_landing(tid, note) -- S350 (M55): said where it lands, before the defeat pipeline runs
@@ -878,6 +921,36 @@ function AB.install_damage_log()
     end
 end
 
+---The damage modifiers `tid` has now, as the damage lines name them: its live Frailty, Resistance and Shielded
+---levels (AB.live_level: the handlers' own condition read), and, where its own Resistance is 0, a Resistance the
+---engine gives it from an aura (S392, check games item 2: AB.resistance_words, the reduction pipeline's own rows:
+---"Resistance 1 (Guardian's Aegis aura of <unit> (<card>))"). "" when none.
+---@param tid string
+---@return string
+function AB.damage_mod_words(tid)
+    local out = {}
+    local function namer(id)
+        local su = State.units[id]
+        return "\1" .. tostring(id) .. "\1" .. (su and (" (" .. tostring(su.card_name) .. ")") or "")
+    end
+    for _, name in ipairs({ "Frailty", "Resistance", "Shielded" }) do
+        local ok, lv = pcall(AB.live_level, tid, name)
+        if ok and tonumber(lv) and lv > 0 then
+            out[#out + 1] = name .. " " .. lv
+        elseif name == "Resistance" and AB.resistance_words then
+            local okw, rw = pcall(AB.resistance_words, tid, namer)
+            local aura = okw
+                and type(rw) == "string"
+                and rw:find(" aura of ", 1, true)
+                and rw:match("^Resistance %d+ %b()")
+            if aura then
+                out[#out + 1] = aura
+            end
+        end
+    end
+    return table.concat(out, ", ")
+end
+
 ---S350 (step 13 M35, 002 p1 / 020 p1: "rolled damage 3" under Frailty 2 and no line for the 5 suffered; C23, 021 p2:
 ---"rolled damage 1; Resistance 1 applies" with the 0 dealt unsaid): an attack's damage on `tid` gets a line only when
 ---what landed (after every reduction and extra: the figure GameLog.damage gets) differs from the damage rolled, written
@@ -896,14 +969,9 @@ function AB.attack_damage_note(tid, amount, context)
     local done = false
     AB._landed[tid] = nil
     local function mods()
-        local out = {}
-        for _, name in ipairs({ "Frailty", "Resistance", "Shielded" }) do
-            local ok, lv = pcall(AB.live_level, tid, name)
-            if ok and tonumber(lv) and lv > 0 then
-                out[#out + 1] = name .. " " .. lv
-            end
-        end
-        return (#out > 0) and ("; it has " .. table.concat(out, ", ")) or ""
+        local okw, w = pcall(AB.damage_mod_words, tid)
+        w = (okw and type(w) == "string") and w or ""
+        return (w ~= "") and ("; it has " .. w) or ""
     end
     local function line(dealt)
         if done then

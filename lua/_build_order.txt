@@ -36,7 +36,12 @@ terrain.lua
 placement.lua
 data/card_spawn_db.lua
 data/deck_lists.lua
+data/workshop_data.lua
 deck_build.lua
+workshop_build.lua
+workshop_analysis.lua
+workshop_counter.lua
+workshop_play.lua
 debug_spawn.lua
 debug_overlay.lua
 hud_compat.lua

@@ -65,11 +65,24 @@ def _card_data() -> dict:
     return _CARDS
 
 
-def community_decks() -> dict:
+def community_decks(path=None) -> dict:
     """community_decks.json: {seeker key: {list name: {"cards": {card: copies}, "source": text}}} in file order (the
-    first list of a Seeker is its default); keys starting with "_" are notes, left out."""
-    data = json.loads(COMMUNITY_DECKS_PATH.read_text(encoding="utf-8"))
-    return {k: v for k, v in data.items() if not k.startswith("_") and isinstance(v, dict)}
+    first list of a Seeker is its default); keys starting with "_" are notes, left out. S395: `path` another deck
+    list file of that shape (`serve --deck-file`, the ranked_deck arm's ranked_decks.json); None: community_decks.json.
+    Another file that is missing, no JSON or no object is a ValueError with a plain message."""
+    if path is None or Path(path) == COMMUNITY_DECKS_PATH:
+        data = json.loads(COMMUNITY_DECKS_PATH.read_text(encoding="utf-8"))
+    else:
+        p = Path(path)
+        if not p.is_file():
+            raise ValueError(f"no deck list file {p} (--deck-file: the shape of {COMMUNITY_DECKS_PATH.name})")
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError as e:
+            raise ValueError(f"the deck list file {p.name} is not JSON: {e}") from None
+        if not isinstance(data, dict):
+            raise ValueError(f"the deck list file {p.name} holds no object of Seekers")
+    return {k: v for k, v in data.items() if not str(k).startswith("_") and isinstance(v, dict)}
 
 
 def deck_problems(cards) -> list:
@@ -101,13 +114,16 @@ def deck_problems(cards) -> list:
     return bad
 
 
-def community_list(seeker: str, name: str | None = None) -> dict:
+def community_list(seeker: str, name: str | None = None, path=None) -> dict:
     """A Seeker's community deck list by name (None or "first": its first list), checked: {"seeker", "name",
-    "cards", "source"}. ValueError with a plain message: no list for the Seeker, an unknown name, an illegal list."""
-    lists = community_decks().get(str(seeker))
+    "cards", "source"}. ValueError with a plain message: no list for the Seeker, an unknown name, an illegal list.
+    S395: `path` the deck list file (community_decks; None: community_decks.json)."""
+    decks = community_decks(path)
+    lists = decks.get(str(seeker))
     if not lists:
-        have = ", ".join(sorted(community_decks()))
-        raise ValueError(f"no community deck list for {seeker} (community_decks.json has lists for {have})")
+        have = ", ".join(sorted(decks))
+        fname = Path(path).name if path is not None else COMMUNITY_DECKS_PATH.name
+        raise ValueError(f"no community deck list for {seeker} ({fname} has lists for {have})")
     key = next(iter(lists)) if name in (None, "", "first") else str(name)
     if key not in lists:
         raise ValueError(f"{seeker} has no community deck list {key!r}; its lists: {', '.join(lists)}")
@@ -138,13 +154,28 @@ def _deck_names(deck_list_arg: str | None) -> dict:
 
 def seat_decks(switches: dict | None, seekers: dict) -> dict:
     """Each seat's checked deck list (community_list) from its switches' "deck" key ({seat: dict or None}); {} when no
-    seat has one. `seekers`: {seat: Seeker key}. ValueError (a plain message) for a list that cannot be played."""
+    seat has one. `seekers`: {seat: Seeker key}. ValueError (a plain message) for a list that cannot be played.
+    S395: the list is read from the seat's "deck_file" (default community_decks.json); each dict also says "file"
+    (that file's name) and "advice" (False with --deck-advice off: its handbook shows the list without its advice)."""
     out = {}
     for s in SEATS:
         sw = (switches or {}).get(s) or {}
         if sw.get("deck") is not None:
-            out[s] = community_list(seekers[s], sw["deck"])
+            path = sw.get("deck_file")
+            d = community_list(seekers[s], sw["deck"], path=path)
+            d["file"] = Path(path).name if path is not None else COMMUNITY_DECKS_PATH.name
+            d["advice"] = sw.get("deck_advice") is not False
+            out[s] = d
     return out
+
+
+def _advice_switch(v) -> bool | None:
+    """--deck-advice: "on" / True -> True, "off" / False -> False, None -> None; else a ValueError."""
+    if v is None or isinstance(v, bool):
+        return v
+    if str(v).strip().lower() in ("on", "off"):
+        return str(v).strip().lower() == "on"
+    raise ValueError(f"--deck-advice takes on or off, not {v!r}")
 
 
 def seat_switches(
@@ -160,15 +191,25 @@ def seat_switches(
     deck_seat: str | None = None,
     deck_list: str | None = None,
     seekers: dict | None = None,
+    deck_file: str | None = None,
+    deck_advice: bool | str | None = None,
 ) -> dict | None:
     """seat_switches_base (the game plan, lessons, lookups, guide and community switches), and S302's deck lists:
     with --deck-seat (p1, p2, both or none) each seat gets a "deck" key: the name of the community list it plays (its
     first list unless --deck-list names one), or None (its box deck). Without --deck-seat there is no "deck" key and
     the switches are as before; --deck-list without it is an error. With `seekers` ({seat: Seeker key}) each named
-    list is resolved and checked here, before any game, and the key holds its resolved name. Raises ValueError with a
-    plain message."""
+    list is resolved and checked here, before any game, and the key holds its resolved name. S395: `deck_file`
+    (--deck-file PATH: the file the lists are read from, community_decks.json's shape) and `deck_advice` (--deck-advice
+    on|off, or a bool; off: the handbook shows the list without its LIST ADVICE) are stored on each deck seat as
+    "deck_file" / "deck_advice" (no key when not given); either without --deck-seat is an error. Raises ValueError
+    with a plain message."""
     if deck_list is not None and deck_seat is None:
         raise ValueError("--deck-list names the list of --deck-seat: add --deck-seat")
+    if deck_file is not None and deck_seat is None:
+        raise ValueError("--deck-file names the file of --deck-seat's list: add --deck-seat")
+    if deck_advice is not None and deck_seat is None:
+        raise ValueError("--deck-advice switches the advice of --deck-seat's list: add --deck-seat")
+    advice = _advice_switch(deck_advice)
     if deck_seat is not None:
         if not two:
             raise ValueError("--deck-seat is for a two-agent game: add --two-seats")
@@ -193,6 +234,10 @@ def seat_switches(
     for s in SEATS:
         on = s in _SEATS_OF[deck_seat]
         out[s]["deck"] = (names.get(s) or names.get("*") or "first") if on else None
+        if on and deck_file is not None:
+            out[s]["deck_file"] = str(deck_file)
+        if on and advice is not None:
+            out[s]["deck_advice"] = advice
     if seekers is not None:
         for s, d in seat_decks(out, seekers).items():
             out[s]["deck"] = d["name"]
@@ -282,14 +327,19 @@ def arm_of(sw: dict | None) -> str | None:
     gd = sw.get("guide")
     cm = sw.get("community")
     if cm == "plan":
-        # Step 12: the community content inside the plan, the lookups and the notes (eval_pairs community_plan)
-        return "community_plan"
+        # Step 12: the community content inside the plan, the lookups and the notes (eval_pairs community_plan);
+        # S395: with a deck list as well, "community_plan_deck"
+        return "community_plan_deck" if sw.get("deck") else "community_plan"
     if cm in COMMUNITY_MODES and not gp and not lk:
         # the community arms: the tuned arm's seat with the community mode ("community_general", "community_seeker");
         # S302: with a community deck list as well, "community_deck"
         return "community_deck" if sw.get("deck") else f"community_{cm}"
     if cm == "off" and not gp and not lk and not le:
-        # the community arms' other seat: today's default (the tuned guide), nothing else
+        # the community arms' other seat: today's default (the tuned guide), nothing else. S395: that seat playing a
+        # deck list: "deck_only" (a community_decks.json list), "ranked_deck" (a list from another --deck-file)
+        if sw.get("deck"):
+            f = sw.get("deck_file")
+            return "ranked_deck" if f and Path(str(f)).name != COMMUNITY_DECKS_PATH.name else "deck_only"
         return "released"
     if gd is not None and not gp and not lk:
         # S323: "tuned" (the tuned deck guide and the notes; no plan, no sheet, no lookups), "released" (none of them)
@@ -346,6 +396,9 @@ def apply_seat_switches(game: TwoSeatGame, sessions: dict, switches: dict) -> No
     for s, d in decks.items():
         game.seat_switches[s]["deck"] = d["name"]
         game.seat_switches[s]["deck_cards"] = dict(d["cards"])
+        # S395: the file the list came from (its name) and whether its handbook shows the list's advice
+        game.seat_switches[s]["deck_file"] = d["file"]
+        game.seat_switches[s]["deck_advice"] = d["advice"]
     # Step 12: a game where a seat has the `plan` community mode logs the community conditions on BOTH seats (the
     # trail-only cond_log row; core.Core._community_cond_row): nothing a seat reads changes
     cond_log = any((switches.get(s) or {}).get("community") == "plan" for s in SEATS)

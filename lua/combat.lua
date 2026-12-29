@@ -3052,6 +3052,30 @@ function Combat.lose_relic_on_defeat(unit_id, unit, death_pos, opts)
         if type(cues) == "table" and type(cues.relic_penalty) == "function" then
             pcall(cues.relic_penalty, unit_id, before - State.players[owner].mastery, unit)
         end
+        -- S403 (planeval15 game 005: "mastery dropped by 10 with no event line"): the chat says the loss (rules 11:
+        -- "Owner loses 10 mastery"), as a claim's "+10 Mastery (now N)" line is said. Only what was really lost.
+        local lost = before - State.players[owner].mastery
+        if lost > 0 and printToAll then
+            pcall(function()
+                local seat_w = (Endgame and Endgame._seat_word) and Endgame._seat_word(owner)
+                    or tostring((State.players[owner] and State.players[owner].color) or owner)
+                printToAll(
+                    seat_w
+                        .. " loses "
+                        .. tostring(lost)
+                        .. " Mastery (now "
+                        .. tostring(State.players[owner].mastery)
+                        .. "): its relic carrier "
+                        .. tostring(unit.card_name or unit_id)
+                        .. " lost "
+                        .. tostring(relic_name)
+                        .. " ("
+                        .. event_label
+                        .. ").",
+                    { 1, 0.85, 0.3 }
+                )
+            end)
+        end
     end
 
     -- The CALLER may already hold the position (a defeat that has to read it
@@ -4323,11 +4347,15 @@ end
 ---this says how it differs from the attacker's PRINTED POW for the result -- " (POW 4 + 2 from modifiers)" -- or ""
 ---when it does not (a natural 1's printed figure is Config.CRIT_GRAZE_DAMAGE). The modifiers are not named (they are
 ---summed across on_compute_stat handlers). Never throws.
+---S403 (planeval15 game 013: "natural 1: 1 + 5 from modifiers" for Focused Blast's "deals 5 extra damage"): `named`,
+---the extra damage the caller knows by name ({ { name, amount } }, a skill attack's own extra), is said by name before
+---what is left over is called modifiers ("natural 1: 1 + 5 Focused Blast").
 ---@param attacker_id string
 ---@param result_type string|nil
 ---@param damage number|nil
+---@param named table|nil
 ---@return string
-function Combat.damage_note(attacker_id, result_type, damage)
+function Combat.damage_note(attacker_id, result_type, damage, named)
     local ok, note = pcall(function()
         local u = State.units and State.units[attacker_id]
         local n = tonumber(damage)
@@ -4372,17 +4400,29 @@ function Combat.damage_note(attacker_id, result_type, damage)
             return ""
         end
         local what = (result_type == "crit_graze") and "natural 1: " or what_pow
-        if printed == n then
+        -- S403: the named extras first, each "+ N <name>"
+        local named_w, named_sum = "", 0
+        for _, e in ipairs(type(named) == "table" and named or {}) do
+            local amt = type(e) == "table" and tonumber(e.amount) or nil
+            if amt and amt > 0 and type(e.name) == "string" and e.name ~= "" then
+                named_w = named_w .. " + " .. amt .. " " .. e.name
+                named_sum = named_sum + amt
+            end
+        end
+        if printed + named_sum == n then
+            if named_w ~= "" then
+                return " (" .. what .. printed .. named_w .. ")"
+            end
             if substituted and result_type ~= "crit_graze" then
                 return " (" .. what .. printed .. ")"
             end
             return ""
         end
-        local diff = n - printed
+        local diff = n - printed - named_sum
         if diff > 0 then
-            return " (" .. what .. printed .. " + " .. diff .. " from modifiers)"
+            return " (" .. what .. printed .. named_w .. " + " .. diff .. " from modifiers)"
         end
-        return " (" .. what .. printed .. " - " .. -diff .. " from modifiers)"
+        return " (" .. what .. printed .. named_w .. " - " .. -diff .. " from modifiers)"
     end)
     return (ok and type(note) == "string") and note or ""
 end
@@ -4396,7 +4436,8 @@ end
 ---@param result table the Combat.resolve_attack result
 ---@param label string what kind of attack it was ("skill attack", a relic's name)
 ---@param damage number|nil the damage about to be applied when it differs from result.damage (a skill's bonus)
-function Combat.announce_attack(attacker_id, target_id, result, label, damage)
+---@param named table|nil S403: the extra damage in `damage` by name (Combat.damage_note)
+function Combat.announce_attack(attacker_id, target_id, result, label, damage, named)
     if not printToAll or type(result) ~= "table" then
         return
     end
@@ -4427,7 +4468,7 @@ function Combat.announce_attack(attacker_id, target_id, result, label, damage)
             tostring(result.def),
             tostring(result.result_type),
             tostring(damage or result.damage)
-        ) .. Combat.damage_note(attacker_id, result.result_type, damage or result.damage),
+        ) .. Combat.damage_note(attacker_id, result.result_type, damage or result.damage, named),
         tint
     )
 end

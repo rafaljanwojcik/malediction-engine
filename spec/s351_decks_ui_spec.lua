@@ -157,7 +157,12 @@ describe("S351 A: the panel's XML", function()
             assert.is_true(known[name] == true, name)
         end
         for key, icon in pairs(DecksUI.ICONS) do
-            assert.is_true(icon.image == nil or known[icon.image] == true, key)
+            -- AMENDED S394: the Top ranked picture is named before the owner registers it; until then the icon
+            -- draws its glyph (DecksUI.image_known; s394 I9). Every other icon's picture is registered.
+            if icon.image ~= nil and not known[icon.image] then
+                assert.are.equal("ranked", key)
+                assert.is_nil(DecksUI.icon_picture(icon, "red", 46), key)
+            end
             assert.is_truthy(icon.glyph and icon.line1 and icon.line2, key)
         end
     end)
@@ -260,7 +265,8 @@ describe("S351 C: who may click a half", function()
         assert.are.equal("YOU - SIGRITH ANDRAVOS", writes["engineDecksName_Red.text"])
         assert.is_truthy(writes["engineDecksName_Blue.text"]:find(" BOT - THUNDERSTEPS", 1, true))
         assert.are.equal("false", writes["engineDecksReady_Blue.active"])
-        assert.are.equal("false", writes["engineDecksIconRing_Blue_3.active"])
+        -- AMENDED S394: a bot half has three icons (Top ranked third): the fourth slot, Custom's, is hidden
+        assert.are.equal("false", writes["engineDecksIconRing_Blue_4.active"])
         assert.is_false(DecksUI.click_icon("blue", 2, "Blue"))
         assert.is_true(DecksUI.click_icon("blue", 2, "Red"))
         assert.is_false(DecksUI.choose("blue", "custom"))
