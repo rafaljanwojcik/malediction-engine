@@ -3026,6 +3026,43 @@ do
         return tostring(key or ""):sub(1, 20)
     end
 
+    ---S409 (owner, 2026-12-29: "Hard on a built counter"): a Deck Workshop built counter's fields copied into `out`
+    ---(the deck wanted): built, cards {card = n}, base { kind, name }, uses {card = line}, why {line}, each bounded
+    ---(the connector checks them again). Anything that is not a built counter with cards adds nothing.
+    function AL._counter_into(out, deck)
+        if type(deck) ~= "table" or deck.built ~= true or type(deck.cards) ~= "table" then
+            return
+        end
+        local cards = {}
+        for card, n in pairs(deck.cards) do
+            if type(card) == "string" and type(n) == "number" then
+                cards[card:sub(1, 80)] = n
+            end
+        end
+        local uses = {}
+        for card, line in pairs(type(deck.uses) == "table" and deck.uses or {}) do
+            if type(card) == "string" and type(line) == "string" then
+                uses[card:sub(1, 80)] = line:sub(1, 200)
+            end
+        end
+        local why = {}
+        for i, line in ipairs(type(deck.why) == "table" and deck.why or {}) do
+            if i <= 3 and type(line) == "string" then
+                why[#why + 1] = line:sub(1, 200)
+            end
+        end
+        out.built = true
+        out.cards = cards
+        out.uses = uses
+        out.why = why
+        if type(deck.base) == "table" then
+            out.base = {
+                kind = tostring(deck.base.kind or ""):sub(1, 40),
+                name = tostring(deck.base.name or ""):sub(1, 120),
+            }
+        end
+    end
+
     function AL.send_setup(style, seeker_key, deck)
         if AL.state == "off" or type(AL.game_id) ~= "string" then
             return false
@@ -3036,6 +3073,7 @@ do
         end
         if type(deck) == "table" then
             want.deck = { kind = tostring(deck.kind or ""):sub(1, 40), name = tostring(deck.name or ""):sub(1, 120) }
+            AL._counter_into(want.deck, deck)
         end
         AL.setup_want = want
         AL.setup_state, AL.setup_why = "pending", nil
@@ -3096,6 +3134,8 @@ do
         end
         if w.deck then
             body.deck = { kind = w.deck.kind, name = w.deck.name }
+            -- (S409) a built counter's list, base list, use lines and why-lines (an older connector ignores them)
+            AL._counter_into(body.deck, w.deck)
         end
         local gid = w.game_id
         -- a post the request never answers (TTS can hold a callback) counts as failed after AL.SETUP_TIMEOUT_S
@@ -3112,6 +3152,28 @@ do
             end
             AL.setup_inflight = nil
             if (status == 200 or status == 400) and type(r) == "table" and type(r.style) == "string" then
+                if status == 200 and w.deck and w.deck.built == true and r.counter ~= true then
+                    -- S409: the connector took the style but not the counter: the game is told what it was told
+                    -- before S409, the Base style and the deck's kind and name (one chat line). No `counter` field: a
+                    -- connector older than the built counter; `counter = false`: it read the counter and refused it
+                    w.style = "official"
+                    w.deck = { kind = w.deck.kind, name = w.deck.name }
+                    if r.counter == false then
+                        AL._say(
+                            "[Agent] The connector did not take the Deck Workshop's built counter: the agent plays it "
+                                .. "with the Base style, without its counter brief."
+                        )
+                    else
+                        AL._say(
+                            "[Agent] This connector does not know the Deck Workshop's built counter: the agent plays "
+                                .. "it with the Base style. Update the connector for the Strategist and the counter "
+                                .. "brief."
+                        )
+                    end
+                    AL.setup_tries = 0
+                    AL._post_setup()
+                    return
+                end
                 AL.plan_on = r.game_plan == true
                 if status == 400 then
                     AL._say(
@@ -3202,6 +3264,18 @@ do
         if w.deck then
             out.setup_deck_kind = w.deck.kind
             out.setup_deck_name = w.deck.name
+            if w.deck.built == true then
+                -- (S409) a built counter's list and brief, as one JSON text (the save takes scalars)
+                local ok, text = pcall(AL.encode, {
+                    cards = w.deck.cards,
+                    base = w.deck.base,
+                    uses = w.deck.uses,
+                    why = w.deck.why,
+                })
+                if ok and type(text) == "string" then
+                    out.setup_counter = text
+                end
+            end
         end
         return out
     end
@@ -3228,13 +3302,23 @@ do
         if kind then
             w.deck = { kind = kind, name = name or "" }
         end
+        -- (S409) a built counter's list and brief (AL.save_fields' JSON text): wanted again with the style
+        if w.deck and type(rr.setup_counter) == "string" and #rr.setup_counter <= 20000 then
+            local ok, t = pcall(AL.decode, rr.setup_counter)
+            if ok and type(t) == "table" and type(t.cards) == "table" then
+                w.deck.name = (w.deck.name ~= "") and w.deck.name or "Built counter"
+                AL._counter_into(w.deck, { built = true, cards = t.cards, base = t.base, uses = t.uses, why = t.why })
+            end
+        end
         AL.setup_want = w
         AL.setup_state, AL.setup_why, AL.setup_tries = "pending", nil, 0
     end
 
     ---S3: THE HOOK the Decks screen calls when the Hard opponent's half is Ready (lua/decks_ui.lua, stage S2): the
-    ---style (S407: "official" | "malelab" | "mstats"), the opponent's Seeker key and its deck ({ kind = "official" |
-    ---"community" | "malelab" | "ranked" | "custom", name }). Setup's
+    ---style (S407: "official" | "malelab" | "mstats"; S409: "strategist" for a built counter on a top-ranked list that
+    ---is not the pick), the opponent's Seeker key and its deck ({ kind = "official" | "community" | "malelab" |
+    ---"ranked" | "custom", name }; S409, a Deck Workshop built counter: also built = true, cards, base = { kind, name
+    ---}, uses, why, see AL._counter_into). Setup's
     ---box-deck fallback calls it again for the same game (U21): the later call replaces the style wanted.
     AL.on_hard_style_ready = function(style, seeker_key, deck)
         return AL.send_setup(style, seeker_key, deck)
@@ -4535,7 +4619,8 @@ do
 
     ---A "done" reply as the Workshop reads it: { analysis = { well, open, comment, swaps = { { out = {name, n},
     ---["in"] = {name, n} } } } (each pair also as .name / .n), counter = { seeker, based_on, name, kind, cards =
-    ---{ [name] = n }, why } }; either part nil when the agent left it out. Fields of the wrong type are dropped.
+    ---{ [name] = n }, why, uses = { [name] = line } (S409) } }; either part nil when the agent left it out. Fields
+    ---of the wrong type are dropped.
     ---@param r table
     ---@return table
     function AL._workshop_done_data(r)
@@ -4575,6 +4660,17 @@ do
                     total = total + n
                 end
             end
+            -- (S409 fix round) the agent's use line of each card it adds: a card of this list, a line of at most 140
+            local uses, nuses = {}, 0
+            if type(c.uses) == "table" then
+                for k, v in pairs(c.uses) do
+                    local nm, line = ws_str(k, 80), ws_str(v, 140)
+                    if nm and line and cards[nm] and nuses < 60 then
+                        uses[nm] = line
+                        nuses = nuses + 1
+                    end
+                end
+            end
             out.counter = {
                 seeker = ws_str(c.seeker, 20),
                 based_on = tonumber(c.based_on) or ws_str(c.based_on, 80),
@@ -4582,6 +4678,7 @@ do
                 kind = ws_str(c.kind, 20),
                 cards = cards,
                 why = ws_lines(c.why, 3, 90),
+                uses = uses,
             }
         end
         return out

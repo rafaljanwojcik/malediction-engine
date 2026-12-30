@@ -104,8 +104,9 @@ class TestRoutes(unittest.TestCase):
         sw = r["analysis"]["swaps"]
         for s in sw:
             self.assertEqual({"out_card", "out_n", "in_card", "in_n"}, set(s))
+        # (AMENDED S409: the use lines of the cards the counter adds ride with it)
         self.assertEqual(
-            {"seeker", "based_on", "name", "kind", "cards", "why"},
+            {"seeker", "based_on", "name", "kind", "cards", "why", "uses"},
             set(r["counter"]),
         )
         self.assertLessEqual(len(json.dumps(r).encode()), H.WORKSHOP_REPLY_MAX)

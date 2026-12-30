@@ -227,13 +227,25 @@ do
             off_line2 = "no list yet",
             label = "Strategist (Male Lab pick)",
         },
-        -- S353: the Deck Analyser's counter deck (lua/analyser_ui.lua); not built yet, so always greyed
+        -- S353: the Deck Analyser's counter deck (lua/analyser_ui.lua): the agent's own. (Owner, 2026-12-29: the
+        -- Strategist's picture, the brain in a card, in place of the bare "C"; its second line says it is tuned to
+        -- your deck. The Workshop writes its other second lines: stale, building.)
         counter_built = {
             glyph = "C",
-            image = nil,
+            image = "engineMenu_badge_strategist",
             line1 = "Built counter",
-            line2 = "made against your deck",
+            line2 = "made for your deck",
             off_line2 = "not built yet",
+        },
+        -- (owner, 2026-12-29) the Deck Workshop's counter column only: the counter Seeker's top-ranked list, shown by
+        -- its source, the malediction.gg mark (lua/setup.lua MENU_ART "badge_mgg"). The Decks screen never shows it;
+        -- D.ICONS.ranked keeps its own look.
+        counter_mgg = {
+            glyph = "#1",
+            image = "engineMenu_badge_mgg",
+            line1 = "malediction.gg",
+            line2 = "ready-made list",
+            off_line2 = "no list yet",
         },
     }
     ---S407: the Male Lab icon's second line by where its pick started (the generated list's `from`).
@@ -314,6 +326,45 @@ do
     D.PRESET_STYLE =
         { community = "mstats", malelab = "malelab", ranked = "official", custom = "official", official = "official" }
     D.PRESET_ICON = { community = "mstats", malelab = "malelab", custom = "custom", official = "official" }
+    ---S409: the styles a preset may name for its agent half (D.preset's d.style; D.counter_style's answers).
+    D.PRESET_STYLES_OK = { official = true, mstats = true, malelab = true, strategist = true }
+
+    ---S409 (owner, 2026-12-29: "Hard on a built counter"): THE style the Hard opponent plays a Deck Workshop counter
+    ---with, read by the Workshop's Play style badge (AnalyserUI.hard_style) and sent by its test game
+    ---(WorkshopPlay.preset_of -> D.preset -> AgentLink at READY). `c` = AnalyserUI.counter_for_play()'s table: {
+    ---kind = "community" | "ranked" | "custom", built, pick (a ready-made list that is its Seeker's Male Lab pick),
+    ---base = { kind, name, pick } (a built counter's base list) }.
+    ---  ready-made Malediction Stats list           -> "mstats"     (Strategist (Malediction Stats), that list)
+    ---  ready-made top-ranked list, the Male Lab pick -> "malelab"  (Strategist (Male Lab pick), that list)
+    ---  ready-made top-ranked list, not the pick      -> "official" (Base: no written plan for it)
+    ---  built on a Malediction Stats list            -> "mstats"     (+ the built list and its counter brief)
+    ---  built on a top-ranked list, the pick         -> "malelab"    (+ the built list and its counter brief)
+    ---  built on a top-ranked list, not the pick     -> "strategist" (game plan, lookups and the Seeker's Base
+    ---                                                  advice; + the built list and its counter brief)
+    ---nil: no counter.
+    ---@return string|nil
+    function D.counter_style(c)
+        if type(c) ~= "table" then
+            return nil
+        end
+        if c.built == true then
+            local b = type(c.base) == "table" and c.base or {}
+            if b.kind == "community" then
+                return "mstats"
+            end
+            if b.kind == "ranked" and b.pick == true then
+                return "malelab"
+            end
+            return "strategist"
+        end
+        if c.kind == "community" then
+            return "mstats"
+        end
+        if c.kind == "ranked" and c.pick == true then
+            return "malelab"
+        end
+        return "official"
+    end
     ---S407 round 5: a preset deck's "Deck" badge (D.badges_of), by its kind ("malelab": by the pick's `from`).
     D.PRESET_BADGE = { community = "mstats", ranked = "mgg", custom = "custom", official = "box" }
     ---S384: the Hard opponent's play styles, in icon order (S407: an agent half paints them in its icon slots).
@@ -620,15 +671,46 @@ do
         end
         if icon == "style_official" then
             out[#out + 1] = { "style", "base" }
-        elseif icon == "style_mstats" or icon == "style_malelab" then
+        elseif icon == "style_mstats" or icon == "style_malelab" or icon == "style_strategist" then
+            -- (S409: a Workshop built counter on a top-ranked list that is not the pick plays the plain Strategist)
             out[#out + 1] = { "style", "strategist" }
         end
         return out
     end
 
-    ---S407 round 5: a group word's width in the badge row (bold, about 0.6 em a character).
-    function D.badge_word_w(group)
-        return math.ceil(#D.BADGE_WORD[group] * D.BADGE_FONT * 0.6) + 2
+    ---S407 round 5: a group word's width in the badge row (bold, about 0.6 em a character). (`words`: another row's
+    ---group words, D.badge_row; default the Decks screen's.)
+    function D.badge_word_w(group, words)
+        return math.ceil(#(words or D.BADGE_WORD)[group] * D.BADGE_FONT * 0.6) + 2
+    end
+
+    ---(owner, 2026-12-29) a badge row's description, the Decks screen's by default: `o` overrides any of { prefix (id
+    ---stem), y (the row's top in its parent), x (its left), w (the width it is centred in, or starts at x when `left`),
+    ---size (a badge's side), groups, badges, tips, words, glyphs, images (badge key -> asset name; default
+    ---"engineMenu_badge_<key>"), hover (the Decks link's hover handlers) }. The Deck Workshop's counter column draws
+    ---its own row with it (lua/analyser_ui.lua).
+    ---@return table
+    function D.badge_row(o)
+        o = o or {}
+        local r = {
+            prefix = "engineDecks",
+            y = D.BADGE_Y,
+            x = 0,
+            w = D.HALF_W,
+            size = D.BADGE_SIZE,
+            groups = D.BADGE_GROUPS,
+            badges = D.BADGES,
+            tips = D.BADGE_TIP,
+            words = D.BADGE_WORD,
+            glyphs = D.BADGE_GLYPH,
+            images = {},
+            hover = true,
+            left = false,
+        }
+        for k, v in pairs(o) do
+            r[k] = v
+        end
+        return r
     end
 
     ---Is the icon available in this half (a greyed icon is inert)? (S407: "ranked" is the Deck Workshop's counter
@@ -679,11 +761,21 @@ do
         -- (S400) a Deck Workshop test game's half plays its preset deck, whatever the icons would pick
         if s.preset then
             local p = s.preset
-            local pstyle = nil
+            local pstyle, counter = nil, nil
             if s.role == "agent" then
                 pstyle = s.style or "official"
+                -- (S409) the built counter's base list, use lines and why-lines, for the agent's /setup only
+                counter = p.counter
             end
-            return { seeker = s.seeker, kind = p.kind, name = p.name, cards = p.cards, faces = p.faces, style = pstyle }
+            return {
+                seeker = s.seeker,
+                kind = p.kind,
+                name = p.name,
+                cards = p.cards,
+                faces = p.faces,
+                style = pstyle,
+                counter = counter,
+            }
         end
         local kind = s.choice
         local style = nil
@@ -1793,51 +1885,60 @@ do
         add("</Panel>")
     end
 
-    ---S407 round 5: a half's badge row (declared hidden; D._paint_badges places and shows its parts).
-    function D._badges_xml(xml, cap)
+    ---S407 round 5: a half's badge row (declared hidden; D._paint_badges places and shows its parts). (`o`: another
+    ---row, D.badge_row's overrides; nil: the Decks half's.)
+    function D._badges_xml(xml, cap, o)
         local C = D.COLOR
         local f = string.format
-        local sz = D.BADGE_SIZE
+        local r = D.badge_row(o)
+        local sz = r.size
+        local pre = r.prefix
+        local hover = r.hover
+                and f(' onMouseEnter="onDecksLinkHover_%s" onMouseExit="onDecksLinkHoverEnd_%s"', cap, cap)
+            or ""
         xml[#xml + 1] = f(
-            '<Panel id="engineDecksBadges_%s" active="false" onMouseEnter="onDecksLinkHover_%s"'
-                .. ' onMouseExit="onDecksLinkHoverEnd_%s" rectAlignment="UpperLeft" offsetXY="0 -%d" width="%d"'
+            '<Panel id="%sBadges_%s" active="false"%s rectAlignment="UpperLeft" offsetXY="%d -%d" width="%d"'
                 .. ' height="%d" color="#00000000">',
+            pre,
             cap,
-            cap,
-            cap,
-            D.BADGE_Y,
-            D.HALF_W,
+            hover,
+            r.x,
+            r.y,
+            r.w,
             sz
         )
-        for _, g in ipairs(D.BADGE_GROUPS) do
+        for _, g in ipairs(r.groups) do
             xml[#xml + 1] = f(
-                '<Text id="engineDecksBadgeWord_%s_%s" active="false" raycastTarget="false" text="%s"'
+                '<Text id="%sBadgeWord_%s_%s" active="false" raycastTarget="false" text="%s"'
                     .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" fontSize="%d" fontStyle="Bold"'
                     .. ' color="%s" alignment="MiddleLeft" />',
+                pre,
                 cap,
                 g,
-                D.BADGE_WORD[g],
-                D.badge_word_w(g),
+                r.words[g],
+                D.badge_word_w(g, r.words),
                 sz,
                 D.BADGE_FONT,
                 C.muted
             )
-            for _, k in ipairs(D.BADGES[g]) do
+            for _, k in ipairs(r.badges[g]) do
                 local id = cap .. "_" .. g .. "_" .. k
                 xml[#xml + 1] = f(
-                    '<Panel id="engineDecksBadge_%s" active="false" tooltip="%s" tooltipPosition="Above"'
+                    '<Panel id="%sBadge_%s" active="false" tooltip="%s" tooltipPosition="Above"'
                         .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="%d" height="%d" color="%s">',
+                    pre,
                     id,
-                    D.BADGE_TIP[g .. "_" .. k],
+                    r.tips[g .. "_" .. k],
                     sz,
                     sz,
                     C.disc
                 )
-                local image = "engineMenu_badge_" .. k
+                local image = r.images[k] or ("engineMenu_badge_" .. k)
                 if D.image_known(image) then
                     xml[#xml + 1] = f(
-                        '<Image id="engineDecksBadgeImg_%s" raycastTarget="false" image="%s" preserveAspect="true"'
+                        '<Image id="%sBadgeImg_%s" raycastTarget="false" image="%s" preserveAspect="true"'
                             .. ' rectAlignment="MiddleCenter" width="%d" height="%d" />',
+                        pre,
                         id,
                         image,
                         sz,
@@ -1845,10 +1946,11 @@ do
                     )
                 else
                     xml[#xml + 1] = f(
-                        '<Text id="engineDecksBadgeGlyph_%s" raycastTarget="false" text="%s" fontSize="11"'
+                        '<Text id="%sBadgeGlyph_%s" raycastTarget="false" text="%s" fontSize="11"'
                             .. ' fontStyle="Bold" color="%s" alignment="MiddleCenter" />',
+                        pre,
                         id,
-                        D.BADGE_GLYPH[k],
+                        r.glyphs[k],
                         C.text
                     )
                 end
@@ -2316,8 +2418,11 @@ do
 
     ---S407 round 5: show a half's badges (`items` from D.badges_of): each group's word then its badges, the row
     ---centred on the half; every other part of the row hidden; the row itself hidden when there is none.
-    function D._paint_badges(side, items)
-        local cap = D.CAPS[side]
+    ---(`o`: another row, D.badge_row's overrides, with `cap` its id part; nil: the Decks half's.)
+    function D._paint_badges(side, items, o)
+        local r = D.badge_row(o)
+        local cap = (o and o.cap) or D.CAPS[side]
+        local pre = r.prefix
         local on, by_group = {}, {}
         for _, it in ipairs(items) do
             by_group[it[1]] = by_group[it[1]] or {}
@@ -2325,42 +2430,42 @@ do
         end
         -- the row's width, then the parts from its left edge
         local w, first = 0, true
-        for _, g in ipairs(D.BADGE_GROUPS) do
+        for _, g in ipairs(r.groups) do
             local ks = by_group[g]
             if ks then
-                w = w + (first and 0 or D.BADGE_GROUP_GAP) + D.badge_word_w(g) + #ks * (D.BADGE_GAP + D.BADGE_SIZE)
+                w = w + (first and 0 or D.BADGE_GROUP_GAP) + D.badge_word_w(g, r.words) + #ks * (D.BADGE_GAP + r.size)
                 first = false
             end
         end
-        local x = math.floor((D.HALF_W - w) / 2)
+        local x = r.left and 0 or math.floor((r.w - w) / 2)
         first = true
-        for _, g in ipairs(D.BADGE_GROUPS) do
+        for _, g in ipairs(r.groups) do
             local ks = by_group[g]
             if ks then
                 x = x + (first and 0 or D.BADGE_GROUP_GAP)
                 first = false
-                local wid = "engineDecksBadgeWord_" .. cap .. "_" .. g
+                local wid = pre .. "BadgeWord_" .. cap .. "_" .. g
                 D._paint(wid, "offsetXY", string.format("%d 0", x))
                 on[wid] = true
-                x = x + D.badge_word_w(g)
+                x = x + D.badge_word_w(g, r.words)
                 for _, k in ipairs(ks) do
                     x = x + D.BADGE_GAP
-                    local bid = "engineDecksBadge_" .. cap .. "_" .. g .. "_" .. k
+                    local bid = pre .. "Badge_" .. cap .. "_" .. g .. "_" .. k
                     D._paint(bid, "offsetXY", string.format("%d 0", x))
                     on[bid] = true
-                    x = x + D.BADGE_SIZE
+                    x = x + r.size
                 end
             end
         end
-        for _, g in ipairs(D.BADGE_GROUPS) do
-            local wid = "engineDecksBadgeWord_" .. cap .. "_" .. g
+        for _, g in ipairs(r.groups) do
+            local wid = pre .. "BadgeWord_" .. cap .. "_" .. g
             D._paint(wid, "active", on[wid] and "true" or "false")
-            for _, k in ipairs(D.BADGES[g]) do
-                local bid = "engineDecksBadge_" .. cap .. "_" .. g .. "_" .. k
+            for _, k in ipairs(r.badges[g]) do
+                local bid = pre .. "Badge_" .. cap .. "_" .. g .. "_" .. k
                 D._paint(bid, "active", on[bid] and "true" or "false")
             end
         end
-        D._paint("engineDecksBadges_" .. cap, "active", (#items > 0) and "true" or "false")
+        D._paint(pre .. "Badges_" .. cap, "active", (#items > 0) and "true" or "false")
     end
 
     ---Paint a whole half.
@@ -2552,9 +2657,11 @@ do
     ---S400: a Deck Workshop test game (lua/workshop_play.lua): both halves of the open screen take the decks chosen in
     ---the Workshop and are locked (no icon, style pill or link changes them; READY / UNDO READY stays), with the line
     ---"Deck Workshop test game". `p` = { red = d, blue = d }, d = { seeker, kind = "custom" | "community" | "ranked" |
-    ---"malelab" | "official", name, cards, faces, built }. A half's Seeker becomes the deck's; an agent half plays a
+    ---"malelab" | "official", name, cards, faces, built, style, counter }. A half's Seeker becomes the deck's; an agent
+    ---half plays the preset's `style` when it names one (S409: D.counter_style's, D.PRESET_STYLES_OK), else a
     ---Malediction Stats list with the Strategist (Malediction Stats), the Male Lab pick with the Strategist (Male Lab)
-    ---and any other deck with the Base style (D.PRESET_STYLE). Nothing is ready: the
+    ---and any other deck with the Base style (D.PRESET_STYLE). S409: `counter` (a built counter's { base, uses, why })
+    ---goes to the connector with the deck at READY. Nothing is ready: the
     ---player presses READY, and D.confirm runs as for any game. The next D.open or D.reset forgets the preset.
     ---@return boolean set
     ---@return string|nil why
@@ -2586,13 +2693,14 @@ do
                 cards = cards,
                 faces = faces,
                 built = d.built == true,
+                counter = (d.built == true and type(d.counter) == "table") and d.counter or nil,
                 entries = (DeckBuild and DeckBuild.entries) and DeckBuild.entries(cards, faces) or {},
             }
             s.locked = true
             s.choice = kind
             s.custom = (kind == "custom") and { cards = cards, faces = faces, name = s.preset.name, seeker = s.seeker }
                 or nil
-            s.style = D.PRESET_STYLE[kind]
+            s.style = (type(d.style) == "string" and D.PRESET_STYLES_OK[d.style]) and d.style or D.PRESET_STYLE[kind]
             s.ready = false
             s.status = nil
         end
@@ -2912,8 +3020,16 @@ do
             local s = D.sides[side]
             local c = choices[side]
             if s and s.role == "agent" and AgentLink and AgentLink.on_hard_style_ready then
-                local called, sent =
-                    pcall(AgentLink.on_hard_style_ready, c.style, c.seeker, { kind = c.kind, name = c.name })
+                local deck = { kind = c.kind, name = c.name }
+                if type(c.counter) == "table" then
+                    -- (S409) the Deck Workshop's built counter: its real list, base list, use lines and why-lines
+                    deck.built = true
+                    deck.cards = c.cards
+                    deck.base = c.counter.base
+                    deck.uses = c.counter.uses
+                    deck.why = c.counter.why
+                end
+                local called, sent = pcall(AgentLink.on_hard_style_ready, c.style, c.seeker, deck)
                 D.style_sent = called and sent ~= false
             end
         end

@@ -18,8 +18,10 @@
 --   once the link stage calls it), Apply changes, Play vs Normal and Play vs Hard (agent) (WorkshopPlay.start).
 --   In build mode the column shows the pool instead.
 -- * COUNTER DECK: the candidate WorkshopCounter.pick chose for the deck in use (its Seeker, list, source line and
---   why), three icons (Built counter: the agent's, A.set_built_counter; Malediction Stats and Top ranked: the
---   candidate Seeker's lists), "Build another counter" (the next candidate) and its wall.
+--   why), three icons (Built counter: the agent's, A.set_built_counter, under the header TUNED TO YOUR DECK; the
+--   candidate Seeker's Malediction Stats and malediction.gg top-ranked lists, by their source, under READY-MADE
+--   LISTS; the Built counter pulses while the agent is building, A._pulse_start), "Build another counter" (the next
+--   candidate) and its wall.
 -- S400: the agent link (AgentLink.workshop_*): on opening with a deck in use and on every change of the deck in use
 -- (A.version: an import, USE THIS DECK, Apply changes; never a builder click) the old request is cancelled and the
 -- agent is asked again, A.ASK_DELAY_S later (A._link_ask); its states paint the agent's line, its "done" answer the
@@ -65,12 +67,31 @@ do
             "liena",
         }
     ---The counter column's three icons (DecksUI.ICONS keys). (S391: your column has none: only your own deck. S395:
-    ---Top ranked replaces Official: a counter deck is a Malediction Stats or a top-ranked list, or the agent's.)
+    ---Top ranked replaces Official: a counter deck is a Malediction Stats or a top-ranked list, or the agent's.
+    ---Owner, 2026-12-29: the top-ranked list's icon shows its source, the malediction.gg mark: "counter_mgg", the
+    ---Workshop's own definition; a list icon's second line names the Seeker's Male Lab pick, A._list_line2.)
     A.ICONS = {
-        counter = { "counter_built", "mstats", "ranked" },
+        counter = { "counter_built", "mstats", "counter_mgg" },
     }
     ---An icon key -> the counter column's choice it picks.
-    A.ICON_CHOICE = { counter_built = "built", mstats = "community", ranked = "ranked" }
+    A.ICON_CHOICE = { counter_built = "built", mstats = "community", counter_mgg = "ranked" }
+    ---(owner, 2026-12-29) the header words over the icons: slot 1 is tuned to your deck, slots 2 and 3 are not.
+    A.HEAD_TUNED, A.HEAD_LISTS = "TUNED TO YOUR DECK", "READY-MADE LISTS"
+    ---(owner, 2026-12-29) a list icon's second line: the Seeker's Male Lab pick, else a ready-made list.
+    A.LINE2_MALELAB, A.LINE2_LIST = "Male Lab pick", "ready-made list"
+    ---(owner, 2026-12-29) the Built counter's second lines: stale (made for your previous list), and while the agent
+    ---is building (none yet / one shown).
+    A.LINE2_STALE = "for your previous list"
+    A.LINE2_BUILDING, A.LINE2_UPDATING = "agent is building...", "agent is updating..."
+    ---(owner, 2026-12-29) the counter column's title line (the hint's place) holds A.HINT_MAX characters (370 px at
+    ---12 px, about 6.4 px a character): a longer title is cut.
+    A.HINT_MAX = 58
+    ---(owner, 2026-12-29) the Built counter's pulse while a request to the agent is open: its picture's size, step by
+    ---step (A.PULSE), one step every A.PULSE_S seconds.
+    A.PULSE = { 1, 1.06, 1.12, 1.06 }
+    A.PULSE_S = 0.35
+    ---The counter icons' ring, picture window and glyph size (A._side_xml; DecksUI.ICON_WIN.engineAnalyser).
+    A.ICON_RING, A.ICON_FONT = 52, 19
     ---S391: your column's two ways to a deck, side by side (A.set_mode): the link import and the builder.
     A.MODES = { "link", "build" }
     A.MODE_TEXT = { link = "Import by link", build = "Build here" }
@@ -87,6 +108,8 @@ do
     A.ACTIONS = { "Play vs Normal", "Play vs Hard (agent)", "Apply changes", "Build another counter" }
     A.LEVELS = { "normal", "hard" }
     A.NO_PLAY = "The test game is not built yet."
+    ---(owner, 2026-12-29) the source line of a built counter kept across a change of your deck
+    A.BUILT_STALE = "Built by the agent for your previous list; a new one replaces it when the agent answers"
     A.NO_SWAPS = "No suggested changes yet."
     A.NO_AGENT = "No agent comment yet."
     A.NO_BUILT = "No built counter yet."
@@ -112,6 +135,23 @@ do
     ---place sit above its count line at 300; its wall ends at 730, its status line under it).
     A.WALL_X, A.WALL_Y = 19, 264
     A.WALL_Y_COUNTER = 320
+    ---The counter column's head rows (owner, 2026-12-29: the source line went, its facts are in the badges' hover
+    ---texts): the title line (the hint's place) 40..62; the header words HEAD_Y..75 (HEAD_FONT, bold, over the
+    ---slots: TUNED over slot 1, READY-MADE over 2-3); the rings ICON_Y..128; their two-line labels LABEL_Y..156;
+    ---the badge row BADGE_Y..193 (the Decks screen's 36 px badges, from x 14: at most 14..305 with one badge a group)
+    ---with "Counter k of n" at its right (COUNTER_OF_X..446, two lines); WHY THIS COUNTER with Build another counter
+    ---at its right WHY_HEAD_Y..216; the why lines WHY_Y..300 (six lines at 14 px); the count line 300; the wall at
+    ---320, as before.
+    A.HEAD_Y, A.HEAD_H, A.HEAD_FONT = 63, 12, 9
+    A.ICON_Y = 76
+    A.LABEL_Y, A.LABEL_H = 130, 26
+    A.BADGE_Y, A.BADGE_SIZE = 157, 36
+    A.COUNTER_OF_X, A.COUNTER_OF_W = 310, 136
+    A.WHY_HEAD_Y, A.WHY_HEAD_H = 194, 22
+    A.ANOTHER_X, A.ANOTHER_Y, A.ANOTHER_W = 246, 194, 200
+    A.WHY_Y, A.WHY_H = 216, 84
+    ---The slots' label boxes: ICON_STEP wide from ICON_X0 (the ring centred in its box).
+    A.ICON_X0, A.ICON_STEP = 20, 140
     A.TILE, A.TILE_GAP = 33, 3
     ---S391: your column's rows under the head: the two ways (MODE_Y), the link row (LINK_Y) and its status line
     ---(STATUS_Y), above the count line (238) and the wall (WALL_Y). The builder's Seeker row is at LINK_Y too.
@@ -157,7 +197,11 @@ do
     A._status_text = nil -- S395: the analysis column's status line from the last action (nil: the play reason)
     A._tiles = {} -- S395: tile slot -> { entry, rect } (the last build paint)
     A._pool_rows = {} -- S395: pool slot -> pool entry (the page shown)
-    A._ask = nil -- S400: the link request waited for ({ version, candidates }), or nil
+    A._ask = nil -- S400: the link request waited for ({ version, candidates, closed }), or nil
+    A._pulse_on = false -- (owner, 2026-12-29) is the Built counter pulsing?
+    A._pulse_gen = 0 -- one more at every start and stop: a timer of an older pulse does nothing
+    A._pulse_step = 1 -- the A.PULSE step shown
+    A._pulse_armed = false -- is the pulse's one timer waiting?
 
     -- =================================================================
     -- Small helpers
@@ -376,20 +420,33 @@ do
     end
 
     ---The deck in use changed (an import, USE THIS DECK, Apply changes): a new analysis and new candidates; the
-    ---agent's comment, the built counter and the counter's place in the candidates belong to the old deck and go.
-    -- the counter column is narrower than a Decks half: its source line holds about 76 characters at its size
-    A.SOURCE_MAX = 76
+    ---agent's comment and the counter's place in the candidates belong to the old deck and go.
+    ---(owner, 2026-12-29) The built counter STAYS, marked `stale` ("made against your previous list"), and stays
+    ---picked if it was, until the agent's next counter replaces it (A.set_built_counter): a change of the deck
+    ---(Apply changes above all) must not take the agent's counter off the screen and out of the test game. It goes
+    ---only when its Seeker is now your own.
 
     function A._deck_changed()
         local s = A.sides.mine
+        local kept = A.built_counter
+        local was_picked = kept ~= nil and A.sides.counter ~= nil and A.sides.counter.choice == "built"
+        if kept and kept.seeker == s.seeker then
+            kept = nil
+        end
+        if kept then
+            kept.stale = true
+        end
         A.version = A.version + 1
         A.agent = {}
-        A.built_counter = nil
+        A.built_counter = kept
         A.counter_skip = 0
         A._status_text = nil
         A.analysis = A._analyse(s.seeker, s.custom.cards)
         A._cands = A._candidates(s.seeker, s.custom.cards, A.analysis)
         A._set_counter()
+        if kept and was_picked and A.sides.counter then
+            A.sides.counter.choice = "built"
+        end
         -- (S400) the old deck's request goes; the agent is asked about this one
         A._link_ask()
     end
@@ -407,10 +464,109 @@ do
     ---Nothing more is waited for from the link: its request is cancelled.
     function A._link_cancel()
         A._ask = nil
+        A._pulse_stop()
         local l = A._link()
         if l and type(l.workshop_cancel) == "function" then
             pcall(l.workshop_cancel)
         end
+    end
+
+    -- =================================================================
+    -- (owner, 2026-12-29) the Built counter's pulse while the agent is building
+    -- =================================================================
+
+    ---Is a Workshop request to the agent open (asked, and not yet answered, refused or failed; not cancelled)?
+    function A.building()
+        return A._ask ~= nil and not A._ask.closed and A.is_open and A.loaded()
+    end
+
+    ---The Built counter icon's picture (or its glyph, when the picture is not a registered asset) at `k` times its
+    ---size, centred in its window. Only these 2-3 attributes, through the repaint's cache.
+    function A._paint_pulse(k)
+        local id = A.CAPS.counter .. "_1"
+        local win = DecksUI.ICON_WIN[A.PREFIX] or 38
+        local pic = DecksUI.icon_picture(DecksUI.ICONS.counter_built, "blue", win)
+        if pic then
+            local w = math.floor(win * k + 0.5)
+            local d = math.floor((w - win) / 2 + 0.5)
+            local img = A.PREFIX .. "IconImg_" .. id
+            A._paint(img, "width", tostring(w))
+            A._paint(img, "height", tostring(w))
+            A._paint(img, "offsetXY", string.format("%d %d", -d, d))
+        else
+            A._paint(A.PREFIX .. "IconGlyph_" .. id, "fontSize", tostring(math.floor(A.ICON_FONT * k + 0.5)))
+        end
+    end
+
+    ---The counter column's icons painted again (the Built counter's second line follows the pulse).
+    function A._repaint_counter_icons()
+        if A.is_open and A.loaded() and A.sides.counter then
+            A._paint_side("counter")
+        end
+    end
+
+    ---Arm the pulse's next step: ONE timer at most (A._pulse_armed while it waits). The timer of an older pulse
+    ---(`gen`: stopped, or the Workshop closed and opened again since) paints nothing: it only re-arms for the pulse
+    ---running now, if any. A Wait.time that runs its callback at once (a spec's inline Wait mock) would make the pulse
+    ---a loop with no end: then the pulse holds its step.
+    function A._pulse_arm(gen)
+        local wait = rawget(_G, "Wait")
+        if A._pulse_armed or not (wait and wait.time) then
+            return
+        end
+        local returned, inline = false, false
+        A._pulse_armed = true
+        wait.time(function()
+            if not returned then
+                inline = true
+                return
+            end
+            A._pulse_armed = false
+            if not A._pulse_on then
+                return
+            end
+            if A._pulse_gen ~= gen then
+                A._pulse_arm(A._pulse_gen)
+                return
+            end
+            if not A.building() then
+                A._pulse_stop()
+                return
+            end
+            A._pulse_step = A._pulse_step % #A.PULSE + 1
+            A._paint_pulse(A.PULSE[A._pulse_step])
+            A._pulse_arm(gen)
+        end, A.PULSE_S)
+        returned = true
+        if inline then
+            -- (an inline Wait ran the callback before it returned: nothing is waiting)
+            A._pulse_armed = false
+        end
+    end
+
+    ---Start the pulse (a request was just asked). One pulse at most: a running one goes on.
+    function A._pulse_start()
+        if A._pulse_on or not A.building() then
+            return
+        end
+        A._pulse_on = true
+        A._pulse_gen = A._pulse_gen + 1
+        A._pulse_step = 1
+        A._pulse_arm(A._pulse_gen)
+        A._repaint_counter_icons()
+    end
+
+    ---Stop the pulse (the answer came, the request was refused, failed or cancelled, the Workshop closed): the
+    ---picture back at its size, the second line back to the counter's own.
+    function A._pulse_stop()
+        if not A._pulse_on then
+            return
+        end
+        A._pulse_on = false
+        A._pulse_gen = A._pulse_gen + 1
+        A._pulse_step = 1
+        A._paint_pulse(1)
+        A._repaint_counter_icons()
     end
 
     ---Is the link paired for the Workshop?
@@ -440,6 +596,8 @@ do
         end
         local token = { version = A.version }
         A._ask = token
+        -- (owner, 2026-12-29) the Built counter pulses until the request ends
+        A._pulse_start()
         local function send()
             if A._ask ~= token or not A.is_open or not A.loaded() or A.version ~= token.version then
                 return
@@ -450,6 +608,8 @@ do
                 A._on_link_state(token, state, data)
             end)
             if not ok and A._ask == token then
+                token.closed = true
+                A._pulse_stop()
                 A.set_agent_state("Your agent could not be asked: " .. tostring(err))
             end
         end
@@ -477,7 +637,13 @@ do
             end
         end
         local based_on = (type(b) == "string" and b ~= "") and b or nil
+        local based_kind, based_title, based_name = nil, nil, nil
         if cand then
+            -- (owner, 2026-12-29) the list it started from: its kind for the Deck badge, its title for the line;
+            -- (S409) its name as the connector knows it, for Hard's style and counter brief
+            based_kind = cand.kind
+            based_title = tostring(cand.title or cand.name)
+            based_name = type(cand.name) == "string" and cand.name or nil
             local kind = (cand.kind == "ranked") and "top-ranked list" or "Malediction Stats list"
             local who = cand.seeker_name or DecksUI.seeker_name(cand.seeker)
             based_on = tostring(who) .. "'s " .. kind .. " " .. tostring(cand.title or cand.name)
@@ -486,7 +652,11 @@ do
             seeker = counter.seeker or (cand and cand.seeker),
             cards = counter.cards,
             based_on = based_on,
+            based_kind = based_kind,
+            based_title = based_title,
+            based_name = based_name,
             why = counter.why,
+            uses = counter.uses,
         }
     end
 
@@ -501,6 +671,11 @@ do
         if l and type(l.workshop_text) == "function" then
             local ok, t = pcall(l.workshop_text, state, data)
             text = ok and t or nil
+        end
+        -- (owner, 2026-12-29) an answer, a refusal or a failure ends the request: the pulse stops
+        if state == "done" or state == "refused" or state == "failed" then
+            token.closed = true
+            A._pulse_stop()
         end
         A.set_agent_state(text or tostring(state))
         if state ~= "done" or type(data) ~= "table" then
@@ -593,7 +768,9 @@ do
                 seeker = b.seeker,
                 kind = "built",
                 name = "Built counter",
-                source = b.based_on and ("Built by the agent from " .. tostring(b.based_on)) or "Built by the agent",
+                source = b.stale and A.BUILT_STALE
+                    or (b.based_on and ("Built by the agent from " .. tostring(b.based_on)) or "Built by the agent"),
+                stale = b.stale == true,
                 why = b.why or {},
                 cards = b.cards,
                 entries = b.entries,
@@ -679,10 +856,81 @@ do
         if key == "counter_built" then
             return A.built_counter ~= nil
         end
-        if key == "mstats" or key == "ranked" then
+        if key == "mstats" then
             return DecksUI.icon_available(s, key)
         end
+        if key == "counter_mgg" then
+            return DecksUI.icon_available(s, "ranked")
+        end
         return false
+    end
+
+    ---(owner, 2026-12-29) is the list a list slot shows (`choice` "community" | "ranked") its Seeker's Male Lab pick?
+    ---Compared by cards with the Seeker's `malelab` list; where both lists are the pick, the Malediction Stats one is.
+    function A._is_pick(s, choice)
+        local mv = s and DecksUI.malelab_view(s) or nil
+        local view = mv and A._counter_view(s, choice) or nil
+        if not (view and DecksUI.same_cards(view, mv)) then
+            return false
+        end
+        if choice == "ranked" and DecksUI.same_cards(A._counter_view(s, "community"), mv) then
+            return false
+        end
+        return true
+    end
+
+    ---S409: is the list `name` of `seeker`'s `kind` ("community" | "ranked") lists its Male Lab pick? A._is_pick's
+    ---rule for a list named outright (a built counter's base list): by cards; a top-ranked list is not the pick where
+    ---the Seeker's first Malediction Stats list is.
+    ---@return boolean
+    function A._list_is_pick(seeker, kind, name)
+        if (kind ~= "community" and kind ~= "ranked") or type(name) ~= "string" then
+            return false
+        end
+        local lists = A._lists(seeker)
+        local mv = DecksUI.malelab_view({ lists = lists })
+        local pool = lists and lists[kind]
+        if not (mv and type(pool) == "table") then
+            return false
+        end
+        local view = nil
+        for _, v in ipairs(pool) do
+            if v.name == name then
+                view = v
+            end
+        end
+        if not (view and DecksUI.same_cards(view, mv)) then
+            return false
+        end
+        if kind == "ranked" and DecksUI.same_cards(lists.community and lists.community[1], mv) then
+            return false
+        end
+        return true
+    end
+
+    ---(owner, 2026-12-29) how a counter slot looks: the DecksUI.ICONS key it is painted with, its second line while
+    ---available and while greyed (nil: the icon's own). A list that is the Male Lab pick shows the Male Lab icon and
+    ---where the pick came from (DecksUI.MALELAB_LINE2); another list its source's icon and "ready-made list". The
+    ---Built counter: made for your deck, for your previous list, not built yet, or the agent at work (A.building).
+    ---@return string paint_key
+    ---@return string|nil on_text
+    ---@return string|nil off_text
+    function A._slot_look(s, key)
+        if key == "counter_built" then
+            local b = A.built_counter
+            if A.building() then
+                local t = b and A.LINE2_UPDATING or A.LINE2_BUILDING
+                return key, t, t
+            end
+            return key, (b and b.stale) and A.LINE2_STALE or nil, nil
+        end
+        local choice = A.ICON_CHOICE[key]
+        local off = DecksUI.off_line2(s, (key == "counter_mgg") and "ranked" or key)
+        if A._is_pick(s, choice) then
+            local from = (choice == "ranked") and "ranked" or "mstats"
+            return "malelab", DecksUI.MALELAB_LINE2[from], off or DecksUI.ICONS[key].off_line2
+        end
+        return key, A.LINE2_LIST, off
     end
 
     function A.picked_icon(side)
@@ -894,21 +1142,15 @@ do
             -- S395: the candidate's source line, why it was chosen, and the next candidate
             xml[#xml + 1] = '<Panel id="engineAnalyserCounterInfo" active="false" raycastTarget="false"'
                 .. ' rectAlignment="UpperLeft" offsetXY="0 0" width="460" height="300" color="#00000000">'
-            A._text(xml, {
-                id = "engineAnalyserSource",
-                x = 14,
-                y = 64,
-                w = 432,
-                h = 18,
-                size = 11,
-                color = C.muted,
-            })
+            -- (owner, 2026-12-29) the credit badges of the deck shown, under the icons (A._counter_badges); they took
+            -- the place of the source line and say what the hint line said
+            DecksUI._badges_xml(xml, cap, A.badge_row())
             A._text(xml, {
                 text = "WHY THIS COUNTER",
                 x = 14,
-                y = 172,
+                y = A.WHY_HEAD_Y,
                 w = 220,
-                h = 22,
+                h = A.WHY_HEAD_H,
                 size = 12,
                 bold = true,
                 color = C.gold,
@@ -916,49 +1158,77 @@ do
             A._text(xml, {
                 id = "engineAnalyserWhy",
                 x = 14,
-                y = 198,
+                y = A.WHY_Y,
                 w = 432,
-                h = 84,
+                h = A.WHY_H,
                 size = 11,
                 color = C.text,
                 align = "UpperLeft",
                 wrap = true,
             })
+            -- ("Counter k of n" on the badge row, at its right)
             A._text(xml, {
                 id = "engineAnalyserCounterOf",
-                x = 14,
-                y = 284,
-                w = 432,
-                h = 16,
-                size = 12,
+                x = A.COUNTER_OF_X,
+                y = A.BADGE_Y,
+                w = A.COUNTER_OF_W,
+                h = A.BADGE_SIZE,
+                size = 11,
                 color = C.muted,
+                align = "MiddleRight",
+                wrap = true,
             })
             xml[#xml + 1] = "</Panel>"
             A._button(xml, {
                 id = "engineAnalyserAction_4",
                 handler = "onAnalyserAction_4",
                 text = A.ACTIONS[4],
-                x = 246,
-                y = 170,
-                w = 200,
-                h = 26,
+                x = A.ANOTHER_X,
+                y = A.ANOTHER_Y,
+                w = A.ANOTHER_W,
+                h = A.WHY_HEAD_H,
                 size = 12,
+            })
+            -- (owner, 2026-12-29) the header words: slot 1 is tuned to your deck, slots 2 and 3 are not
+            A._text(xml, {
+                id = "engineAnalyserHeadTuned",
+                text = A.HEAD_TUNED,
+                x = A.ICON_X0,
+                y = A.HEAD_Y,
+                w = A.ICON_STEP,
+                h = A.HEAD_H,
+                size = A.HEAD_FONT,
+                bold = true,
+                color = C.muted,
+                align = "MiddleCenter",
+            })
+            A._text(xml, {
+                id = "engineAnalyserHeadLists",
+                text = A.HEAD_LISTS,
+                x = A.ICON_X0 + A.ICON_STEP,
+                y = A.HEAD_Y,
+                w = 2 * A.ICON_STEP,
+                h = A.HEAD_H,
+                size = A.HEAD_FONT,
+                bold = true,
+                color = C.muted,
+                align = "MiddleCenter",
             })
             -- the three icons
             for n = 1, 3 do
-                local ix = 20 + (n - 1) * 140
+                local ix = A.ICON_X0 + (n - 1) * A.ICON_STEP
                 DecksUI.icon_xml(xml, {
                     prefix = A.PREFIX,
                     cap = cap,
                     n = n,
-                    x = ix + 44,
-                    y = 84,
-                    size = 52,
-                    font = 19,
+                    x = ix + math.floor((A.ICON_STEP - A.ICON_RING) / 2),
+                    y = A.ICON_Y,
+                    size = A.ICON_RING,
+                    font = A.ICON_FONT,
                     label_x = ix,
-                    label_y = 140,
-                    label_w = 140,
-                    label_h = 30,
+                    label_y = A.LABEL_Y,
+                    label_w = A.ICON_STEP,
+                    label_h = A.LABEL_H,
                     label_font = 11,
                     handler = "onAnalyserIcon_" .. cap .. "_" .. n,
                     icon = A.ICONS[side][n],
@@ -1696,6 +1966,80 @@ do
     -- Painting
     -- =================================================================
 
+    -- (owner, 2026-12-29) the counter column's badge row: the Decks screen's (DecksUI.badge_row), its own groups and
+    -- hover texts. Every (group, badge) is declared once with its text (a tooltip written at run time never shows).
+    A.BADGE_GROUPS = { "deck", "tuned", "style" }
+    A.BADGES = { deck = { "mstats", "mgg" }, tuned = { "malelab", "agent" }, style = { "strategist", "base" } }
+    A.BADGE_TIP = {
+        deck_mstats = "Deck: a Malediction Stats list, not tuned to your deck",
+        deck_mgg = "Deck: a top-ranked malediction.gg list, not tuned to your deck",
+        tuned_malelab = "Male Lab pick: tuned by Male Lab on AI vs AI games",
+        tuned_agent = "Adapted to your deck by the agent",
+        style_strategist = "Hard plays it as: Strategist - plans before the game and keeps notes",
+        style_base = "Hard plays it as: Base - plays from the board",
+    }
+
+    ---The counter column's badge row, as DecksUI._badges_xml and DecksUI._paint_badges take it.
+    function A.badge_row()
+        local glyphs = {}
+        for k, v in pairs(DecksUI.BADGE_GLYPH) do
+            glyphs[k] = v
+        end
+        glyphs.agent = "AI"
+        return {
+            prefix = A.PREFIX,
+            cap = A.CAPS.counter,
+            y = A.BADGE_Y,
+            x = 14,
+            w = A.COUNTER_OF_X - 14,
+            size = A.BADGE_SIZE,
+            groups = A.BADGE_GROUPS,
+            badges = A.BADGES,
+            tips = A.BADGE_TIP,
+            glyphs = glyphs,
+            images = { agent = "engineMenu_badge_strategist" },
+            hover = false,
+            left = true,
+        }
+    end
+
+    ---(owner, 2026-12-29) the style the Hard opponent plays the counter deck shown with in a test game. S409: THE
+    ---table is DecksUI.counter_style, which WorkshopPlay.preset_of sends too: "mstats" (a Malediction Stats list, or
+    ---a counter built on one), "malelab" (a top-ranked list that is the Male Lab pick, or built on one), "strategist"
+    ---(a counter built on another top-ranked list), "official" (Base: a top-ranked list that is not the pick). nil:
+    ---none shown.
+    function A.hard_style()
+        return DecksUI.counter_style(A.counter_for_play())
+    end
+
+    ---The badges of the counter deck shown (`c` = A.choice_of("counter")): { { group, key }... }. Deck: its source
+    ---(the built counter: the list it started from); Tuned: the Male Lab pick, or the agent's adaptation; Play style:
+    ---how Hard plays it (A.hard_style).
+    function A._counter_badges(c)
+        local out = {}
+        if not c then
+            return out
+        end
+        local DECK = { community = "mstats", ranked = "mgg" }
+        if c.kind == "built" then
+            local b = A.built_counter or {}
+            if DECK[b.based_kind] then
+                out[#out + 1] = { "deck", DECK[b.based_kind] }
+            end
+            out[#out + 1] = { "tuned", "agent" }
+        elseif DECK[c.kind] then
+            out[#out + 1] = { "deck", DECK[c.kind] }
+            if A._is_pick(A.sides.counter, c.kind) then
+                out[#out + 1] = { "tuned", "malelab" }
+            end
+        end
+        local style = A.hard_style()
+        if style then
+            out[#out + 1] = { "style", (style == "official") and "base" or "strategist" }
+        end
+        return out
+    end
+
     function A._hint_of(side)
         local c = A.choice_of(side)
         if c.kind == "none" then
@@ -1704,17 +2048,34 @@ do
         if c.kind == "custom" then
             return c.built and "custom deck, built here" or "custom deck, imported"
         end
+        -- (owner, 2026-12-29) the counter column's line under its title is the deck's readable title only: where it
+        -- comes from, whether it is the Male Lab pick, how Hard plays it and that it is not tuned to your deck are the
+        -- icons', the header words' and the badges' (A._counter_badges); a long title is cut to fit the line
         if c.kind == "built" then
-            return "Built counter: made against your deck"
+            local b = A.built_counter or {}
+            if type(b.based_title) == "string" and b.based_title ~= "" then
+                return A._fit_hint("Built from ", b.based_title, "")
+            end
+            return "Built by the agent"
         end
-        if c.kind == "community" then
+        if c.kind == "community" or c.kind == "ranked" then
             -- (fix round) the readable title, never the list's id
-            return "Malediction Stats: " .. tostring(c.title or c.name)
-        end
-        if c.kind == "ranked" then
-            return "Top ranked: " .. tostring(c.title or c.name)
+            return A._fit_hint("", tostring(c.title or c.name), "")
         end
         return "box deck"
+    end
+
+    ---(owner, 2026-12-29) `head .. title .. tail` in at most A.HINT_MAX characters: the title is cut ("...") when the
+    ---whole would not fit.
+    function A._fit_hint(head, title, tail)
+        local room = A.HINT_MAX - #head - #tail
+        if #title > room then
+            local cut = title:sub(1, math.max(room - 3, 1))
+            -- (never half a UTF-8 character: a ranked list's own name may hold one)
+            cut = cut:gsub("[\192-\255][\128-\191]*$", "")
+            title = cut .. "..."
+        end
+        return head .. title .. tail
     end
 
     ---S390: a column's new deck closes its open zooms (a full-size card stays open after its card is left).
@@ -1739,6 +2100,7 @@ do
                 DecksUI.paint_icon_slot(A.PREFIX, cap, n, A.ICONS.counter[n], false, false)
             end
             A._paint("engineAnalyserStatus_" .. cap, "text", "")
+            DecksUI._paint_badges("counter", {}, A.badge_row())
         end
         DecksUI.paint_wall_slots(A.PREFIX, cap, {}, A.SLOTS, A.CARD_W, A.CARD_H)
         A._paint("engineAnalyserCount_" .. cap, "text", "")
@@ -1748,7 +2110,7 @@ do
     function A._paint_counter_info(c)
         A._paint("engineAnalyserCounterInfo", "active", "true")
         A._paint("engineAnalyserAction_4", "active", "true")
-        A._paint("engineAnalyserSource", "text", c.source and DecksUI.source_line(c.source, A.SOURCE_MAX) or "")
+        DecksUI._paint_badges("counter", A._counter_badges(c), A.badge_row())
         local why = {}
         for i = 1, math.min(3, #(c.why or {})) do
             why[i] = DecksUI.plain(c.why[i], 120)
@@ -1805,8 +2167,12 @@ do
             for n = 1, 3 do
                 local key = A.ICONS[side][n]
                 local on = A.icon_available(side, key)
-                local off = (key == "counter_built") and "not built yet" or DecksUI.off_line2(s, key)
-                DecksUI.paint_icon_slot(A.PREFIX, cap, n, key, on, picked == key, off)
+                local look, on_text, off_text = A._slot_look(s, key)
+                DecksUI.paint_icon_slot(A.PREFIX, cap, n, look, on, picked == key, off_text, on_text)
+            end
+            -- (a repaint puts the picture back at its size: the pulse's step is written again)
+            if A._pulse_on then
+                A._paint_pulse(A.PULSE[A._pulse_step] or 1)
             end
         end
         A._paint("engineAnalyserPortrait_" .. cap, "image", "engineSeekerPortrait_" .. tostring(c.seeker))
@@ -2326,6 +2692,12 @@ do
         A._ask = nil
         A._why_memo = nil
         A._load = nil
+        -- (owner, 2026-12-29) no pulse; a timer still armed belongs to an older generation and does nothing
+        A._pulse_on = false
+        A._pulse_gen = A._pulse_gen + 1
+        A._pulse_step = 1
+        -- (for specs: their Wait mock dropped any timer still waiting)
+        A._pulse_armed = false
     end
 
     -- =================================================================
@@ -2793,7 +3165,8 @@ do
         return "", has_comment and "" or st
     end
 
-    ---S395: the agent's counter deck (the link stage): { seeker, cards, based_on (the list it started from), why }.
+    ---S395: the agent's counter deck (the link stage): { seeker, cards, based_on (the list it started from), why;
+    ---S409: based_kind, based_title, based_name (the base list as the connector names it), uses (card = line) }.
     ---Checked by WorkshopBuild.check; then the Built counter icon is live (`select`: and picked). It holds until the
     ---deck in use changes.
     ---@return boolean taken
@@ -2807,11 +3180,27 @@ do
             return false, lines
         end
         local own = DeckBuild.copy_cards(t.cards)
+        local based_kind = (t.based_kind == "community" or t.based_kind == "ranked") and t.based_kind or nil
+        local based_name = (based_kind and type(t.based_name) == "string") and t.based_name or nil
+        -- (S409) the use line of each card it adds (the agent's; checked by the connector), kept for Hard's game
+        local uses = {}
+        if type(t.uses) == "table" then
+            for card, line in pairs(t.uses) do
+                if type(card) == "string" and own[card] and type(line) == "string" then
+                    uses[card] = line
+                end
+            end
+        end
         A.built_counter = {
             seeker = t.seeker,
             cards = own,
             based_on = t.based_on,
+            based_kind = based_kind,
+            based_title = type(t.based_title) == "string" and t.based_title or nil,
+            based_name = based_name,
+            based_pick = A._list_is_pick(t.seeker, based_kind, based_name),
             why = type(t.why) == "table" and t.why or {},
+            uses = uses,
             entries = DeckBuild.entries(own),
         }
         if select and A.sides.counter then
@@ -2838,20 +3227,33 @@ do
     end
 
     ---S395: ... and the counter deck { seeker, kind = "community" | "ranked" | "custom" (the built one), name, cards,
-    ---built }.
+    ---built }. S409: a list's `pick` (it is its Seeker's Male Lab pick, A._is_pick); the built one's `base` = { kind,
+    ---name (the connector's name), title, pick }, `uses` (the agent's line per card it adds) and `why`. Its Hard
+    ---style: DecksUI.counter_style.
     function A.counter_for_play()
         local c = A.choice_of("counter")
         if not c then
             return nil
         end
         local built = c.kind == "built"
-        return {
+        local out = {
             seeker = c.seeker,
             kind = built and "custom" or c.kind,
             name = c.name,
             cards = DeckBuild.copy_cards(c.cards),
             built = built,
         }
+        if built then
+            local b = A.built_counter or {}
+            out.base = b.based_kind
+                    and { kind = b.based_kind, name = b.based_name, title = b.based_title, pick = b.based_pick == true }
+                or nil
+            out.uses = b.uses or {}
+            out.why = b.why or {}
+        else
+            out.pick = A._is_pick(A.sides.counter, c.kind)
+        end
+        return out
     end
 
     ---S395: Play vs Normal / Play vs Hard (agent): WorkshopPlay.start(level, mine, counter) once your deck is legal.

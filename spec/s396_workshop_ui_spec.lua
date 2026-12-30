@@ -280,8 +280,11 @@ describe("S396 X: the XML", function()
         local h = tonumber(why:match('height="(%d+)"'))
         assert.is_true(h >= 6 * 14, h)
         local wy = tonumber(why:match('offsetXY="%d+ %-(%d+)"'))
+        -- AMENDED (owner, 2026-12-29): "Counter k of n" sits on the badge row now; the why box ends above the count
+        -- line
         local of = xml:match('<Text id="engineAnalyserCounterOf"[^>]*>')
-        assert.is_true(wy + h <= tonumber(of:match('offsetXY="%d+ %-(%d+)"')))
+        assert.is_true(tonumber(of:match('offsetXY="%d+ %-(%d+)"')) + 36 <= wy)
+        assert.is_true(wy + h <= A.WALL_Y_COUNTER - 20)
         local wall_end = A.WALL_Y_COUNTER + 4 * (A.CARD_H + A.CARD_GAP) + A.CARD_H
         local st = xml:match('<Text id="engineAnalyserStatus_Counter"[^>]*>')
         local sy = tonumber(st:match('offsetXY="%d+ %-(%d+)"'))
@@ -661,7 +664,10 @@ describe("S396 K: the counter column", function()
         assert.are.equal(c1.kind, A.choice_of("counter").kind)
         assert.are.equal(c1.name, A.choice_of("counter").name)
         assert.are.equal("COUNTER DECK - " .. DecksUI.short_upper(c1.seeker), writes["engineAnalyserName_Counter.text"])
-        assert.are.equal(DecksUI.source_line(c1.source, A.SOURCE_MAX), writes["engineAnalyserSource.text"])
+        -- AMENDED (owner, 2026-12-29): no source line (the badges took its place); the line under the title is the
+        -- list's readable title only
+        assert.is_nil(writes["engineAnalyserSource.text"])
+        assert.are.equal(c1.title, writes["engineAnalyserHint_Counter.text"])
         assert.are.equal("why one for " .. c1.seeker .. "\nwhy two for " .. c1.seeker, writes["engineAnalyserWhy.text"])
         assert.are.equal("Counter 1 of " .. #cands .. " (best first)", writes["engineAnalyserCounterOf.text"])
         assert.are.equal("true", writes["engineAnalyserCounterInfo.active"])
@@ -721,10 +727,52 @@ describe("S396 K: the counter column", function()
         assert.are.equal("COUNTER DECK - GRIZA", writes["engineAnalyserName_Counter.text"])
         assert.are.equal("w", writes["engineAnalyserWhy.text"])
         assert.are.equal(C.gold, writes["engineAnalyserIconRing_Counter_1.color"])
-        -- a new deck in use: the built counter belonged to the old one
+        -- AMENDED (owner, 2026-12-29: "fix the counter disappearing issue"): a new deck in use KEEPS the built
+        -- counter, still picked, marked as made against the previous list, until the agent's next one replaces it
         A.apply_import(import_of("sigrith", "official"))
+        assert.is_true(A.built_counter.stale)
+        assert.is_true(A.icon_available("counter", "counter_built"))
+        c = A.choice_of("counter")
+        assert.are.same({ "built", "griza", true }, { c.kind, c.seeker, c.stale })
+        assert.are.equal(A.BUILT_STALE, c.source)
+        assert.are.equal("COUNTER DECK - GRIZA", writes["engineAnalyserName_Counter.text"])
+        assert.are.equal(C.gold, writes["engineAnalyserIconRing_Counter_1.color"])
+        -- (owner, 2026-12-29: the title line names the list it was built from; "a list" matched no candidate, and
+        -- the icon's label says it was made for your previous list)
+        assert.are.equal("Built by the agent", A._hint_of("counter"))
+        assert.are.equal(
+            "Built counter\n" .. A.LINE2_STALE,
+            writes["engineAnalyserIconLabel_Counter_1.text"] or "Built counter\n" .. A.LINE2_STALE
+        )
+        -- the test game plays it
+        assert.are.same(cards, A.counter_for_play().cards)
+        -- the agent's next counter replaces it: fresh again, and still the one picked
+        local newer = DeckBuild.lists_for("thundersteps").community[1].cards
+        assert.is_true(A.set_built_counter({ seeker = "thundersteps", cards = newer, based_on = "b" }, false))
+        c = A.choice_of("counter")
+        assert.are.same({ "built", "thundersteps", false }, { c.kind, c.seeker, c.stale })
+        assert.are.equal("Built by the agent from b", c.source)
+        assert.are.equal("Built by the agent", A._hint_of("counter"))
+        -- the list it started from, when the agent named a candidate
+        assert.is_true(A.set_built_counter({ seeker = "thundersteps", cards = newer, based_title = "Veloma oct 2026" }))
+        assert.are.equal("Built from Veloma oct 2026", A._hint_of("counter"))
+    end)
+
+    it("K3b. a kept built counter: not picked stays unpicked; one of your new Seeker goes", function()
+        A.open("Red")
+        A.apply_import(import_of("sigrith"))
+        local cards = DeckBuild.lists_for("griza").community[1].cards
+        assert.is_true(A.set_built_counter({ seeker = "griza", cards = cards }))
+        A.apply_import(import_of("sigrith", "official"))
+        assert.is_true(A.built_counter.stale)
+        assert.are_not.equal("built", A.choice_of("counter").kind)
+        assert.is_true(A.click_icon("counter", 1, "Red"))
+        assert.are.equal("built", A.choice_of("counter").kind)
+        -- your deck is now Griza's: a counter of your own Seeker is no counter
+        A.apply_import(import_of("griza"))
         assert.is_nil(A.built_counter)
         assert.is_false(A.icon_available("counter", "counter_built"))
+        assert.are_not.equal("built", A.choice_of("counter").kind)
     end)
 
     it("K4. without WorkshopCounter: the fallback candidates, never your own Seeker", function()
@@ -952,17 +1000,18 @@ describe("S396 F: the review's fix round", function()
         assert.are.equal("custom deck, built here", writes["engineAnalyserHint_Mine.text"])
     end)
 
+    -- AMENDED (owner, 2026-12-29): the line is the title only (its source and the Male Lab pick are the badges')
     it("F5. the counter's hint names a Malediction Stats list by its readable title, never its id", function()
         local _, _, cand = to_thundersteps_community()
         local hint = writes["engineAnalyserHint_Counter.text"]
-        assert.are.equal("Malediction Stats: " .. cand.title, hint)
+        assert.are.equal(cand.title, hint)
         assert.are_not.equal(cand.name, cand.title)
         assert.is_nil(hint:find(cand.name, 1, true), hint)
         -- the Seeker's first list shown by its icon (not the candidate) reads the same way
         assert.is_true(A.click_icon("counter", 3, "Red"))
         assert.is_true(A.click_icon("counter", 2, "Red"))
         assert.are.equal(
-            "Malediction Stats: " .. title_of(DeckBuild.lists_for("thundersteps").community[1]),
+            title_of(DeckBuild.lists_for("thundersteps").community[1]),
             writes["engineAnalyserHint_Counter.text"]
         )
     end)

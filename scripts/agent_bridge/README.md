@@ -147,6 +147,11 @@ gets the Malediction Stats Strategist on the same list; its `strategist` keeps t
 `--lookups` and `--community` flags for that game, and the AI is told its tools and handbook changed. The mapping is one
 table, `core.STYLES` (`docs/dev/agent_bridge.md`, "The opponent style").
 
+A Deck Workshop test game against the counter Claude built (S409) plays it as a Strategist on that very list: Claude's
+Workshop answer gives a `uses` line for every card the counter adds, and in the game the AI reads a COUNTER BRIEF in its
+handbook (what the counter aims at, each added card and when to use it, what went out; suggestions only) and is
+reminded of a card's line once when the card comes into its hand. An older connector plays it with the Base style.
+
 ## Other entry points
 
 - `cli.py`: the same functions from a terminal (`serve`, `wait`, `act`, `state`, ...). `selftest_game.py` plays a

@@ -903,17 +903,24 @@ class HttpAdapter(GameAdapter):
 
     def _r_setup(self, body: dict) -> tuple[int, dict]:
         """S3 (the Decks screen): the opponent style the player picked for this game, {game_id, style, seeker, deck:
-        {kind, name}}, posted by the mod's Ready (lua/agent_link.lua AL.send_setup) after its hello. The style's
+        {kind, name[, S409: built, cards, base, uses, why]}}, posted by the mod's Ready (lua/agent_link.lua AL.send_setup) after its hello. The style's
         switches (core.STYLES, core.resolve_style) replace the process flags' for the game (Session.apply_style). The
         reply says what the mod needs: the style played and `game_plan` (the planning step opens the game). An unknown
-        style is refused with a 400 that plays the default style (official) all the same: the game goes on."""
+        style is refused with a 400 that plays the default style (official) all the same: the game goes on. S409: a
+        built counter noted says `counter: true` in the reply; one sent and not noted `counter: false`."""
         from core import DEFAULT_STYLE, resolve_style
 
         style, seeker, deck = body.get("style"), body.get("seeker"), body.get("deck")
         style = style[:40] if isinstance(style, str) else None
         seeker = seeker[:60] if isinstance(seeker, str) else None
         if isinstance(deck, dict):
-            deck = {k: deck[k][:120] for k in ("kind", "name") if isinstance(deck.get(k), str)}
+            raw = deck
+            deck = {k: raw[k][:120] for k in ("kind", "name") if isinstance(raw.get(k), str)}
+            if raw.get("built") is True:
+                # S409: the Deck Workshop's built counter: its list, base, use lines and why-lines (core.counter_of
+                # checks and bounds them; a bad one is not noted and the game goes on as without it)
+                deck["built"] = True
+                deck.update({k: raw[k] for k in ("cards", "base", "uses", "why") if k in raw})
         else:
             deck = None
         name, sw, known = resolve_style(style, seeker, deck)
@@ -926,11 +933,21 @@ class HttpAdapter(GameAdapter):
             self.style = name
             self.style_game = self.game_id
         dk = sw.get("deck")
-        self._trail(
-            "setup",
-            {"style": style, "played": name, "seeker": seeker, "deck": deck, "noted": dk.get("name") if dk else None},
-        )
+        cnt = dk.get("counter") if isinstance(dk, dict) else None
+        shown = {k: deck[k] for k in ("kind", "name", "built") if k in deck} if deck else None
+        row = {"style": style, "played": name, "seeker": seeker, "deck": shown, "noted": dk.get("name") if dk else None}
+        if isinstance(cnt, dict):
+            row["counter"] = {"base": cnt.get("base"), "added": cnt.get("added"), "uses": sorted(cnt.get("uses") or {})}
+        self._trail("setup", row)
         reply = {"ok": known, "style": name, "game_plan": plan}
+        if isinstance(cnt, dict):
+            # S409: the mod reads this to know the connector noted its built counter (an older one never says it, and
+            # the mod then plays it as before: the Base style)
+            reply["counter"] = True
+        elif isinstance(deck, dict) and deck.get("built") is True:
+            # (fix round) a built counter sent and not noted (a list that is not a deck, an unknown Seeker): said, so
+            # the mod does not take this connector for an older one
+            reply["counter"] = False
         if not known:
             reply["error"] = f"unknown style {str(style)[:40]!r}: the agent plays {DEFAULT_STYLE}"
             return 400, reply

@@ -379,6 +379,8 @@ def style_key(switches: dict | None) -> tuple:
         bool(sw.get("lookups")),
         sw.get("community") or None,
         dk.get("name") if isinstance(dk, dict) else None,
+        # S409: every built counter is named "Built counter": another one is another deck (its cards tell)
+        tuple(sorted((dk.get("cards") or {}).items())) if isinstance(dk, dict) and dk.get("counter") else None,
         sw.get("tuned"),
         sw.get("sheet") is not False,
         bool(sw.get("drop_lookups")),
@@ -536,6 +538,11 @@ class Server:
                 seen.append(
                     f"your counter deck {c.get('name')!r} for {c.get('seeker')} ({sum((c.get('cards') or {}).values())}"
                     " cards), built on the candidate it names, with your why-lines"
+                    + (
+                        f" and {len(c['uses'])} use lines (Hard reads them if the player tests it)"
+                        if c.get("uses")
+                        else ""
+                    )
                 )
             return (
                 f"accepted: request {rid} is answered. The player now sees "
@@ -600,7 +607,9 @@ class Server:
         from core import style_label
 
         st = self.session.style or {}
-        label = style_label(st.get("name"))
+        # S409: on the Deck Workshop's built counter the label says so (and where its COUNTER BRIEF is)
+        dk = (st.get("switches") or {}).get("deck")
+        label = style_label(st.get("name"), counter=isinstance(dk, dict) and isinstance(dk.get("counter"), dict))
         what = []
         if added:
             what.append("new tools: " + ", ".join(added))
