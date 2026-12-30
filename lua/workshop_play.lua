@@ -13,7 +13,9 @@
 --   4. both Seekers are picked (Setup.select_seeker, what the panel's tiles call) and confirmed into the Decks screen
 --      (Setup.open_decks, what NEXT: DECKS calls when the Decks screen is wanted);
 --   5. DecksUI.preset: Red = your deck (a custom deck), Blue = the counter (its Malediction Stats or top-ranked list,
---      or the built counter as a custom deck), both halves locked with the line "Deck Workshop test game".
+--      or the built counter as a custom deck), both halves locked with the line "Deck Workshop test game". S409: the
+--      Blue half's Hard style is DecksUI.counter_style's (the one table the Workshop's Play style badge reads too), and
+--      a built counter carries its base list, use lines and why-lines to the connector at READY.
 -- READY then runs the normal Decks confirm (DecksUI.confirm -> Setup.confirm_decks), the loading bar and START THE
 -- GAME. Fix round: a failure after the Workshop closed is said in chat ("[Workshop] ..."), and the Workshop comes back
 -- when it came before the table was set up (no new game epoch: Setup.start_standard's State.init never ran); a Hard
@@ -40,7 +42,7 @@ do
         no_decks = "The Decks screen did not open: press PLAY AGAIN to go back to the menu.",
         no_agent_game = "Your agent's game did not start.",
     }
-    ---The last test game started: { level, mine_seeker, counter = { seeker, kind, name, built } }. For drivers.
+    ---The last test game started: { level, mine_seeker, counter = { seeker, kind, name, built, style } }. For drivers.
     P.last = nil
 
     function P._say(msg)
@@ -120,11 +122,24 @@ do
         return nil
     end
 
-    ---The Decks screen's preset for the two decks (DecksUI.preset's argument).
+    ---The Decks screen's preset for the two decks (DecksUI.preset's argument). S409: Blue's `style` is the Hard style
+    ---for this counter (DecksUI.counter_style; a scripted bot's half never reads it), and a built counter's `counter`
+    ---{ base, uses, why } goes with it.
     function P.preset_of(mine, counter)
         local kind = counter.kind
         if kind ~= "community" and kind ~= "ranked" and kind ~= "custom" then
             kind = "official"
+        end
+        local D = rawget(_G, "DecksUI")
+        local style = (type(D) == "table" and D.counter_style) and D.counter_style(counter) or nil
+        local built = counter.built == true
+        local extra = nil
+        if built then
+            extra = {
+                base = type(counter.base) == "table" and { kind = counter.base.kind, name = counter.base.name } or nil,
+                uses = type(counter.uses) == "table" and counter.uses or {},
+                why = type(counter.why) == "table" and counter.why or {},
+            }
         end
         return {
             red = {
@@ -140,7 +155,9 @@ do
                 name = counter.name,
                 cards = counter.cards,
                 faces = {},
-                built = counter.built == true,
+                built = built,
+                style = style,
+                counter = extra,
             },
         }
     end
@@ -206,7 +223,8 @@ do
 
     ---Start a test game. `level` "normal" | "hard"; `mine` = AnalyserUI.mine_for_play() ({ seeker, cards, custom,
     ---kind = "custom" }); `counter` = AnalyserUI.counter_for_play() ({ seeker, kind = "community" | "ranked" |
-    ---"custom", name, cards, built }); `color` the clicking colour (seated at Red, as the menu's buttons do).
+    ---"custom", name, cards, built, pick; a built one: base = { kind, name, title, pick }, uses, why }); `color` the
+    ---clicking colour (seated at Red, as the menu's buttons do).
     ---@return boolean started
     ---@return string|nil why a plain reason when not started
     function P.start(level, mine, counter, color)
@@ -265,6 +283,8 @@ do
                 kind = counter.kind,
                 name = counter.name,
                 built = counter.built == true,
+                -- (S409) the style Hard is sent (a Normal game: what Hard would be sent; the bot never reads it)
+                style = (DecksUI and DecksUI.counter_style) and DecksUI.counter_style(counter) or nil,
             },
         }
         P._say(

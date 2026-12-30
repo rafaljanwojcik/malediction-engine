@@ -370,8 +370,9 @@ describe("S400 T: the test game against the counter deck", function()
             assert.is_true((calls.cancel or 0) >= 1)
             assert.are.equal("agent", D.sides.blue.role)
             assert.are.equal("choose", D.stage)
-            -- the agent half: its style lit and locked; (AMENDED S407 round 5) its badges credit the counter deck
-            local style = D.PRESET_STYLE[counter.kind]
+            -- the agent half: its style lit and locked; (AMENDED S407 round 5) its badges credit the counter deck;
+            -- (AMENDED S409) the style is DecksUI.counter_style's (a top-ranked Male Lab pick plays the Male Lab style)
+            local style = D.counter_style(A.counter_for_play())
             assert.are.equal(style, D.sides.blue.style)
             local deck_badge = (counter.kind == "malelab") and nil or D.PRESET_BADGE[counter.kind]
             if deck_badge then
@@ -389,7 +390,9 @@ describe("S400 T: the test game against the counter deck", function()
         end
     )
 
-    it("T5. Hard: a community counter is told as that very list, a ranked one with the Base style", function()
+    -- AMENDED S409 (owner, 2026-12-29): a ranked list plays the Male Lab style when it is the Male Lab pick (Base
+    -- otherwise); the built counter plays a Strategist with its list, base, uses and why (spec/s409_hard_counter_spec)
+    it("T5. Hard: a community counter is told as that very list, a ranked one by DecksUI.counter_style", function()
         stub_bot()
         for _, want in ipairs({ "community", "ranked" }) do
             stub_agent(true)
@@ -407,13 +410,15 @@ describe("S400 T: the test game against the counter deck", function()
             end
             local c = A.choice_of("counter")
             assert.are.equal(want, c.kind)
+            local pick = A.counter_for_play().pick
             assert.is_true(A.action(2, "Red"))
             assert.is_true(D.click_ready("red", nil))
             local told = calls.styles[1]
-            assert.are.equal((want == "community") and "mstats" or "official", told.style, want)
+            local style = (want == "community") and "mstats" or (pick and "malelab" or "official")
+            assert.are.equal(style, told.style, want)
             assert.are.same({ kind = want, name = c.name }, told.deck, want)
         end
-        -- and the built counter: the Base style, a custom deck (the connector learns its cards from the game)
+        -- and the built counter (no base list named): the plain Strategist, a custom deck with its cards
         stub_agent(true)
         Setup.clear_seeker("red")
         Setup.clear_seeker("blue")
@@ -424,8 +429,10 @@ describe("S400 T: the test game against the counter deck", function()
         assert.is_true(A.set_built_counter({ seeker = "polinore", cards = built }, true))
         assert.is_true(A.action(2, "Red"))
         assert.is_true(D.click_ready("red", nil))
-        assert.are.equal("official", calls.styles[1].style)
-        assert.are.same({ kind = "custom", name = "Built counter" }, calls.styles[1].deck)
+        assert.are.equal("strategist", calls.styles[1].style)
+        local deck = calls.styles[1].deck
+        assert.are.same({ "custom", "Built counter", true }, { deck.kind, deck.name, deck.built })
+        assert.are.same(built, deck.cards)
     end)
 
     it("T6. refusals change nothing: Hard not paired, the agent busy, a bad level or deck", function()
@@ -655,7 +662,12 @@ describe("S400 L: the agent link in the Workshop screen", function()
         A.apply_import(import_of("liena"), nil, "Red")
         assert.are.equal(0, count("/workshop"))
         assert.is_true(_tts_mock.wait_time_pending() >= 3)
-        assert.are.equal(A.ASK_DELAY_S, _tts_mock.wait_time_seconds(1))
+        -- (owner, 2026-12-29: the Built counter's pulse parks its one timer too; the ask's delay is among them)
+        local delays = {}
+        for i = 1, _tts_mock.wait_time_pending() do
+            delays[_tts_mock.wait_time_seconds(i)] = true
+        end
+        assert.is_true(delays[A.ASK_DELAY_S])
         _tts_mock.wait_time_step()
         assert.are.equal(1, count("/workshop"))
         assert.are.equal("liena", open_req("/workshop").body.seeker)
@@ -881,7 +893,9 @@ describe("S400 I: the Top ranked icon's picture (registered 2026-12-29)", functi
             workshop_with("sigrith")
             assert.are.equal("false", writes["engineAnalyserIconGlyph_Counter_3.active"])
             assert.are.equal("true", writes["engineAnalyserIconImg_Counter_3.active"])
-            assert.are.equal(D.RANKED_ICON_URL, writes["engineAnalyserIconImg_Counter_3.image"])
+            -- AMENDED (owner, 2026-12-29): the Workshop's slot 3 shows the list's source, the malediction.gg mark;
+            -- Sigrith's counter (Thundersteps) has a top-ranked list that is not its Male Lab pick
+            assert.are.equal("engineMenu_badge_mgg", writes["engineAnalyserIconImg_Counter_3.image"])
             D.open({ red = "sigrith", blue = "thundersteps" })
             assert.are.equal("true", writes["engineDecksIconImg_Red_3.active"])
             assert.are.equal(D.MALELAB_ICON_URL, writes["engineDecksIconImg_Red_3.image"])

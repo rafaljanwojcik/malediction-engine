@@ -1913,7 +1913,10 @@ def _deck_entry_of(key: str | None, name: str | None, entry: dict | None = None)
     """S395: the list a seat plays as {"cards", "source"}: `entry` (the resolved list, two_seats.seat_decks', read
     from the seat's deck file) when it holds cards, else community_decks.json's entry by name (community_deck_entry)."""
     if isinstance(entry, dict) and isinstance(entry.get("cards"), dict) and entry["cards"]:
-        return {"cards": entry["cards"], "source": entry.get("source")}
+        out = {"cards": entry["cards"], "source": entry.get("source")}
+        if isinstance(entry.get("counter"), dict):
+            out["counter"] = entry["counter"]  # S409: the built counter's brief rides with its list
+        return out
     return community_deck_entry(key, name)
 
 
@@ -2176,9 +2179,10 @@ def deck_list_block(key: str | None, name: str | None, entry: dict | None = None
     if not e or not key:
         return ""
     cards = e["cards"]
+    what = "the counter deck built in the Deck Workshop" if e.get("counter") else "this community list"
     lines = [
         f"YOUR DECK LIST: {name} ({sum(int(n) for n in cards.values())} cards; {e.get('source') or 'community list'})",
-        "You play this community list, not your Seeker's box deck; your Seeker and Legacy are unchanged. The guide "
+        f"You play {what}, not your Seeker's box deck; your Seeker and Legacy are unchanged. The guide "
         "above is the box deck's, less its lines on box cards this list lacks; a card it still names that is not on "
         "this list is not in your deck.",
         "Cards: " + ", ".join(f"{n}x {c}" for c, n in cards.items()),
@@ -2191,6 +2195,10 @@ def deck_list_block(key: str | None, name: str | None, entry: dict | None = None
             "better play):",
             *tips,
         ]
+    brief = counter_brief_lines({"cards": cards, "counter": e.get("counter")}) if e.get("counter") else []
+    if brief:
+        # S409: the built counter's brief, after its list (the handbook holds it all game)
+        lines += ["", *brief]
     return "\n".join(lines) + "\n"
 
 
@@ -2252,7 +2260,7 @@ def seat_handbook_kw(core) -> dict:
         **({"deck_list": str(dk["name"])} if isinstance(dk, dict) and dk.get("name") else {}),
         # S395: the resolved list itself (its cards and source: the seat's --deck-file), and its advice switch
         **(
-            {"deck_entry": {"cards": dict(dk["cards"]), "source": dk.get("source")}}
+            {"deck_entry": _deck_entry_kw(dk)}
             if isinstance(dk, dict) and dk.get("name") and isinstance(dk.get("cards"), dict) and dk["cards"]
             else {}
         ),
@@ -2490,13 +2498,30 @@ STYLE_LABELS = {
 }
 
 
-def style_label(name) -> str:
+def style_label(name, counter: bool = False) -> str:
     """The agent's words for a style (STYLE_LABELS). The Strategist's says whether this connector has notes from
     earlier games: only a process with a sound notes store (AGENT_BRIDGE_NOTES_FILE, notes_view.snapshot) shows any,
-    and none ships with the connector."""
+    and none ships with the connector. S409: `counter` (the deck is the Deck Workshop's built counter): the label says
+    so and points at the COUNTER BRIEF; its deck is never the style's own ("the box deck", "deck and advice": the
+    advice only), and the Strategist keeps its notes words."""
     label = STYLE_LABELS.get(name, str(name or "the default"))
-    if name != "strategist":
-        return label
+    if counter:
+        label = (
+            label.replace("the box deck; ", "")
+            .replace("plays the box deck from the board", "plays from the board")
+            .replace("deck and advice: ", "advice: ")
+        )
+    if name == "strategist":
+        label = label[:-1] + "; " + _notes_words() + ")"
+    if counter:
+        label = (
+            label[:-1] + f"; your deck: the counter built in the Deck Workshop, its {COUNTER_HEAD} in your handbook)"
+        )
+    return label
+
+
+def _notes_words() -> str:
+    """The Strategist label's words on notes from earlier games (style_label)."""
     nv = _notes_module()
     snap = None
     if nv is not None:
@@ -2505,10 +2530,10 @@ def style_label(name) -> str:
         except Exception:  # a label never breaks a reply
             snap = None
     if isinstance(snap, dict) and snap.get("live"):
-        return label[:-1] + "; notes from earlier games)"
+        return "notes from earlier games"
     # (a player's connector: no notes store ships, and a `lessons write` report is never shown in a later game, so
     # nothing it records from the player's games comes back: it does not learn from them)
-    return label[:-1] + "; no notes: nothing from earlier games is shown)"
+    return "no notes: nothing from earlier games is shown"
 
 
 def host_switches() -> dict:
@@ -2562,7 +2587,163 @@ def resolve_style(style, seeker=None, deck=None) -> tuple[str, dict, bool]:
                     "cards": dict(e["cards"]),
                     "source": str(e.get("source") or ""),
                 }
+    # S409: the Deck Workshop's built counter (any style): its own list and its counter brief, whatever the style notes
+    # (fix round: a Seeker this connector knows, never a name merely folded)
+    ck = seeker_key(seeker) if isinstance(seeker, str) else None
+    cnt = counter_of(ck, deck)
+    if cnt is not None:
+        cards = cnt.pop("cards")
+        sw["deck"] = {"seeker": ck, "name": COUNTER_NAME, "cards": cards, "source": counter_source(cnt), "counter": cnt}
     return name, sw, known
+
+
+# S409 (owner's decision 2026-12-29, "Hard on a built counter"; docs/decisions.md): the Deck Workshop's BUILT counter
+# comes in the /setup's deck as {"kind": "custom", "name": "Built counter", "built": true, "cards": {card: n},
+# "base": {"kind": "community" | "ranked", "name"}, "uses": {card: line}, "why": [line]} (lua/agent_link.lua
+# AL.send_setup). The seat notes the real list (deck_switch: the handbook's deck block, the plan's own list, the notes'
+# lists) and a COUNTER BRIEF: what the counter was built against, each added card's use line, the cards that went out;
+# the brief once in the first decision reply, and each added card's line once each time it comes into the hand.
+# Advice is a suggestion, never an order: nothing here refuses or holds back a game action.
+COUNTER_NAME = "Built counter"
+COUNTER_USE_MAX = 140  # workshop.USE_MAX
+COUNTER_WHY_MAX, COUNTER_WHY_LEN = 3, 200
+COUNTER_NAMES_MAX, COUNTER_TOTAL = 60, (30, 50)
+COUNTER_HEAD = "COUNTER BRIEF"
+COUNTER_HAND = "COUNTER CARD IN HAND: "
+COUNTER_BASE_WORDS = {"community": "the Malediction Stats list", "ranked": "the top-ranked malediction.gg list"}
+
+
+def _plain_text(v, cap: int) -> str | None:
+    """A text from the mod for the agent's reply: printable, one line, at most `cap` characters; None when empty."""
+    if not isinstance(v, str):
+        return None
+    t = "".join(ch for ch in re.sub(r"\s+", " ", v) if ch.isprintable()).strip()
+    return t[:cap] or None
+
+
+def _counter_card(name) -> str | None:
+    """S409 (fix round): a built counter's card name as the card data spells it, a deck card (unit, attachment,
+    channel, swift: workshop.resolve_name, the Workshop answer's own resolver); None for anything else, a name with a
+    control character (a line break could forge a line of the agent's reply) above all."""
+    if not isinstance(name, str) or not name.strip() or len(name) > 80:
+        return None
+    if any(not ch.isprintable() for ch in name):
+        return None
+    try:
+        import workshop as _ws  # noqa: PLC0415
+
+        real = _ws.resolve_name(name.strip())
+        ctype = (_ws.card_db().get(real) or {}).get("card_type") if real else None
+    except Exception:  # (the card data cannot be read: nothing is noted)
+        return None
+    return real if ctype in _ws.DECK_TYPES else None
+
+
+def counter_of(key: str | None, deck) -> dict | None:
+    """S409: the built counter a /setup deck carries, checked: {"cards", "base": {"kind", "name", "known"}, "uses",
+    "why", "added": {card: copies added}, "out": {card: copies taken out}}; None when `deck` is not a built counter
+    (an older mod's {"kind": "custom", "name": "Built counter"} included) or its list is not a deck (30 to 50 cards,
+    1 to 3 copies a name; S409 fix round: every name a deck card of the card data, no control character). The base list is looked up by name (community_decks.json, ranked_decks.json); one this
+    connector does not hold leaves "known" False, the added cards those with a use line and nothing out."""
+    if (
+        not key
+        or not isinstance(deck, dict)
+        or deck.get("built") is not True
+        or not isinstance(deck.get("cards"), dict)
+    ):
+        return None
+    cards: dict = {}
+    for c, n in deck["cards"].items():
+        real = _counter_card(c)
+        if real is None:
+            return None
+        if not (isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 3):
+            return None
+        cards[real] = cards.get(real, 0) + n
+    if len(cards) > COUNTER_NAMES_MAX or not COUNTER_TOTAL[0] <= sum(cards.values()) <= COUNTER_TOTAL[1]:
+        return None
+    b = deck.get("base") if isinstance(deck.get("base"), dict) else {}
+    bkind = b.get("kind") if b.get("kind") in COUNTER_BASE_WORDS else None
+    bname = _plain_text(b.get("name"), 120) if bkind else None
+    entry = None
+    if bkind and bname:
+        if bkind == "community":
+            entry = community_deck_entry(key, bname)
+        else:
+            entry = _list_in(RANKED_DECKS_PATH, key, bname) or malelab_entry(key, bname)
+    base = {str(k): int(n) for k, n in entry["cards"].items()} if entry else None
+    raw_uses = deck.get("uses") if isinstance(deck.get("uses"), dict) else {}
+    uses = {}
+    for c, t in raw_uses.items():
+        line = _plain_text(t, COUNTER_USE_MAX)
+        real = _counter_card(c)
+        if real in cards and line and len(uses) < COUNTER_NAMES_MAX:
+            uses[real] = line
+    raw_why = deck.get("why") if isinstance(deck.get("why"), list) else []
+    why = [w for w in (_plain_text(x, COUNTER_WHY_LEN) for x in raw_why[:COUNTER_WHY_MAX]) if w]
+    if base is not None:
+        added = {c: n - base.get(c, 0) for c, n in sorted(cards.items()) if n > base.get(c, 0)}
+        out = {c: n - cards.get(c, 0) for c, n in sorted(base.items()) if n > cards.get(c, 0)}
+    else:
+        added, out = {c: cards[c] for c in sorted(uses)}, {}
+    return {
+        "cards": cards,
+        "base": {"kind": bkind, "name": bname, "known": base is not None},
+        "uses": dict(sorted(uses.items())),
+        "why": why,
+        "added": added,
+        "out": out,
+    }
+
+
+def counter_source(cnt: dict) -> str:
+    """S409: the built counter's source line (the handbook's deck block): the list it was built from."""
+    b = cnt.get("base") or {}
+    if b.get("kind") and b.get("name"):
+        return f"built in the Deck Workshop from {COUNTER_BASE_WORDS[b['kind']]} {b['name']}"
+    return "built in the Deck Workshop"
+
+
+def counter_brief_lines(dk: dict) -> list[str]:
+    """S409: the COUNTER BRIEF of a seat's deck switch holding a built counter ([] otherwise): what it was built from
+    and against, each added card with the building agent's use line, the cards taken out. Suggestions, never orders."""
+    cnt = dk.get("counter") if isinstance(dk, dict) else None
+    if not isinstance(cnt, dict):
+        return []
+    cards = dk.get("cards") or {}
+    uses = cnt.get("uses") or {}
+    lines = [
+        f"{COUNTER_HEAD} (suggestions from the agent that built your deck in the Deck Workshop against this player's "
+        "deck; the board decides what you play):",
+    ]
+    b = cnt.get("base") or {}
+    if b.get("kind") and b.get("name"):
+        lines.append(f"- Built from: {COUNTER_BASE_WORDS[b['kind']]} {b['name']}.")
+    if cnt.get("why"):
+        lines.append(
+            "- What it aims at in this player's deck: "
+            + " ".join(w if w.endswith((".", "!", "?")) else w + "." for w in cnt["why"])
+        )
+    added = cnt.get("added") or {}
+    if added:
+        lines.append("- Added for this match-up, with the builder's note on when and how to use each:")
+        for c, n in added.items():
+            note = uses.get(c) or "no note from the builder"
+            lines.append(f"  - {c} (+{n}, {cards.get(c, n)} in your deck): {note}")
+    out = cnt.get("out") or {}
+    if out:
+        lines.append("- Taken out: " + ", ".join(f"{n}x {c}" for c, n in out.items()) + ".")
+    if uses:
+        lines.append("- Each added card with a note is pointed out once when it comes into your hand.")
+    return lines
+
+
+def _deck_entry_kw(dk: dict) -> dict:
+    """handbook_text's `deck_entry` of a deck switch: its cards and source (S409: and a built counter's brief data)."""
+    out = {"cards": dict(dk["cards"]), "source": dk.get("source")}
+    if isinstance(dk.get("counter"), dict):
+        out["counter"] = dk["counter"]
+    return out
 
 
 def style_handbook_kw(sw: dict) -> dict:
@@ -2580,7 +2761,7 @@ def style_handbook_kw(sw: dict) -> dict:
         **({"deck_list": str(dk["name"])} if isinstance(dk, dict) and dk.get("name") else {}),
         # S407: the list itself (a Male Lab list may come from ranked_decks.json, which a name alone does not reach)
         **(
-            {"deck_entry": {"cards": dict(dk["cards"]), "source": dk.get("source")}}
+            {"deck_entry": _deck_entry_kw(dk)}
             if isinstance(dk, dict) and dk.get("name") and isinstance(dk.get("cards"), dict) and dk["cards"]
             else {}
         ),
@@ -4923,6 +5104,11 @@ class Core:
         # S298: the mined notes' state of this game (fresh_notes_state), the game folder (session.py sets it: the game
         # report is kept there) and whether this reply showed the plan again (the notes' withdrawals wait for it)
         self.notes_state = fresh_notes_state()
+        # S409: the built counter's brief said this game, the added cards in hand at the last reply ({card: copies};
+        # None before the hand counts) and the seat's mulligan seen (the opening hand counts after it)
+        self.counter_said = False
+        self.counter_hand: dict | None = None
+        self.counter_mull = False
         self.game_dir = None
         self._reshown_now = False
         self._carry_plan_game = None  # the game id whose plan session.carry_numbering carried over
@@ -4990,6 +5176,9 @@ class Core:
         "lessons_ask_rows",
         "lessons_consolidated",
         "notes_state",
+        "counter_said",
+        "counter_hand",
+        "counter_mull",
     )
 
     def _reset_plan_state(self) -> None:
@@ -5014,6 +5203,9 @@ class Core:
         self.lessons_ask_rows = None
         self.lessons_consolidated = False
         self.notes_state = fresh_notes_state()
+        self.counter_said = False
+        self.counter_hand = None
+        self.counter_mull = False
 
     def set_seat_switches(
         self,
@@ -7596,6 +7788,7 @@ class Core:
             + self._orientation_lines(d, v)
             + self._lookup_start_lines(d, v)
             + self._plan_lines(d, v)
+            + self._counter_lines(d, v)
             + self._notes_lines(d, v)
             + hl
         )
@@ -7959,6 +8152,46 @@ class Core:
             except Exception:  # the plan never breaks a reply: counted, shown nowhere
                 self._trigger_failed("game_plan")
             self._plan_flush()
+        return out
+
+    def _counter_lines(self, d: dict, v: dict) -> list[str]:
+        """S409: a built counter's lines (the deck switch's "counter"; [] without one):
+        - the COUNTER BRIEF once a game, in the seat's first decision reply (the handbook's deck block keeps it);
+        - one reminder line per added card with a use line each time its copies in hand go up (a draw, a search, the
+          opening hand), with the use line: never while the card only stays in hand. The opening hand counts after
+          the seat's mulligan (no reminder at the mulligan prompt, nor before it in setup). The marks ride with the
+          plan's state (Core.PLAN_STATE): a re-pairing in the same game repeats nothing, a new game starts again."""
+        dk = self.deck_switch
+        cnt = dk.get("counter") if isinstance(dk, dict) else None
+        if not isinstance(cnt, dict) or d.get("status") != "decision" or not isinstance(v, dict):
+            return []
+        if v.get("phase") == "game_over":
+            return []
+        out: list = []
+        if not self.counter_said:
+            self.counter_said = True
+            out += counter_brief_lines(dk)
+        uses = cnt.get("uses") or {}
+        if str(d.get("type")) == "mulligan":
+            self.counter_mull = True
+            return out
+        if not uses or (v.get("phase") == "setup" and not self.counter_mull):
+            return out
+        hand = (v.get("me") or {}).get("hand")
+        if not isinstance(hand, list):
+            return out
+        now: dict = {}
+        for h in hand:
+            name = h.get("card") if isinstance(h, dict) else h
+            if isinstance(name, str) and name in uses:
+                now[name] = now.get(name, 0) + 1
+        before = self.counter_hand or {}
+        for name in sorted(now):
+            if now[name] > before.get(name, 0):
+                out.append(
+                    f"{COUNTER_HAND}{name}: {uses[name]} (the counter brief's note: a suggestion, the board decides)"
+                )
+        self.counter_hand = now
         return out
 
     def _community_cond_row(self, d: dict, v: dict) -> None:
@@ -18356,7 +18589,12 @@ class Core:
         table = self._table_view_text() if part in (None, "table") else None
         self.plan.material_reads += 1
         self.trail("plan", {"event": "material", "part": part, **self._plan_where()}, "")
-        return gp.material_text(
+        # S409: the built counter's brief with the seat's own list (the plan is written before the first decision
+        # reply, which is where the brief is otherwise first shown)
+        dk = self.deck_switch
+        brief = counter_brief_lines(dk) if isinstance(dk, dict) and isinstance(dk.get("counter"), dict) else []
+        tail = ("\n\n" + "\n".join(brief)) if brief and part in (None, "mine") else ""
+        text = gp.material_text(
             own=L["own"],
             own_seeker=L["own_seeker"],
             own_legacy=L["own_legacy"],
@@ -18371,6 +18609,7 @@ class Core:
             part=part,
             table=table,
         )
+        return text + tail
 
     def _lesson_decks(self) -> tuple:
         """This game's two decks' fingerprints (game_plan.deck_fingerprint): the seat's own starting list only when it

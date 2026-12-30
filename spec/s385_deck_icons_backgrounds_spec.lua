@@ -157,7 +157,8 @@ describe("S385 I: the deck source icons", function()
         A.open("Red")
         assert.is_nil(writes["engineAnalyserIconImg_Mine_1.image"])
         -- AMENDED 2026-12-29: the Top ranked picture is registered now (MENU_ART "ranked"), so slot 3 shows it, faded
-        assert.are.equal("engineMenu_ranked", writes["engineAnalyserIconImg_Counter_3.image"])
+        -- AMENDED (owner, 2026-12-29): slot 3 is the malediction.gg mark (the list's source), not the Top ranked art
+        assert.are.equal("engineMenu_badge_mgg", writes["engineAnalyserIconImg_Counter_3.image"])
         assert.are.equal("#FFFFFF55", writes["engineAnalyserIconImg_Counter_3.color"])
         assert.are.equal("false", writes["engineAnalyserIconGlyph_Counter_3.active"])
         assert.are.equal("engineMenu_mstats", writes["engineAnalyserIconImg_Counter_2.image"])

@@ -63,6 +63,7 @@ REPLY_BUDGET = 24 * 1024  # bytes of the mod's reply (answer_for_mod as compact 
 LINE_MAX = 90  # one analysis "well" / "open" line, one counter "why" line
 LINES_MAX = 2  # "well" and "open" lines each
 WHY_MAX = 3  # counter "why" lines
+USE_MAX = 140  # S409: one counter "uses" line (when and how to use a card the counter adds)
 COMMENT_MAX = 240
 SWAPS_MAX = 4
 
@@ -114,7 +115,7 @@ SEEKER_KEYS = (
 CANDIDATE_KINDS = ("community", "ranked", "official", "built")
 ANSWER_KEYS = {"req", "analysis", "counter"}
 ANALYSIS_KEYS = {"well", "open", "comment", "swaps"}
-COUNTER_KEYS = {"based_on", "seeker", "cards", "why"}
+COUNTER_KEYS = {"based_on", "seeker", "cards", "why", "uses"}
 
 
 # ------------------------------------------------------------------------------------------------------------ data
@@ -767,7 +768,10 @@ ANSWER_FORMAT = """ANSWER FORMAT (one JSON object; the guide has a worked exampl
               legal deck for the player's Seeker)},
  "counter": {"based_on": <candidate number 1-3, or its name>, "seeker": "<that candidate's Seeker key>",
              "cards": {"<card>": n, ...}  (30 to 40 cards, legal for that Seeker, at most 10 copies changed from the
-             candidate's list), "why": ["<= 3 lines, each <= 90 characters"]}}
+             candidate's list), "why": ["<= 3 lines, each <= 90 characters"],
+             "uses": {"<card>": "<= 140 characters"}  (one line for EVERY card the counter adds, i.e. holds more
+             copies of than the candidate's list, and for no other card: when and how to use it against this
+             player's deck, written as a suggestion; Hard reads these lines in the test game)}}
 Either part may be left out. Text: plain ASCII letters, digits, spaces and . , ; : ! ? ' " - ( ) / + % & = # *"""
 
 
@@ -780,7 +784,9 @@ def _sections(req: Request, pool: bool, texts: bool) -> list[str]:
         "1. Analyse the player's deck below: up to 2 things it does well, up to 2 open points, one comment.",
         "2. Optionally suggest up to 4 swaps in the player's list that close an open point (the result must be legal).",
         "3. Optionally adapt ONE candidate counter deck to this player's list: keep its core and combos, change flex",
-        f"   slots aimed at the open points, at most {MAX_CHANGED} copies changed, {COUNTER_MIN} to {COUNTER_MAX} cards.",
+        f"   slots aimed at the open points, at most {MAX_CHANGED} copies changed, {COUNTER_MIN} to {COUNTER_MAX} cards;",
+        "   for each card you add, one `uses` line on when and how to use it against this deck (Hard reads them when",
+        "   it plays the counter in the test game, and is reminded of a card's line when the card comes into its hand).",
         "4. Use exact card names. Never invent a card or a rule. Answer in the format at the end.",
         "",
         f"THE PLAYER'S DECK: {lab}, Legacy {lg or '?'}; {sum(req.cards.values())} cards, sorted by name, whole texts:",
@@ -1024,7 +1030,9 @@ def _check_counter(c, req: Request, problems: list) -> dict | None:
         return None
     extra = sorted(set(c) - COUNTER_KEYS)
     if extra:
-        problems.append(f"counter has unknown fields {', '.join(extra)}; the fields are based_on, seeker, cards, why")
+        problems.append(
+            f"counter has unknown fields {', '.join(extra)}; the fields are based_on, seeker, cards, why, uses"
+        )
     idx = _candidate_of(c.get("based_on"), req, problems)
     base = req.candidates[idx - 1] if idx else None
     seeker = c.get("seeker")
@@ -1038,8 +1046,8 @@ def _check_counter(c, req: Request, problems: list) -> dict | None:
     cards, cprobs = normalise_cards(c.get("cards"))
     problems += ["counter: " + p for p in cprobs]
     why = _lines(c.get("why"), "counter why", WHY_MAX, LINE_MAX, problems)
-    if seeker and cards and not cprobs:
-        problems += ["counter: " + p for p in legal(seeker, cards, COUNTER_MIN, COUNTER_MAX)]
+    lprobs = legal(seeker, cards, COUNTER_MIN, COUNTER_MAX) if seeker and cards and not cprobs else []
+    problems += ["counter: " + p for p in lprobs]
     if base and cards and not cprobs:
         n = changed_copies(base["cards"], cards)
         if n > MAX_CHANGED:
@@ -1047,6 +1055,9 @@ def _check_counter(c, req: Request, problems: list) -> dict | None:
                 f"counter changes {n} copies from candidate {idx}'s list; at most {MAX_CHANGED}"
                 " (count: half the sum of every card's copy difference, rounded up)"
             )
+    # (the uses are held to the cards added once the list itself is legal: its own problems come first)
+    whole = bool(seeker and cards and not cprobs and not lprobs)
+    uses = _check_uses(c.get("uses"), base["cards"] if base else None, cards if whole else None, problems)
     return {
         "based_on": idx,
         "name": base["name"] if base else None,
@@ -1054,8 +1065,53 @@ def _check_counter(c, req: Request, problems: list) -> dict | None:
         "seeker": seeker,
         "cards": cards,
         "why": why,
+        "uses": uses,
         "changed": changed_copies(base["cards"], cards) if base and cards else None,
     }
+
+
+def added_cards(base: dict, new: dict) -> dict:
+    """S409: the cards `new` ADDS to `base`: {card: copies added} for every card it holds more copies of."""
+    return {n: k - int(base.get(n, 0)) for n, k in sorted(new.items()) if int(k) > int(base.get(n, 0))}
+
+
+def _check_uses(v, base: dict | None, cards: dict | None, problems: list) -> dict:
+    """S409 (owner, 2026-12-29: the counter's changes must be used in the game): the counter's `uses`, {card: line}
+    (database names, safe text of at most USE_MAX characters). Every card the counter adds to its base list needs one
+    line; a line for a card it does not add is refused too (the line would remind Hard of a card the building agent
+    did not choose for this deck). A counter that adds nothing needs none. Held to the cards added only once the base
+    is known and the list is legal (`cards` None otherwise: its own problems are said first)."""
+    if v is None or v == []:
+        v = {}
+    if not isinstance(v, dict):
+        problems.append('counter uses must be an object of card name to one line: {"<card>": "<line>"}')
+        return {}
+    out: dict = {}
+    for raw, line in v.items():
+        real = resolve_name(raw) if isinstance(raw, str) else None
+        if real is None:
+            problems.append("counter uses: " + _unknown(raw if isinstance(raw, str) else repr(raw)))
+            continue
+        s = _safe_text(line, f"counter uses line for {real}", USE_MAX, problems)
+        if s is not None:
+            out[real] = s
+    if base is None or cards is None:
+        return out
+    added = added_cards(base, cards)
+    missing = [n for n in added if n not in out]
+    if missing:
+        problems.append(
+            "counter uses: write one line (when and how to use it against this player's deck) for every card the "
+            "counter adds; missing for " + ", ".join(missing)
+        )
+    extra = sorted(n for n in out if n not in added)
+    if extra:
+        problems.append(
+            "counter uses names cards the counter does not add to the candidate's list: "
+            + ", ".join(extra)
+            + " (a use line goes only with a card whose copies are higher than in the candidate's list)"
+        )
+    return dict(sorted(out.items()))
 
 
 def validate(answer, req: Request) -> tuple[bool, list, dict | None]:
@@ -1096,7 +1152,9 @@ def validate(answer, req: Request) -> tuple[bool, list, dict | None]:
 def answer_for_mod(norm: dict) -> dict:
     """The compact reply the mod receives for a valid answer (validate's normalised form):
     {req_id, analysis: {well: [..], open: [..], comment, swaps: [{out_card, out_n, in_card, in_n}]} or absent,
-     counter: {seeker, based_on, name, kind, cards: {name: n}, why: [..]} or absent}. Compact JSON <= REPLY_BUDGET."""
+     counter: {seeker, based_on, name, kind, cards: {name: n}, why: [..], uses: {card: line}} or absent}. Compact JSON
+    <= REPLY_BUDGET. S409: `name` and `kind` are the base candidate's list (the connector's name for it), `uses` the
+    building agent's line for each card the counter adds ({} when it adds none)."""
     out: dict = {"req_id": norm["req"]}
     a = norm.get("analysis")
     if a:
@@ -1118,6 +1176,7 @@ def answer_for_mod(norm: dict) -> dict:
             "kind": c["kind"],
             "cards": dict(sorted(c["cards"].items())),
             "why": list(c["why"]),
+            "uses": dict(c.get("uses") or {}),
         }
     size = len(json.dumps(out, separators=(",", ":")).encode("utf-8"))
     if size > REPLY_BUDGET:

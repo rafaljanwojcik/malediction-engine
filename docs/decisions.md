@@ -2896,6 +2896,72 @@ The owner's decision of 2026-12-29 (his words condensed). Code: `lua/decks_ui.lu
 - **No comparison run of the two Strategists** (owner, 2026-12-29): the eval arm `mstats_plan_deck` stays in the
   harness but is not run.
 
+## Hard on a built counter (2026-12-29, S409)
+
+The owner's decision of 2026-12-29 (approved design). His words: "it needs to be strategist with additional
+instructions that ensure that the specific changes introduced by the deck building agent to counter given deck are
+actually executed if available, so there is clear connection between how counter is constructed and how its leveraged
+during play later on"; and on the reminders: "it could be displayed only when it enters bots hand to remind it".
+Code: `scripts/agent_bridge/workshop.py` (`uses`), `core.counter_of` / `counter_brief_lines` / `Core._counter_lines`,
+`http_adapter._r_setup`, `lua/decks_ui.lua` `DecksUI.counter_style`, `lua/analyser_ui.lua`, `lua/workshop_play.lua`,
+`lua/agent_link.lua` (`AL._counter_into`); specs `spec/s409_hard_counter_spec.lua`,
+`scripts/agent_bridge/tests/test_s409_counter.py`.
+
+- **The building agent states a use for every change.** The Workshop answer's `counter` has `uses`: one line (at
+  most 140 characters, the mod-safe text of the other fields) for EVERY card the counter adds, that is holds more
+  copies of than its base candidate's list: when and how to use it against this player's deck, written as a
+  suggestion. The connector refuses an answer that adds a card with no line (naming the cards) and one with a line for
+  a card it does not add (refused, not dropped: a line for a card the agent did not choose would remind Hard of the
+  wrong card); the usual three refusals apply. A counter that adds nothing needs none. The completeness check runs
+  only once the list itself is legal (its own problems come first). Tonight's `request_text`, WORKSHOP_GUIDE.md (with
+  its worked example) and the reply to the mod carry the field.
+- **The mod keeps it with the built counter**: the reply's `uses` (read by `AgentLink._workshop_done_data`: a card of
+  the counter's list, a line of at most 140 characters), the base candidate's kind and its NAME as the connector knows it
+  (`based_name`, beside tonight's `based_kind` / `based_title`), whether that list is its Seeker's Male Lab pick
+  (`based_pick`, by cards as the counter column's slots are), the use lines and the why-lines.
+- **One table for the style** (`DecksUI.counter_style`), read by the Workshop's Play style badge
+  (`AnalyserUI.hard_style`) and sent by the test game (`WorkshopPlay.preset_of` -> `DecksUI.preset`'s `style`):
+
+  | Counter shown | Hard style sent | Deck sent |
+  |---|---|---|
+  | (a) ready-made Malediction Stats list | `mstats` | `{kind="community", name}` (unchanged) |
+  | (b) ready-made top-ranked list, the Male Lab pick | `malelab` (was `official`) | `{kind="ranked", name}` |
+  | (c) ready-made top-ranked list, not the pick | `official` (unchanged: no written plan) | `{kind="ranked", name}` |
+  | (d) built on a Malediction Stats list | `mstats` (was `official`) | the built counter (below) |
+  | (e) built on a top-ranked list, the pick | `malelab` (was `official`) | the built counter |
+  | (e) built on a top-ranked list, not the pick | `strategist` (was `official`) | the built counter |
+
+  A Malediction Stats list that is also the pick keeps `mstats` (the brief named only top-ranked picks). `strategist`
+  is the S3 box-deck Strategist's switches (game plan, lessons, lookups, the tuned guide, no community content): a
+  Seeker's Base advice is its floor, and the S407 "kept for an older mod" style is reused rather than a new one; the
+  Male Lab style was not used for a list that is not the pick, as its label and advice name the pick.
+- **The carrier is the existing `/setup`**: the deck gains, for a built counter only, `built = true`, `cards`
+  {card = n}, `base` {kind, name}, `uses` {card = line} and `why` [line]; its `kind` / `name` stay "custom" / "Built
+  counter". The connector notes the real list (`deck_switch`: the handbook's deck block, the plan's own list, the
+  notes' lists; never the base list's cards) and answers `counter: true`. It refuses the whole counter (not noted,
+  `counter: false`) when the Seeker is not one it knows, the list is not a deck (30 to 50 cards, whole copies of 1 to
+  3) or any card name is not a deck card of the card data (`workshop.resolve_name`) or holds a control character (a
+  line break could forge a line of the agent's reply). Compatibility both ways: an older mod sends no cards and plays
+  as today (Base); an older connector drops the new fields and never says `counter`. Either way the mod posts `/setup`
+  again with `official` and `{kind, name}` (today's message) and says once in chat why: with no `counter` field that
+  the connector does not know the built counter (update it), with `counter: false` that it did not take this counter
+  (the game is played without its brief). On a counter the style label names the advice only ("advice: ...", never
+  "deck and advice") and the Strategist keeps its notes words. The save carries the counter as one JSON text (`setup_counter`), so a reload sends it
+  again.
+- **The COUNTER BRIEF** (`core.counter_brief_lines`): in the handbook's deck block after the list (so the agent can
+  read it all game, and the style NOTICE tells it to read the handbook again) and once in the first decision reply:
+  the list it was built from, the why-lines, each added card with its copies and the builder's line, the cards taken
+  out. Its head says the lines are suggestions and that the board decides; nothing refuses or holds back an action.
+- **A reminder once per arrival** (`Core._counter_lines`): when the copies in hand of a card with a use line go up
+  (the opening hand after the seat's mulligan, a draw, a search), the next reply gets "COUNTER CARD IN HAND: <card>:
+  <line> (the counter brief's note: a suggestion, the board decides)"; not again while it stays in hand; a second copy,
+  or the card back after it left, reminds again. Nothing at the mulligan prompt or before it in setup. Its marks ride
+  with the plan's state (`Core.PLAN_STATE`): a re-pairing in the same game repeats nothing, a new game starts again; a
+  connector restarted mid-game shows the brief again and reminds of the cards in hand then, once. Known limit: the
+  count is per reply, so a reminded card played and another copy drawn between two replies (the same count in hand)
+  reminds nothing.
+- **Play vs Normal is unchanged**: the bot's half reads no style and no counter.
+
 ## The Decks screen, the Start button and the Deck Analyser (2026-12-27)
 
 The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_build.lua`, `lua/analyser_ui.lua`,
@@ -2968,6 +3034,32 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
     one with its source line and up to three "why" lines; *Build another counter* shows the next (and says which of
     how many). Icons: *Built counter* (greyed with "not built yet" until the agent builds one), *Malediction Stats*
     and *Top ranked* (the candidate Seeker's two lists; greyed where it has none, or where the two are one list).
+  - **The counter column's look (owner, 2026-12-29).** Header words over the icon row: TUNED TO YOUR DECK over the
+    Built counter, READY-MADE LISTS over the two lists. The *Built counter* shows the Strategist picture (the brain
+    in a card, `engineMenu_badge_strategist`; the old "C" when the asset is not known); its second line is "made for
+    your deck", "for your previous list" (a counter kept across a change of your deck: it stays, and stays picked,
+    until the agent's next counter replaces it; it goes only when its Seeker is now yours) or "not built yet". Slot 2
+    is the candidate Seeker's Malediction Stats list, slot 3 its top-ranked malediction.gg list, each shown by its
+    source (the Malediction Stats logo; the malediction.gg mark, the Workshop's own icon `counter_mgg`) with "ready-
+    made list", or, where that list IS the Seeker's Male Lab pick (by cards; where both are, the Malediction Stats
+    one), by the Male Lab icon with "from Malediction Stats" / "from a top-ranked list". Greyed as before ("no list
+    yet"; "same as Stats list"). The candidate pool, the choices (`community` / `ranked`) and what the test game and
+    the connector are sent are unchanged.
+  - **While the agent is building** (a Workshop request asked and not yet answered, refused or failed; a cancel, a
+    close or a new deck ends it) the Built counter's picture pulses (100, 106, 112, 106% of its size, a step every
+    0.35 s; one timer at most, a timer of an older pulse paints nothing; only its picture's size and offset are
+    written) and its line says "agent is building..." ("agent is updating..." while a counter is shown, which stays
+    clickable). Not paired: nothing pulses.
+  - **The badge row replaces text.** Under the icons a row of the Decks screen's badges, with their own hover texts:
+    *Deck* (Malediction Stats, or malediction.gg; the built counter: the list it started from), *Tuned* (Male Lab on
+    the Male Lab pick; the Strategist art, "Adapted to your deck by the agent", on the built counter, stale or not),
+    *Play style* (how Hard plays the deck in a test game, "Hard plays it as: ..."). The source line and the hint's
+    words went: the line under the column title is the list's readable title only ("Built from <list>" for the built
+    counter, "Built by the agent" when the agent named no candidate). "Counter k of n" moved to the badge row's
+    right, Build another counter beside WHY THIS COUNTER; the wall did not move. **The style Hard is sent**: since
+    S409 `DecksUI.counter_style` (see "Hard on a built counter" above; was `DecksUI.PRESET_STYLE` by the counter's kind:
+    a Malediction Stats list: Strategist (Malediction Stats); a top-ranked list, the Male Lab pick or not: Base; the
+    built counter: Base).
   - **Play vs Normal** and **Play vs Hard (agent)** start a test game of your deck against the counter shown; both
     are greyed, with the reason, until your deck is legal.
   - **The test game (S400, `lua/workshop_play.lua`).** Play vs Normal / Play vs Hard (agent) close the Workshop
@@ -2980,7 +3072,9 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
     READY; the loading bar and START THE GAME follow as in any game. Nothing changes how a game from the menu starts
     or plays: an unpreset Decks screen behaves as before. Hard without a paired agent, or with the agent still
     attached to a game, is refused with the reason and the Workshop stays as it was.
-  - **What the Hard agent is told of its deck.** At READY the connector gets the style and the deck as for any Hard
+  - **What the Hard agent is told of its deck.** (Superseded by S409, "Hard on a built counter" above: the built
+    counter now goes with its list, base list, use lines and why-lines, to a Strategist; kept as the record of what it
+    was.) At READY the connector gets the style and the deck as for any Hard
     game: a Malediction Stats counter as the `mstats` style with that list's name (the connector finds the list and
     its strategy by name, any of the Seeker's lists); a top-ranked counter as the Base style with `{kind="ranked",
     name}`; the built counter as the Base style with `{kind="custom", name="Built counter"}`. **Known gap:** the
@@ -3001,8 +3095,8 @@ The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_bu
     counter's Seeker won at least half of at least 10 recorded games (the score uses the prior either way). "Heavy on
     <effect>" (what your deck does well) needs at least 2 copies and a lead of at least 2 over the typical shipped
     list.
-  - **The Top ranked icon** draws its "#1" glyph on the Decks screen and in the Workshop until its picture is
-    uploaded and registered (`MENU_ART` "ranked" in `lua/setup.lua`; nothing is registered yet).
+  - **The Top ranked icon** draws its "#1" glyph until its picture is uploaded and registered (`MENU_ART` "ranked" in
+    `lua/setup.lua`). (Owner, 2026-12-29: the Workshop no longer shows it; its slot 3 is the malediction.gg mark.)
   - **Fix round after the independent review (2026-12-29).**
     - *A card bearing two sigils needs a Seeker who bears both.* The card data records one faction per card; the
       printed Jonru's Collector bears Conclave and Legion (see "One faction per card" above), so

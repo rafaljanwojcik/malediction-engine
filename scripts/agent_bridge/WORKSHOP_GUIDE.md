@@ -63,6 +63,11 @@ Follow DECK_BUILDING.md section 6 steps 4 to 7:
    over every card, of the difference in copies, rounded up: one card swapped for another is 1; three copies of a card
    replaced by three of another is 3; one card added is 1.
 6. **why** (up to 3 lines, 90 characters each): what the adapted deck aims at in this player's list.
+7. **uses** (one line per card you ADD, 140 characters each): for every card the counter holds more copies of than
+   the candidate's list, when and how to use it against this player's deck ("Hold it for the Adrenaline Rush that
+   starts a charge chain"). Write it as a suggestion, never an order: Hard reads these lines as its COUNTER BRIEF
+   when it plays the counter in the test game, and a card's line again once when the card comes into its hand. No
+   line for a card you did not add; a counter that adds nothing (only removals) needs none.
 
 ## 5. What the connector refuses, and how to fix it
 
@@ -83,6 +88,8 @@ answers the request is closed and the player sees the game's own analysis only.
 | `after the swaps the player's deck is not legal: ...` | The swapped list breaks a rule: change the swap. |
 | `... is 97 characters; at most 90` / `... has 3 lines; at most 2` | Shorten. |
 | `... holds characters the mod cannot show` | Plain ASCII only: letters, digits, spaces and `. , ; : ! ? ' " - ( ) / + % & = # *`. No `[ ] < > { } _` (the game reads them as markup), no emoji, no accented letters. Curly quotes and dashes are made plain for you. |
+| `counter uses: write one line ... for every card the counter adds; missing for X` | Add a `uses` line for each card named: when and how to use it against this deck. |
+| `counter uses names cards the counter does not add to the candidate's list: X` | Drop those lines: a use line goes only with a card whose copies are higher than in the candidate's list. |
 | `... unknown fields ...` | Only the fields of the schema below. |
 
 ## 6. The answer
@@ -91,7 +98,8 @@ answers the request is closed and the player sees the game's own analysis only.
 {"req": "<the request id>",
  "analysis": {"well": [text, text], "open": [text, text], "comment": text,
               "swaps": [{"out": [card, copies], "in": [card, copies]}, ...]},
- "counter": {"based_on": 1, "seeker": "<seeker key>", "cards": {card: copies, ...}, "why": [text, text, text]}}
+ "counter": {"based_on": 1, "seeker": "<seeker key>", "cards": {card: copies, ...}, "why": [text, text, text],
+             "uses": {card: text, ...}}}
 ```
 
 Either `analysis` or `counter` may be left out; inside `analysis` every field is optional but at least one must say
@@ -134,7 +142,11 @@ Ward, 1 Crackling Trap):
       "Two Neutralizing Ward can cancel the Adrenaline Rush that starts a charge chain.",
       "A second Crackling Trap hits Beasts gathered on a husk.",
       "Twin Flames and range 12 kill the fast Beasts before they reach your line."
-    ]
+    ],
+    "uses": {
+      "Neutralizing Ward": "Hold it for the Adrenaline Rush or Unstoppable Rush that starts a charge chain; cancelling it stops the second attack.",
+      "Crackling Trap": "Set it on the husk the Beasts run to in round 1 or 2, where two or three of them gather."
+    }
   }
 }
 ```

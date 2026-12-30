@@ -122,6 +122,15 @@ def good_answer() -> dict:
     return worked_example()
 
 
+def with_uses(a: dict, req=None) -> dict:
+    """S409: the answer's counter with a use line for every card it adds to candidate 1's list (an answer that adds
+    cards with no use line is refused); the lines of cards it no longer adds go."""
+    base = (req.candidates[0]["cards"]) if req is not None else dict(COMMUNITY["polinore"]["player4-oct-2026"]["cards"])
+    added = W.added_cards(base, {W.resolve_name(k) or k: n for k, n in a["counter"]["cards"].items()})
+    a["counter"]["uses"] = {n: f"Use {n} against this deck when the board allows." for n in added}
+    return a
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.store = W.Store()
@@ -561,6 +570,7 @@ class TestValidate(Base):
         self.refused(a, "the deck holds 29 cards; it must hold 30 to 40")
         a = good_answer()
         a["counter"]["cards"].update({"Shatter": 3, "Salvage": 3, "Rewrite Destiny": 3, "Mind Harvest": 2})
+        with_uses(a)  # (S409: a use line for each card added)
         ok, problems, norm = W.validate(a, self.req)  # 40 cards, 8 copies changed: legal
         self.assertTrue(ok, problems)
         self.assertEqual(norm["counter"]["changed"], 8)
@@ -587,6 +597,7 @@ class TestValidate(Base):
         self.assertEqual(W.changed_copies(base, new), 10)
         a = good_answer()
         a["counter"]["cards"] = new
+        with_uses(a)  # (S409)
         ok, problems, _ = W.validate(a, self.req)
         self.assertTrue(ok, problems)
         new = dict(new)
@@ -756,7 +767,9 @@ class TestReplyAndGuide(Base):
             r["analysis"]["swaps"],
             [{"out_card": "Choice of Brutality", "out_n": 1, "in_card": "Retribution", "in_n": 1}],
         )
-        self.assertEqual(set(r["counter"]), {"seeker", "based_on", "name", "kind", "cards", "why"})
+        # (AMENDED S409: the building agent's use lines for the cards it adds go to the mod, and on to Hard)
+        self.assertEqual(set(r["counter"]), {"seeker", "based_on", "name", "kind", "cards", "why", "uses"})
+        self.assertEqual({"Crackling Trap", "Neutralizing Ward"}, set(r["counter"]["uses"]))
         self.assertEqual(r["counter"]["name"], "player4-oct-2026")
         self.assertEqual(sum(r["counter"]["cards"].values()), 30)
         a = good_answer()
@@ -778,6 +791,8 @@ class TestReplyAndGuide(Base):
         a["counter"]["cards"].pop("Momentum Weaver")
         a["counter"]["cards"]["Amblis Transposition"] = 1
         a["counter"]["why"] = ["Y" * 90] * 3
+        with_uses(a)  # (S409: each use line at its cap)
+        a["counter"]["uses"] = {n: "U" * W.USE_MAX for n in a["counter"]["uses"]}
         ok, problems, norm = W.validate(a, self.req)
         self.assertTrue(ok, problems)
         self.assertEqual(sum(norm["counter"]["cards"].values()), 40)

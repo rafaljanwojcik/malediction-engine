@@ -4270,10 +4270,32 @@ Tests: `scripts/agent_bridge/tests/test_plan_wiring.py` (the hooks on recorded s
 Against Hard the Decks screen offers three styles for the agent's half (S407: Base, Strategist (Malediction Stats), Strategist (Male Lab pick)). The mod tells the connector which one per
 game; the connector no longer needs a restart with other flags to change how the agent plays.
 
-- **Route.** `POST /setup` `{game_id, style, seeker, deck: {kind, name}}` (`http_adapter.HttpAdapter._r_setup`),
+- **Route.** `POST /setup` `{game_id, style, seeker, deck: {kind, name}}` (S409: a built counter's deck has more
+  fields, below) (`http_adapter.HttpAdapter._r_setup`),
   token and game id as every authenticated route (401 without the token, 409 for another game). Reply
   `{ok, style, game_plan}`: the style played and whether the game plan runs (the mod's planning step). An unknown
   style is answered 400 with `style: "official"` and `error`, and official is played: the game goes on.
+- **The Deck Workshop's built counter (S409, owner 2026-12-29; docs/decisions.md "Hard on a built counter").** The
+  Workshop answer's `counter.uses` ({card: line}, one line of at most 140 characters for every card the counter adds
+  to its base list, refused when one is missing or names a card not added) goes to the mod with the counter
+  (`workshop.answer_for_mod`, whose `name` / `kind` are the base list's). At READY the mod's `/setup` deck is then
+  `{kind: "custom", name: "Built counter", built: true, cards: {card: n}, base: {kind, name}, uses: {card: line},
+  why: [line]}` with the style `DecksUI.counter_style` picks (built on a Malediction Stats list: `mstats`; on a
+  top-ranked list that is the Male Lab pick: `malelab`; on another: `strategist`; a ready-made top-ranked pick is now
+  `malelab` too). `_r_setup` keeps the new fields only when `built` is true; `core.counter_of` checks them (30 to 50
+  cards, 1 to 3 copies; texts made plain and bounded; the base list looked up by name for what was added and taken
+  out) and `resolve_style` notes the BUILT list whatever the style (`deck_switch` = `{seeker, name: "Built counter",
+  cards, source, counter}`), so the handbook's deck block, the plan's own list and the notes read the real 30-40 cards.
+  The reply adds `counter: true`; a built counter sent and refused (an unknown Seeker, a list that is not a deck, a
+  card name that is not a deck card or holds a control character) `counter: false`, and the mod then plays Base
+  with an honest chat line (no field at all: an older connector, "update the connector"). The agent reads `core.counter_brief_lines`, the COUNTER BRIEF (the base list, the
+  why-lines, each added card with its use line, the cards taken out; suggestions, never orders), in the handbook's
+  deck block and once in its first decision reply, and `Core._counter_lines` adds "COUNTER CARD IN HAND: <card>:
+  <line> ..." once each time a card with a line comes into its hand (the opening hand counts after its mulligan);
+  the marks are plan state (`Core.PLAN_STATE`, carried by a re-pairing, reset by a new game). The style NOTICE's label
+  says the deck is the built counter (`style_label(name, counter=True)`). An older connector never answers `counter`:
+  the mod then posts `official` with `{kind, name}`, today's message, and says so once in chat. An older mod sends no
+  cards: today's behaviour. The save keeps the counter (`setup_counter`, a JSON text) for a reload.
 - **Mapping: ONE table**, `core.STYLES` (labels in `core.STYLE_LABELS` and `core.style_label`, the resolution in
   `core.resolve_style`). Each row is an evaluation arm's treated seat as `eval_pairs.serve_args` gives it (owner,
   2026-12-28), and `test_style_setup.TestArms` checks the handbook byte for byte against the arm's:

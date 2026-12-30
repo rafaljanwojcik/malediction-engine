@@ -3845,7 +3845,7 @@ only in its own half; on a bot or agent half the other seat's colour clicks (`De
 | `onConfirmDecks()` | — (drivers and the harness) | every human half Ready on its current pick, then confirm (`DecksUI.confirm_all`). Returns false when the screen is not choosing any more; read `DecksUI.stage` |
 | `onDecksStart(player)` | START THE GAME (`engineDecksStartBtn`) | answers `setup_ready` (`DecksUI.click_start`); refused for a non-seat colour online, and while a Hard style is still pending |
 | `onLandingAnalyser(player)` | the main menu's Deck Analyser card (`lua/ui.lua`) | → `AnalyserUI.start`: the connector pairing panel, then the analyser screen (no game starts) |
-| `onAnalyserIcon_Counter_<1..3>`, `onAnalyserMode_<1\|2>`, `onAnalyserSeeker_<1..12>`, `onAnalyserPlus_<1..3>`, `onAnalyserPoolClick`, `onAnalyserTileClick`, `onAnalyserUseDeck`, `onAnalyserEdit`, `onAnalyserUrl` / `onAnalyserLoadUrl`, `onAnalyserCardHover_<Cap>`, `onAnalyserAction_<1..4>`, `onAnalyserBack` | the Workshop's columns | the counter's icons (1 Built counter, 2 Malediction Stats, 3 Top ranked), your deck's two ways (1 Import by link, 2 Build here), the builder, the buttons (1 Play vs Normal, 2 Play vs Hard (agent), 3 Apply changes, 4 Build another counter), BACK to the main menu. S400: the two Play buttons start the test game (below) |
+| `onAnalyserIcon_Counter_<1..3>`, `onAnalyserMode_<1\|2>`, `onAnalyserSeeker_<1..12>`, `onAnalyserPlus_<1..3>`, `onAnalyserPoolClick`, `onAnalyserTileClick`, `onAnalyserUseDeck`, `onAnalyserEdit`, `onAnalyserUrl` / `onAnalyserLoadUrl`, `onAnalyserCardHover_<Cap>`, `onAnalyserAction_<1..4>`, `onAnalyserBack` | the Workshop's columns | the counter's icons (1 Built counter, 2 the candidate Seeker's Malediction Stats list, 3 its top-ranked malediction.gg list; owner 2026-12-29: `AnalyserUI.ICONS.counter` = `counter_built`, `mstats`, `counter_mgg`, choices `built` / `community` / `ranked`; a list that is the Seeker's Male Lab pick is painted with the Male Lab icon, `AnalyserUI._slot_look`; the badge row is `engineAnalyserBadges_Counter` / `engineAnalyserBadge_Counter_<group>_<key>`, `AnalyserUI._counter_badges(choice)`; the Built counter pulses while `AnalyserUI.building()`, read `AnalyserUI._pulse_on`; a built counter is kept, `stale`, across a change of your deck), your deck's two ways (1 Import by link, 2 Build here), the builder, the buttons (1 Play vs Normal, 2 Play vs Hard (agent), 3 Apply changes, 4 Build another counter), BACK to the main menu. S400: the two Play buttons start the test game (below) |
 
 Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), `DecksUI.sides.<red|blue>` (`seeker`,
 `role`, `choice`, `style`, `ready`, `status`), `DecksUI.choice_of(side)`, `State.players[pk].deck_source` (saved) and
@@ -3903,9 +3903,13 @@ player's buttons call, in order. Each is its own exec where a reply is awaited.
    `AgentLink.reuse_start(color)`, the menu's `setupVsAgent` on a kept pairing), both Seekers are picked
    (`Setup.select_seeker`), `Setup.open_decks()` opens the Decks screen and `DecksUI.preset` locks both halves (hint
    "Deck Workshop test game"; `DecksUI.sides.<side>.locked` / `.preset`). Read `WorkshopPlay.last`.
-6. READY: `onDecksReadyRed(p)` → `DecksUI.confirm` (Hard: the agent is told its deck: a Malediction Stats counter as
-   style `mstats` + that list's name, a top-ranked one as `official` + `{kind="ranked"}`, the built counter as
-   `official` + `{kind="custom", name="Built counter"}`) → `Setup.confirm_decks` → the loading bar. Poll
+6. READY: `onDecksReadyRed(p)` → `DecksUI.confirm` (Hard: the agent is told its deck with the style
+   `DecksUI.counter_style(AnalyserUI.counter_for_play())` picks, S409: a Malediction Stats counter as `mstats` + that
+   list's name, a top-ranked one as `malelab` when it is the Male Lab pick (`counter_for_play().pick`) else `official`,
+   + `{kind="ranked", name}`; the built counter as `mstats` / `malelab` / `strategist` by its base list
+   (`AnalyserUI.built_counter.based_kind`, `.based_pick`) + `{kind="custom", name="Built counter", built=true, cards,
+   base, uses, why}`; `WorkshopPlay.last.counter.style` and `DecksUI.sides.blue.style` hold it) → `Setup.confirm_decks`
+   → the loading bar. Poll
    `DecksUI.stage == "start"` and `State.pending_decision.type == "setup_ready"`.
 7. Start: `onDecksStart(p)` (`DecksUI.click_start`). The game then runs as any vs-Bot / Hard game.
 
