@@ -141,7 +141,9 @@ describe("S383 W: the pairing panel's wait card", function()
             "Open Permissions (bottom left) and click Allow for This Mod.",
             attr(xml:match('<Text id="enginePairWaitLine"[^>]*>'), "text")
         )
-        assert.is_truthy(attr(xml:match('<Text id="enginePairWaitTitle"[^>]*>'), "text"):find("connector", 1, true))
+        -- AMENDED S410: titled "Permission needed"; the note says the connection goes to the connector only
+        assert.are.equal("Permission needed", attr(xml:match('<Text id="enginePairWaitTitle"[^>]*>'), "text"))
+        assert.is_truthy(attr(xml:match('<Text id="enginePairWaitNote"[^>]*>'), "text"):find("connector", 1, true))
         local back = xml:match('<Button id="enginePairWaitBack"[^>]*>')
         assert.are.equal("Back to pairing", attr(back, "text"))
         assert.are.equal("onPairWaitBack", attr(back, "onClick"))
@@ -166,8 +168,9 @@ describe("S383 W: the pairing panel's wait card", function()
         assert.are.equal(0, depth)
     end)
 
-    it("W1. the code request with no answer after 3 s: the card shows; the answer takes it down", function()
-        assert.are.equal(3, AL.PERMISSION_HINT_S)
+    -- AMENDED S410: 1.5 s (was 3)
+    it("W1. the code request with no answer after 1.5 s: the card shows; the answer takes it down", function()
+        assert.are.equal(1.5, AL.PERMISSION_HINT_S)
         _G.setupVsAgent({ color = "Red" })
         assert.are.equal("Hard: Claude plays Blue", attrs["engineAgentPanelTitle.text"])
         assert.is_nil(attrs["enginePairWait.active"])
@@ -204,47 +207,53 @@ describe("S383 W: the pairing panel's wait card", function()
         end
     )
 
-    it(
-        "W4. an older request's late answer leaves a newer request's card up; the newer one's answer clears it",
-        function()
-            _G.setupVsAgent({ color = "Red" })
-            _G.onAgentCodeChanged(nil, "654321")
-            _G.onAgentPair(nil)
-            AL._permission_hint_check(AL._watch_id)
-            assert.is_true(card_up())
-            reply(last("/pair_request"), 200, { ok = true })
-            assert.is_true(card_up())
-            reply(last("/pair"), 403, { tries_left = 4 })
-            assert.is_true(panel_back())
-            assert.truthy(attrs["engineAgentPanelReason.text"]:find("wrong code", 1, true))
-        end
-    )
+    -- AMENDED S410: any answer from the connector's address proves the permission given, so an older request's
+    -- late answer takes a newer request's card down too (was: left it up); the newer one still answers by itself
+    it("W4. an older request's late answer takes a newer request's card down (the permission is given)", function()
+        _G.setupVsAgent({ color = "Red" })
+        _G.onAgentCodeChanged(nil, "654321")
+        _G.onAgentPair(nil)
+        AL._permission_hint_check(AL._watch_id)
+        assert.is_true(card_up())
+        reply(last("/pair_request"), 200, { ok = true })
+        assert.is_true(panel_back())
+        assert.are.equal("pairing...", attrs["engineAgentPanelReason.text"])
+        reply(last("/pair"), 403, { tries_left = 4 })
+        assert.truthy(attrs["engineAgentPanelReason.text"]:find("wrong code", 1, true))
+    end)
 
+    -- AMENDED S410: while the permission is pending the wait is no failure (the timeout does not count); once the
+    -- address has answered, a request with no answer by PAIR_TIMEOUT_S is one, and the line says so (no card then)
     it(
-        "W5. no answer by PAIR_TIMEOUT_S: the card goes, the panel says so; an answered or older request: nothing",
+        "W5. no answer by PAIR_TIMEOUT_S once the address answered: the panel says so; pending, older: nothing",
         function()
             assert.are.equal(DecksUI.FETCH_TIMEOUT_S, AL.PAIR_TIMEOUT_S)
             _G.setupVsAgent({ color = "Red" })
             local id = AL._watch_id
             AL._permission_hint_check(id)
-            assert.is_true(AL._pair_timeout_check(id))
+            assert.is_true(card_up())
+            assert.is_false(AL._pair_timeout_check(id))
+            assert.is_true(card_up())
+            reply(last("/pair_request"), 200, { ok = true })
             assert.is_true(panel_back())
+            -- a Pair to the allowed address that gets no answer
+            _G.onAgentCodeChanged(nil, "654321")
+            _G.onAgentPair(nil)
+            local pid = AL._watch_id
+            assert.is_false(AL._permission_hint_check(pid))
+            assert.is_true(AL._pair_timeout_check(pid))
             -- AMENDED (second review, C): the line is the panel's top line, seen with the help open or closed
             assert.are.equal(AL.PAIR_TIMEOUT_LINE, attrs["engineAgentPanelText.text"])
             -- the line fits the panel's one reason line (520 px, 15 px text: about 7 px a character)
             assert.is_true(#AL.PAIR_TIMEOUT_LINE * 7 <= 490, AL.PAIR_TIMEOUT_LINE)
-            -- the late answer clears the line
-            reply(last("/pair_request"), 200, { ok = true })
-            assert.are.equal("", attrs["engineAgentPanelReason.text"] or "")
-            assert.is_false(AL._pair_timeout_check(id))
-            -- an older request's timer does not speak for a newer one
-            _G.onAgentCodeChanged(nil, "654321")
-            _G.onAgentPair(nil)
-            assert.is_false(AL._pair_timeout_check(id))
-            -- a /pair still unanswered at its timeout keeps waiting for its answer (the code may be in use)
-            assert.is_true(AL._pair_timeout_check(AL._watch_id))
             -- AMENDED (second review, C): Pair may be pressed again; the held answer may still pair (R2 below)
             assert.are.equal("unpaired", AL.state)
+            -- an older request's timer does not speak for a newer one
+            _G.onAgentPair(nil)
+            assert.is_false(AL._pair_timeout_check(pid))
+            -- the newer one's answer puts the usual line back
+            reply(last("/pair"), 403, { tries_left = 4 })
+            assert.are.equal(AL.PANEL_LINE, attrs["engineAgentPanelText.text"])
         end
     )
 
@@ -255,9 +264,8 @@ describe("S383 W: the pairing panel's wait card", function()
         _G.onAgentCancel(nil)
         assert.are.equal("false", attrs["enginePairWait.active"])
         assert.are.equal("false", attrs["engineAgentPanel.active"])
-        -- paired while the card was up
+        -- paired while the card was up (AMENDED S410: the code request left unanswered, the permission pending)
         _G.setupVsAgent({ color = "Red" })
-        reply(last("/pair_request"), 200, { ok = true })
         _G.onAgentCodeChanged(nil, "123456")
         _G.onAgentPair(nil)
         AL._permission_hint_check(AL._watch_id)
@@ -286,21 +294,32 @@ describe("S383 W: the pairing panel's wait card", function()
         assert.is_true(panel_back())
     end)
 
-    it("W9. each request sets both timers: the 3 s card and the timeout", function()
+    -- AMENDED S410: the 1.5 s card's timer only while the address has not answered, the timeout only once it has
+    it("W9. a request's timers: the card's while pending, the timeout once the address answered", function()
         _G.setupVsAgent({ color = "Red" })
-        local names = {}
-        for _, c in ipairs(AL.chains) do
-            if c.live then
-                names[c.name] = true
+        local function names()
+            local n = {}
+            for _, c in ipairs(AL.chains) do
+                if c.live then
+                    n[c.name] = true
+                end
             end
+            return n
         end
-        assert.is_true(names.permission_hint == true)
-        assert.is_true(names.pair_timeout == true)
-        -- the answer ends both
+        assert.is_true(names().permission_hint == true)
+        assert.is_nil(names().pair_timeout)
+        -- the answer ends it
         reply(last("/pair_request"), 200, { ok = true })
         for _, c in ipairs(AL.chains) do
             assert.is_false(c.live and (c.name == "permission_hint" or c.name == "pair_timeout"), c.name)
         end
+        -- the address answered: a Pair has the timeout and no card timer; its answer ends it
+        _G.onAgentCodeChanged(nil, "654321")
+        _G.onAgentPair(nil)
+        assert.is_nil(names().permission_hint)
+        assert.is_true(names().pair_timeout == true)
+        reply(last("/pair"), 403, { tries_left = 4 })
+        assert.is_nil(names().pair_timeout)
     end)
     it("W10. the timeout never writes over a line that says something else (why the panel opened)", function()
         AL.open_panel("start", "Red")
@@ -308,9 +327,11 @@ describe("S383 W: the pairing panel's wait card", function()
         AL.reason = "the bridge no longer knows this table: type the new code it shows"
         AL._permission_hint_check(id)
         assert.is_true(card_up())
+        -- AMENDED S410: the card goes with the address's answer (the timeout does not count while pending)
         assert.is_false(AL._pair_timeout_check(id))
-        -- the card goes all the same
+        AL._host_answered()
         assert.is_true(panel_back())
+        assert.is_false(AL._pair_timeout_check(id))
         assert.is_truthy(AL.reason:find("no longer knows", 1, true))
     end)
 
@@ -335,15 +356,19 @@ end)
 describe("S383 R2 (second review, C): the pairing timeout found live", function()
     local TOK = "tok_S383_R2_0123456789abcdef"
 
+    -- AMENDED S410: the Pair is pressed while the permission is pending (the card up); then the address answers
+    -- (the held code request), which takes the card down and starts the Pair's timeout
     local function held_pair()
         stub(Setup, "start_standard", function() end)
         _G.setupVsAgent({ color = "Red" })
-        reply(last("/pair_request"), 200, { ok = true })
+        local probe = last("/pair_request")
         _G.onAgentCodeChanged(nil, "654321")
         _G.onAgentPair(nil)
         local id = AL._watch_id
         AL._permission_hint_check(id)
         assert.is_true(card_up())
+        reply(probe, 200, { ok = true })
+        assert.is_true(panel_back())
         return id
     end
 
@@ -399,6 +424,8 @@ describe("S383 R2 (second review, C): the pairing timeout found live", function(
         assert.is_false(AL.paired())
         -- a reloaded game's panel: Cancel keeps the seat waiting, and drops the held /pair too
         AL.reset()
+        -- (AMENDED S410: the address has answered, so the timeout counts)
+        AL.host_ok = true
         AL.state = "unpaired"
         AL.purpose = "reload"
         AL.open_panel("reload")

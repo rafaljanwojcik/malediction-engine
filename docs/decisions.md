@@ -2962,6 +2962,53 @@ Code: `scripts/agent_bridge/workshop.py` (`uses`), `core.counter_of` / `counter_
   reminds nothing.
 - **Play vs Normal is unchanged**: the bot's half reads no style and no counter.
 
+## Permission notice (2026-12-30, S410)
+
+The owner, 2026-12-30: "do we somehow notify user they have a permission to grant and why its requested? It should
+be transparent" and "Can't we automatically detect its pending and make the UI smaller and ask them to approve it
+(and give reason why its asked)? Like it is when loading custom deck". Tabletop Simulator 2.0 holds a mod's first
+request to an address until the host clicks "Allow for This Mod" in the game's Permissions panel (bottom left, drawn
+UNDER the mod's XmlUI); the callback does not run meanwhile, and the mod cannot read the permission. Code:
+`lua/deck_build.lua` (`DeckBuild.probe`, `host_of`, `host_answered`, `host_pending`, `mark_answered`,
+`answer_listeners`), `lua/decks_ui.lua` (`_probe_open`, `_on_host_answer`, `_arm_timeout`, `wait_note`, the card's
+texts), `lua/analyser_ui.lua` (the same), `lua/agent_link.lua` (`host_ok`, `_host_answered`, `_arm_pair_timeout`, the
+card's texts), `lua/ui.lua` (the pairing panel's line); spec `spec/s410_permission_notice_spec.lua`.
+
+- **Detected early by a probe.** No answer after 1.5 s (was 3 s, and only after a LOAD or a Pair) reads as "the
+  permission is pending"; any answer, an error or a 404 included, proves the address allowed for the rest of the load
+  (session memory, never saved; one probe per address per load). The connector: the pairing panel's own `/pair_request`
+  is the probe (it sends only the protocol number and asks the connector for a fresh code in the agent's chat); every
+  reply from 127.0.0.1 in any link generation counts. malediction.gg: one GET to the deck API with no deck code
+  (`https://malediction.gg/wp-json/malediction/v1/deck`) when a link import opens: Custom picked on a human half of the
+  Decks screen, the Deck Workshop opened (it opens on its link import) or switched back to it; a LOAD sends it too if
+  none went yet. The real LOAD's own answer also counts.
+- **While pending: the small wait card with the reason**, the same card everywhere (`DecksUI.wait_card_xml`, now
+  260 px high for a four-line note). Title "Permission needed". Line: "Open Permissions (bottom left) and click Allow
+  for This Mod." Owner, same day: "Drop the host": only in an online game does the line start "The host: open
+  Permissions ...", decided each time a card is shown by one rule for all three cards (`DecksUI.wait_line`: more
+  than one player connected, `Player.getPlayers()`, or a table already found online, `State.hot_seat == false`).
+  Note, connector: "Tabletop Simulator asks before a mod first connects to an address. This connection goes to the
+  connector on this computer (127.0.0.1) only: the pairing code, then the game as the agent's seat sees it and, in
+  the Deck Workshop, your deck's card list." Note, malediction.gg: "... goes to malediction.gg (the official deck
+  builder) only: one check that sends nothing, then the deck link you paste, to read that deck's card list. Nothing
+  else is sent." A LOAD of a link to another address (the LOAD reads any http(s) link) names that address instead.
+  "Once per loaded save" was not written: the permission was measured kept across reloads of the same save.
+- **It goes on by itself.** The answer takes the card down and the screen comes back. A Pair pressed meanwhile pairs
+  when its own held answer comes. A LOAD pressed meanwhile loads when its held answer comes: while the permission is
+  pending no timeout counts (the old dead end: 20 s, a line telling the player to press LOAD again); the 20 s start
+  when the address answers, and a timeout after that is a real failure ("The deck builder did not answer in 20 s.
+  Check the link and your connection, then press LOAD again."; the pairing's "No answer from the connector: check it
+  is running, then Pair again"). Chosen over a retry: the held request is the one that completes, so nothing is sent
+  twice.
+- **An allowed address never shows the card**: a slow answer from it is no permission matter (the status line says
+  "Reading the deck..." until the reply or the timeout).
+- **Back** keeps its behaviour; on a probe card it also puts that card away until the screen is opened again (a
+  LOAD's card still shows). A new LOAD while pending takes the card over. Timers are generation-guarded (a close, a
+  reset or a reopen makes an older one do nothing); nothing repeats.
+- **The pairing panel says it before anything is asked**: an always-visible line under its instruction, "Tabletop
+  Simulator may ask you to allow this connection (Permissions, bottom left). It goes only to the connector on this
+  computer, for the agent." (the panel is 40 px taller: 340 / 645); the help's first step is kept.
+
 ## The Decks screen, the Start button and the Deck Analyser (2026-12-27)
 
 The owner's design, confirmed 2026-12-27. Code: `lua/decks_ui.lua`, `lua/deck_build.lua`, `lua/analyser_ui.lua`,

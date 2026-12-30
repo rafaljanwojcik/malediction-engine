@@ -2005,7 +2005,7 @@ describe("S247 N -- Tabletop Simulator 2.0 holds the first request until the pla
     it("N3. Pair with no reply shows it in place of 'pairing...'; the reply's own line replaces it", function()
         _tts_mock.wait_time_defer(true)
         _G.setupVsAgent({ color = "Red" })
-        reply(last("/pair_request"), 200, { ok = true })
+        -- AMENDED S410: the code request is left unanswered (an answered one proves the address allowed: no hint)
         _G.onAgentCodeChanged(nil, "654321")
         _G.onAgentPair(nil)
         assert.are.equal("pairing...", attrs["engineAgentPanelReason.text"])

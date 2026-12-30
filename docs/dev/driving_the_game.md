@@ -3866,6 +3866,14 @@ Read state with `DecksUI.stage` (`nil` / `"choose"` / `"loading"` / `"start"`), 
   panel back. The Allow click is the host's: a driver must not press it.
   The Deck Analyser's link row does the same with its own card (`engineAnalyserWait`, "Back to analyser" =
   `onAnalyserWaitBack`).
+  **S410 (2026-12-30) changed this; from the code and spec s410, not yet driven live.** The wait is 1.5 s and the card
+  shows only while the address has not answered this load. A probe goes out BEFORE any LOAD: picking Custom on a
+  human half (`DecksUI.choose(side, "custom")`) or opening the Deck Workshop sends one GET to
+  `DeckBuild.PROBE_URL` (malediction.gg's deck API, no deck code), and the pairing panel's `/pair_request` is the
+  connector's probe. So a driver on a fresh load should expect the card ~1.5 s after Custom or after the Workshop
+  opens, before it types a link; read `DeckBuild.host_answered("malediction.gg")` / `AgentLink.host_ok`. While
+  pending no timeout counts: a LOAD or a Pair pressed before Allow waits (no 20 s failure) and goes on by itself once
+  Allow is clicked. Once the address has answered there is no card at all, and the 20 s timeout is a real failure.
   Measured 2026-12-28 with the owner's yes for that session: "Allow for This Mod" is asked once per destination and
   is kept across reloads of the same save. After it, a real pairing completes (code typed into the panel), the
   connector takes the Hard style (`DecksUI.style_state()` = `"ok"`), Start raises `agent_plan` with the "preparing

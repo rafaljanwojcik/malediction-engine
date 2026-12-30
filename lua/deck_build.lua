@@ -618,6 +618,99 @@ function DeckBuild.parse_import(json_text)
     return res, nil
 end
 
+-- S410 (owner, 2026-12-30): Tabletop Simulator 2.0 holds a mod's first request to each address until the host clicks
+-- "Allow for This Mod" in the game's own Permissions panel, and the request's callback does not run meanwhile. The
+-- mod cannot read that permission; it can only see that a request has not answered. So the Decks screen and the Deck
+-- Workshop send one small GET to the deck builder (DeckBuild.PROBE_URL: the deck API with no deck code, so nothing of
+-- the player's) as soon as a link import is opened, and read "no answer yet" as "the permission is pending". Any
+-- answer (an error or a 404 included) proves the address is allowed. Session memory, never saved: one probe per
+-- address per load, and an address that has answered once is never asked about again.
+DeckBuild.PROBE_HOST = "malediction.gg"
+DeckBuild.PROBE_URL = "https://malediction.gg/wp-json/malediction/v1/deck"
+---Addresses that have answered a request this load ([host] = true).
+DeckBuild._answered = {}
+---The probe is out and has not answered ([host] = true): sent once, never again this load.
+DeckBuild._probe_out = {}
+---Who wants to hear that an address answered ([name] = fn(host)); a screen registers itself once, by name.
+DeckBuild.answer_listeners = {}
+
+---The address (host name, lower case) of an http(s) link, or nil.
+---@param url any
+---@return string|nil
+function DeckBuild.host_of(url)
+    if type(url) ~= "string" then
+        return nil
+    end
+    local h = url:match("^%s*[Hh][Tt][Tt][Pp][Ss]?://([^/%s:%?#@]+)")
+    return h and h:lower() or nil
+end
+
+---Has `host` answered a request this load (its permission is not pending)?
+---@return boolean
+function DeckBuild.host_answered(host)
+    return host ~= nil and DeckBuild._answered[host] == true
+end
+
+---Is the probe to `host` out without an answer (the permission is known to be pending)?
+---@return boolean
+function DeckBuild.host_pending(host)
+    return host ~= nil and DeckBuild._probe_out[host] == true and not DeckBuild.host_answered(host)
+end
+
+---A request to `host` has answered (any answer): remembered, and every listener hears it once. Never throws.
+function DeckBuild.mark_answered(host)
+    if host == nil or DeckBuild._answered[host] then
+        return
+    end
+    DeckBuild._answered[host] = true
+    DeckBuild._probe_out[host] = nil
+    local names = {}
+    for name in pairs(DeckBuild.answer_listeners) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local fn = DeckBuild.answer_listeners[name]
+        if type(fn) == "function" then
+            pcall(fn, host)
+        end
+    end
+end
+
+---Send the probe to the deck builder unless it has answered or is already out. Without a web API (no
+---WebRequest.get) nothing can be held: the address counts as answered.
+---@return string "answered" | "pending"
+function DeckBuild.probe()
+    local host = DeckBuild.PROBE_HOST
+    if DeckBuild.host_answered(host) then
+        return "answered"
+    end
+    if DeckBuild._probe_out[host] then
+        return "pending"
+    end
+    local wr = rawget(_G, "WebRequest")
+    local get = wr ~= nil and wr.get or nil
+    if get == nil then
+        DeckBuild.mark_answered(host)
+        return "answered"
+    end
+    DeckBuild._probe_out[host] = true
+    local ok = pcall(get, DeckBuild.PROBE_URL, function()
+        DeckBuild.mark_answered(host)
+    end)
+    if not ok then
+        -- (the request could not even be made: nothing is held, nothing to wait for)
+        DeckBuild.mark_answered(host)
+    end
+    return DeckBuild.host_answered(host) and "answered" or "pending"
+end
+
+---For specs and a reload: forget which addresses answered and that a probe went out.
+function DeckBuild.forget_hosts()
+    DeckBuild._answered = {}
+    DeckBuild._probe_out = {}
+end
+
 ---Fetch a deck from the official deck builder's "JSON URL" and read it (DeckBuild.parse_import). Asynchronous.
 ---@param url string the link the player pasted (spaces around it are dropped)
 ---@param cb function cb(result) or cb(nil, why); called once
@@ -632,6 +725,7 @@ function DeckBuild.fetch_import(url, cb)
         end
         return false, why
     end
+    local host = DeckBuild.host_of(link)
     WebRequest.get(link, function(req)
         local res, why = nil, nil
         local read_ok = pcall(function()
@@ -647,8 +741,14 @@ function DeckBuild.fetch_import(url, cb)
         if not read_ok then
             res, why = nil, "the deck builder's reply could not be read"
         end
+        local okcb, err = true, nil
         if cb then
-            cb(res, why)
+            okcb, err = pcall(cb, res, why)
+        end
+        -- (S410) any answer, after its own LOAD has taken it: this address is allowed
+        DeckBuild.mark_answered(host)
+        if not okcb then
+            error(err, 0)
         end
     end)
     return true, nil
