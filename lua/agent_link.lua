@@ -825,6 +825,8 @@ do
         end
         local okw = pcall(function()
             WebRequest.custom(AL.BASE .. route, "POST", true, data, headers, function(req)
+                -- (S410) any answer, in any generation: the connector's address is allowed
+                pcall(AL._host_answered)
                 local st, rep = AL._read(req, (route == "/snapshot" and true) or (route == "/poll" and "big") or nil)
                 finish(st, rep)
             end)
@@ -2556,15 +2558,60 @@ do
     -- with no reply after PERMISSION_HINT_S seconds puts this line in the panel
     -- (a missing bridge answers at once, with status 0, so it never shows it).
     AL.PERMISSION_HINT = "Open Permissions (bottom left) and click Allow for This Mod"
-    AL.PERMISSION_HINT_S = 3
+    -- S410 (owner, 2026-12-30): 1.5 s (was 3). The request the panel sends when it opens (/pair_request) is the
+    -- probe: with no answer after this long the permission is taken as pending and the wait card says so. Any answer
+    -- (status 0 from a missing connector included) proves the address is allowed, for the rest of this load
+    -- (AL.host_ok): no card again, and the pairing's timeout then counts (it does not while the permission is pending).
+    AL.PERMISSION_HINT_S = 1.5
+    ---S410: has the connector's address (127.0.0.1) answered a request this load? Session memory, never saved;
+    ---AL.reset (every load) forgets it.
+    AL.host_ok = false
+    ---S410: the watch (its id) whose timeout waits for the address to answer first, or nil.
+    AL._timeout_owed = nil
     -- S383 (owner, 2026-12-28): the same request also puts up the deck import's style of wait card over the pairing
     -- panel (enginePairWait, AL._show_pair_wait); with still no answer after PAIR_TIMEOUT_S (the Decks screen's
     -- FETCH_TIMEOUT_S) the card goes and the panel's line says so. The request itself keeps waiting: a /pair's
     -- code may already be in use at the bridge, so its late answer still pairs.
     AL.PAIR_TIMEOUT_S = 20
-    AL.PAIR_TIMEOUT_LINE = "No answer: check Permissions (bottom left) and the connector"
+    -- S410: the timeout counts only once the address has answered (the permission is given), so the line no longer
+    -- sends the player to Permissions (was "No answer: check Permissions (bottom left) and the connector")
+    AL.PAIR_TIMEOUT_LINE = "No answer from the connector: check it is running, then Pair again"
     ---The pairing request (its watch id) whose wait card is up, or nil.
     AL._pair_wait = nil
+
+    ---S410: the open pairing timeouts by watch id (each ended by its own reply).
+    AL._pair_tchains = {}
+
+    ---S410: start watch `id`'s PAIR_TIMEOUT_S (the address has answered, so a missing reply is a real failure).
+    function AL._arm_pair_timeout(id)
+        AL._pair_tchains[id] = AL._later("pair_timeout", AL.PAIR_TIMEOUT_S, function()
+            AL._pair_tchains[id] = nil
+            AL._pair_timeout_check(id)
+        end)
+    end
+
+    ---S410: a request to the connector's address has answered (any answer, any link generation: AL._request and the
+    ---Workshop lane call this from the request's callback). The first answer of this load: the permission is given,
+    ---so the wait card goes and the pairing panel is back (a held Pair goes on by itself: its own answer pairs), the
+    ---Permissions hint leaves the panel's line, and a timeout owed to the open watch starts now.
+    function AL._host_answered()
+        if AL.host_ok then
+            return
+        end
+        AL.host_ok = true
+        if AL._pair_wait ~= nil then
+            AL._end_pair_wait()
+        end
+        if AL.reason == AL.PERMISSION_HINT then
+            AL.reason = (AL.state == "pairing") and "pairing..." or nil
+            AL._paint_panel()
+        end
+        local owed = AL._timeout_owed
+        AL._timeout_owed = nil
+        if owed ~= nil and owed == AL._watch_id and AL._watch_open then
+            AL._arm_pair_timeout(owed)
+        end
+    end
 
     ---Watch one pairing request for its reply. `kind` "pair" for a /pair (its timeout lets Pair be pressed again).
     ---@return fun() answered Call it when the reply (any reply) has come.
@@ -2573,19 +2620,30 @@ do
         AL._watch_id = id
         AL._watch_open = true
         AL._watch_kind = kind
-        local chain = AL._later("permission_hint", AL.PERMISSION_HINT_S, function()
-            AL._permission_hint_check(id)
-        end)
-        local tchain = AL._later("pair_timeout", AL.PAIR_TIMEOUT_S, function()
-            AL._pair_timeout_check(id)
-        end)
+        AL._timeout_owed = nil
+        -- (S410) the card only while the address has not answered: an allowed address that is slow is no permission
+        -- matter; and the timeout counts only once it has answered (AL._host_answered arms an owed one)
+        local chain = nil
+        if not AL.host_ok then
+            chain = AL._later("permission_hint", AL.PERMISSION_HINT_S, function()
+                AL._permission_hint_check(id)
+            end)
+            AL._timeout_owed = id
+        else
+            AL._arm_pair_timeout(id)
+        end
         return function()
             -- the reply came: the timers have nothing left to say
             if chain and chain.live then
                 AL._chain_end(chain)
             end
+            local tchain = AL._pair_tchains[id]
+            AL._pair_tchains[id] = nil
             if tchain and tchain.live then
                 AL._chain_end(tchain)
+            end
+            if AL._timeout_owed == id then
+                AL._timeout_owed = nil
             end
             -- (S383) this request's card goes; a newer request's card stays
             if AL._pair_wait == id then
@@ -2611,6 +2669,10 @@ do
     ---@return boolean said
     function AL._pair_timeout_check(id)
         if AL._watch_id ~= id or not AL._watch_open then
+            return false
+        end
+        -- (S410) while the permission is pending the wait is no failure: the timeout counts from the first answer
+        if not AL.host_ok then
             return false
         end
         if AL.state ~= "unpaired" and AL.state ~= "pairing" then
@@ -2641,6 +2703,10 @@ do
     ---@return boolean shown
     function AL._permission_hint_check(id)
         if AL._watch_id ~= id or not AL._watch_open then
+            return false
+        end
+        -- (S410) an address that has answered is allowed: no permission to wait for
+        if AL.host_ok then
             return false
         end
         if AL.state ~= "unpaired" and AL.state ~= "pairing" then
@@ -3416,6 +3482,10 @@ do
         AL.disarm()
         AL.reason = nil
         AL.close_panel()
+        -- (S410) a new load: the connector's address has not answered yet
+        AL.host_ok = false
+        AL._timeout_owed = nil
+        AL._pair_tchains = {}
     end
 
     ---Bot.after_load, for a reloaded agent game (`rr`: the save's bot_remote record): unpaired, waiting for the
@@ -4070,7 +4140,8 @@ do
     -- The help block ("Need help?"): the setup steps, opened by its button, or by itself when no digit has been
     -- typed HELP_AUTO_SECONDS after the panel opened (owner, 2026-12-11).
     AL.HELP_AUTO_SECONDS = 10
-    AL.PANEL_HEIGHT = { closed = 300, help = 605 }
+    -- S410: 40 px more each (was 300 / 605) for the always-visible permission line (engineAgentPanelPermission)
+    AL.PANEL_HEIGHT = { closed = 340, help = 645 }
     AL.help_open = false
     AL._help_token = 0
 
@@ -4174,6 +4245,17 @@ do
     -- DecksUI.get_xml installs (main.lua installs that document).
     -- ---------------------------------------------------------------------
     AL.WAIT_ID = "enginePairWait"
+    ---S410 (owner, 2026-12-30: "It should be transparent"): what is asked, why, and what goes where. The connector
+    ---receives the pairing code (/pair, /pair_request: nothing else), then, paired, the game as the agent's seat sees
+    ---it (AgentView: /snapshot, /decision, /poll, /query_result, /setup with its style and deck) and, in the Deck
+    ---Workshop, your deck's card list and its analysis (/workshop).
+    AL.WAIT_TITLE = "Permission needed"
+    AL.WAIT_NOTE = "Tabletop Simulator asks before a mod first connects to an address. This connection goes to the"
+        .. " connector on this computer (127.0.0.1) only: the pairing code, then the game as the agent's seat sees it"
+        .. " and, in the Deck Workshop, your deck's card list."
+    ---S410: the card's line online, where it is shown to everyone and the prompt is on the host's screen (the same
+    ---text as DecksUI.WAIT_LINE_ONLINE; used when DecksUI is absent).
+    AL.WAIT_LINE_ONLINE = "The host: open Permissions (bottom left) and click Allow for This Mod."
 
     ---The card's XML (DecksUI's builder), or "" without DecksUI.
     ---@return string
@@ -4185,9 +4267,9 @@ do
         local xml = {}
         D.wait_card_xml(xml, {
             id = AL.WAIT_ID,
-            title = "Waiting for the connector...",
+            title = AL.WAIT_TITLE,
             line = AL.PERMISSION_HINT .. ".",
-            note = "Tabletop Simulator asks once before a mod may reach the connector on this computer.",
+            note = AL.WAIT_NOTE,
             back_text = "Back to pairing",
             back_handler = "onPairWaitBack",
         })
@@ -4201,6 +4283,16 @@ do
             return false
         end
         AL._pair_wait = id
+        -- (S410) online the card is everyone's and the prompt the host's (DecksUI.wait_line, the three cards' one rule)
+        local D = rawget(_G, "DecksUI")
+        local line = AL.PERMISSION_HINT .. "."
+        if type(D) == "table" and type(D.wait_line) == "function" then
+            local ok, l = pcall(D.wait_line)
+            line = (ok and type(l) == "string") and l or line
+        elseif State and State.hot_seat == false then
+            line = AL.WAIT_LINE_ONLINE
+        end
+        set_attr(AL.WAIT_ID .. "Line", "text", line)
         set_attr("engineAgentPanel", "active", "false")
         set_attr(AL.WAIT_ID, "active", "true")
         return true
@@ -4730,6 +4822,8 @@ do
         AL.stats.requests = AL.stats.requests + 1
         local okw = pcall(function()
             WebRequest.custom(AL.BASE .. route, "POST", true, data, headers, function(req)
+                -- (S410) any answer: the connector's address is allowed
+                pcall(AL._host_answered)
                 local status, text = 0, nil
                 pcall(function()
                     local code = tonumber(req.response_code)

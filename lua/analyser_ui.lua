@@ -221,7 +221,14 @@ do
     A.FETCH_TIMEOUT_S = DecksUI.FETCH_TIMEOUT_S or 20
     ---S356: seconds a LOAD waits for a reply before the analyser panel goes and the wait card shows (DecksUI's: TTS
     ---2.0 holds a mod's first request to malediction.gg for the host's Permissions prompt, drawn UNDER the XmlUI).
-    A.PERMISSION_HINT_S = DecksUI.PERMISSION_HINT_S or 3
+    ---S410: only while that address has not answered (DeckBuild.host_answered), and the probe's card too.
+    A.PERMISSION_HINT_S = DecksUI.PERMISSION_HINT_S or 1.5
+    ---S410: the token of the card shown for the probe (the Workshop opened on its link import while the permission
+    ---is pending), the probe timer's generation, and whether "Back to workshop" put the probe card away (until the
+    ---next A.open).
+    A.PROBE_TOKEN = { probe = true }
+    A._probe_gen = 0
+    A._probe_backed = false
     ---The id of the wait card (declared by A._wait_xml from DecksUI's card).
     A.WAIT_ID = "engineAnalyserWait"
     ---The LOAD whose wait card is up (its token), or nil. Session memory: a reload starts with the card hidden.
@@ -2633,6 +2640,9 @@ do
         A.zoom = {}
         -- (S356) a wait card still up goes; the panel is shown below
         A._clear_wait()
+        -- (S410) an older probe timer does nothing; the probe card may show again
+        A._probe_gen = A._probe_gen + 1
+        A._probe_backed = false
         DecksUI._forget()
         A._status_text = nil
         A._paint("engineAnalyserStatus", "text", "")
@@ -2641,6 +2651,8 @@ do
             UI_Engine.menu_set_attr("engineLanding", "active", "false")
         end
         A._set(A.PANEL_ID, "active", "true")
+        -- (S410) it opens on the link import: find out now whether the deck builder's permission is pending
+        A._probe_open()
         -- (S400) a deck in use from before: the agent is asked about it (never while no deck is in use). Fix round: not
         -- when its answer for this deck is still held (A.agent goes with every change of the deck in use)
         if not A._agent_held() then
@@ -2654,6 +2666,8 @@ do
     function A.close(keep_menu)
         A._hide_big()
         A._clear_wait()
+        -- (S410) a probe timer still armed does nothing
+        A._probe_gen = A._probe_gen + 1
         -- (S400) the link's request goes with the screen
         A._link_cancel()
         A.is_open = false
@@ -2721,6 +2735,10 @@ do
         end
         A.mode = mode
         A._paint_side("mine")
+        -- (S410) back on the link import: the probe (once per load; its card not again after Back)
+        if mode == "link" then
+            A._probe_open()
+        end
         return true
     end
 
@@ -2985,10 +3003,19 @@ do
         -- (S356) a new LOAD takes down a wait card still up
         A._end_wait(nil)
         A.say_status("mine", "Reading the deck...")
-        local token = { side = s, owner = color }
+        -- (S410) the link's address; the deck builder's probe goes out first if it has not yet (once per load)
+        local host = DeckBuild.host_of and DeckBuild.host_of(s.url) or nil
+        if DeckBuild.probe and host == DeckBuild.PROBE_HOST then
+            A._listen()
+            DeckBuild.probe()
+        end
+        local token = { side = s, owner = color, host = host }
         A._load = token
         local function current()
             return A._load == token and A.sides.mine == s and A.is_open
+        end
+        local function answered()
+            return not DeckBuild.host_answered or DeckBuild.host_answered(host)
         end
         local ok = DeckBuild.fetch_import(s.url, function(res, why)
             -- (S356) this LOAD's card goes in every case (a no-op when the card is another LOAD's or down)
@@ -3001,43 +3028,119 @@ do
             A.apply_import(res, why, color)
         end)
         if ok == true and A._load == token then
-            local wait = rawget(_G, "Wait")
-            if wait and wait.time then
-                -- (S356) no reply yet: TTS 2.0 may be holding it for the host's Permissions prompt
-                wait.time(function()
-                    if current() then
-                        A._show_wait(token)
+            if answered() then
+                -- (S410) the address is allowed: a missing reply is a real failure after FETCH_TIMEOUT_S
+                A._arm_timeout(token)
+            else
+                -- (S410) its permission may be pending: no timeout counts until the address answers
+                -- (A._on_host_answer arms it then), and the request continues by itself when it is allowed
+                token.owed = true
+                if DeckBuild.host_pending and DeckBuild.host_pending(host) then
+                    A._show_wait(token)
+                else
+                    local wait = rawget(_G, "Wait")
+                    if wait and wait.time then
+                        -- (S356) no reply yet: TTS 2.0 may be holding it for the host's Permissions prompt
+                        wait.time(function()
+                            if current() and not answered() then
+                                A._show_wait(token)
+                            end
+                        end, A.PERMISSION_HINT_S)
                     end
-                end, A.PERMISSION_HINT_S)
-            end
-            if wait and wait.condition then
-                wait.condition(
-                    function() end,
-                    function()
-                        return A._load ~= token
-                    end,
-                    A.FETCH_TIMEOUT_S,
-                    function()
-                        A._end_wait(token)
-                        if current() then
-                            A._load = nil
-                            A.say_status("mine", DecksUI.TIMEOUT_LINE)
-                        end
-                    end
-                )
+                end
             end
         end
         return ok == true
     end
 
+    ---S410: arm a LOAD's timeout (its address has answered: a missing reply is now a real failure).
+    function A._arm_timeout(token)
+        token.owed = nil
+        local wait = rawget(_G, "Wait")
+        if not (wait and wait.condition) then
+            return
+        end
+        wait.condition(
+            function() end,
+            function()
+                return A._load ~= token
+            end,
+            A.FETCH_TIMEOUT_S,
+            function()
+                A._end_wait(token)
+                if A._load == token and A.sides.mine == token.side and A.is_open then
+                    A._load = nil
+                    A.say_status("mine", DecksUI.TIMEOUT_LINE)
+                end
+            end
+        )
+    end
+
+    ---S410: the Workshop's link import is open (A.open, a switch back to it): the probe goes out once per load;
+    ---while it has not answered after PERMISSION_HINT_S the analyser panel steps aside for the wait card, which goes
+    ---by itself when the answer comes. Back to workshop puts it away until the next A.open.
+    ---@return string "answered" | "pending"
+    function A._probe_open()
+        A._listen()
+        local st = (DeckBuild and DeckBuild.probe) and DeckBuild.probe() or "answered"
+        if st ~= "pending" or A._probe_backed then
+            return st
+        end
+        A._probe_gen = A._probe_gen + 1
+        local g = A._probe_gen
+        local wait = rawget(_G, "Wait")
+        if wait and wait.time then
+            wait.time(function()
+                if
+                    g == A._probe_gen
+                    and A.is_open
+                    and A._wait_for == nil
+                    and not A._probe_backed
+                    and DeckBuild.host_pending(DeckBuild.PROBE_HOST)
+                then
+                    A._show_wait(A.PROBE_TOKEN)
+                end
+            end, A.PERMISSION_HINT_S)
+        end
+        return st
+    end
+
+    ---S410: an address answered (DeckBuild.answer_listeners): the card shown for it goes and the analyser is back; a
+    ---LOAD still waiting on it keeps waiting for its own reply (no second press), and its timeout starts now.
+    function A._on_host_answer(host)
+        local up = A._wait_for
+        if up ~= nil and (up == A.PROBE_TOKEN and host == DeckBuild.PROBE_HOST or up.host == host) then
+            A._end_wait(up)
+        end
+        local t = A._load
+        if t and t.owed and t.host == host then
+            A._arm_timeout(t)
+        end
+    end
+
+    ---S410: hear DeckBuild's answers (once; called again by each probe and LOAD, whatever the module order).
+    function A._listen()
+        if DeckBuild and DeckBuild.answer_listeners then
+            DeckBuild.answer_listeners.analyser = A._on_host_answer
+        end
+    end
+    A._listen()
+
     -- =================================================================
     -- S356: the wait card (the Decks screen's, DecksUI._show_wait and its kin)
     -- =================================================================
 
-    ---Show the wait card for a LOAD (token): the analyser panel and the enlarged card go. For everyone.
+    ---Show the wait card for a LOAD (token): the analyser panel and the enlarged card go. For everyone. S410: the
+    ---note names the address the token waits for.
     function A._show_wait(token)
         A._hide_big()
         A._wait_for = token
+        if DecksUI.wait_line then
+            A._set(A.WAIT_ID .. "Line", "text", DecksUI.wait_line())
+        end
+        if DecksUI.wait_note then
+            A._set(A.WAIT_ID .. "Note", "text", DecksUI.wait_note(token and token.host or nil))
+        end
         A._set(A.PANEL_ID, "active", "false")
         A._set(A.WAIT_ID, "active", "true")
     end
@@ -3077,6 +3180,10 @@ do
         end
         if A._wait_for == nil or not A.may_change(color) then
             return false
+        end
+        -- (S410) the probe's card is not shown again until the next open (a LOAD's card still is)
+        if A._wait_for == A.PROBE_TOKEN then
+            A._probe_backed = true
         end
         A._end_wait(nil)
         return true

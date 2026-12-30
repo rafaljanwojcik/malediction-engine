@@ -1577,7 +1577,7 @@ local ENGINE_XML = [[
      it draws over the mod menu. ASCII only, and no double hyphen here. -->
 <Panel id="engineAgentPanel"
     width="520"
-    height="300"
+    height="340"
     rectAlignment="MiddleCenter"
     offsetXY="0 40"
     color="#211e1fF2"
@@ -1600,6 +1600,14 @@ local ENGINE_XML = [[
             fontSize="16"
             alignment="MiddleCenter"
             preferredHeight="42" />
+        <Text id="engineAgentPanelPermission"
+            text="Tabletop Simulator may ask you to allow this connection (Permissions, bottom left).
+It goes only to the connector on this computer, for the agent."
+            color="#B8AFA0"
+            fontSize="13"
+            alignment="MiddleCenter"
+            horizontalOverflow="Wrap"
+            preferredHeight="34" />
         <InputField id="engineAgentCodeInput"
             onValueChanged="onAgentCodeChanged"
             characterLimit="6"

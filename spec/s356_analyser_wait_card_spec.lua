@@ -44,7 +44,12 @@ local function import_of(key)
 end
 
 local cbs
+local probes
 
+-- AMENDED S410 (owner, 2026-12-30): the card shows only while the deck builder's permission is pending, which a probe
+-- (DeckBuild.probe, sent when the Workshop opens on its link import) finds out; so here the probe is held unanswered
+-- (the permission pending) unless a test answers it. With the probe known pending a LOAD shows the card at once, and
+-- no timeout counts until the address answers. The new behaviour's own cases: spec/s410_permission_notice_spec.lua.
 before_each(function()
     _tts_mock.snapshot()
     State.init()
@@ -57,6 +62,13 @@ before_each(function()
     _tts_mock.wait_reset()
     _tts_mock.wait_time_defer(true)
     cbs = {}
+    probes = {}
+    DeckBuild.forget_hosts()
+    _G.WebRequest = {
+        get = function(url, f)
+            probes[#probes + 1] = { url = url, cb = f }
+        end,
+    }
     DeckBuild.fetch_import = function(_, f)
         cbs[#cbs + 1] = f
         return true
@@ -67,6 +79,7 @@ end)
 after_each(function()
     A.close(true)
     A.sides = {}
+    DeckBuild.forget_hosts()
     _tts_mock.restore()
 end)
 
@@ -97,7 +110,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         assert.are.equal("false", attr(tag, "active"))
         assert.are.equal("MiddleCenter", attr(tag, "rectAlignment"))
         assert.are.equal("560", attr(tag, "width"))
-        assert.are.equal("220", attr(tag, "height"))
+        -- AMENDED S410: 260 high (the note says why and what is sent)
+        assert.are.equal("260", attr(tag, "height"))
         assert.is_nil(attr(tag, "visibility"))
         -- not inside the analyser panel (it shows while that panel is hidden): main.lua concatenates A.get_xml()
         -- at the engine document's top level, so depth 0 here is a sibling there
@@ -129,21 +143,24 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
             assert.is_truthy(mine, part)
             assert.are.equal(theirs:gsub("engineDecksWait", "engineAnalyserWait"), mine, part)
         end
-        assert.are.equal("Reading the deck...", attr(xml:match('<Text id="engineAnalyserWaitTitle"[^>]*>'), "text"))
+        -- AMENDED S410: "Permission needed"
+        assert.are.equal("Permission needed", attr(xml:match('<Text id="engineAnalyserWaitTitle"[^>]*>'), "text"))
+        -- AMENDED S410 (owner, "Drop the host"): declared with the solo line; the host is named at show time online
         assert.are.equal(
-            "The host: open Permissions (bottom left) and click Allow for This Mod.",
+            "Open Permissions (bottom left) and click Allow for This Mod.",
             attr(xml:match('<Text id="engineAnalyserWaitLine"[^>]*>'), "text")
         )
         -- nothing of the Decks screen left in the card
         assert.is_nil(xml:sub(wait_at):find("Decks", 1, true))
     end)
 
+    -- AMENDED S410: 1.5 s (was 3), counted from the open (the probe); a LOAD while the probe is pending: at once
     it(
-        "W1. after PERMISSION_HINT_S (3 s, the Decks screen's) with no reply the panel goes and the card shows",
+        "W1. after PERMISSION_HINT_S (1.5 s, the Decks screen's) with no reply the panel goes and the card shows",
         function()
             assert.are.equal(DecksUI.PERMISSION_HINT_S, A.PERMISSION_HINT_S)
-            assert.are.equal(3, A.PERMISSION_HINT_S)
-            assert.is_true(open_and_load())
+            assert.are.equal(1.5, A.PERMISSION_HINT_S)
+            A.open("Red")
             assert.is_nil(writes["engineAnalyserWait.active"])
             assert.are.equal(1, _tts_mock.wait_time_pending())
             assert.are.equal(A.PERMISSION_HINT_S, _tts_mock.wait_time_seconds(1))
@@ -151,11 +168,19 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
             assert.is_true(card_up())
             assert.is_nil(writes["engineAnalyserWait.visibility"])
             assert.is_nil(writes["engineAnalyserPanel.visibility"])
+            _G.onAnalyserWaitBack({ color = "Red" })
+            record()
+            assert.is_true(A.load_url("Red", "https://malediction.gg/deck/1/tts"))
+            assert.is_true(card_up())
         end
     )
 
-    it("W1b. a reply before the 3 s: the card never shows", function()
-        open_and_load()
+    -- AMENDED S410: the probe's answer before the 1.5 s (the address allowed): no card, for the probe or a LOAD
+    it("W1b. a reply before the 1.5 s: the card never shows", function()
+        A.open("Red")
+        probes[1].cb({ response_code = 404, text = "" })
+        A.load_url("Red", "https://malediction.gg/deck/1/tts")
+        _tts_mock.wait_time_step()
         cbs[1](import_of("griza"))
         _tts_mock.wait_time_step()
         assert.are_not.equal("true", writes["engineAnalyserWait.active"])
@@ -180,15 +205,20 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         assert.is_truthy(status():find("404", 1, true))
     end)
 
-    it("W2b. the 20 s timeout hides the card and says where to allow it, in the Decks screen's words", function()
+    -- AMENDED S410: no timeout counts while the permission is pending; it counts from the address's answer
+    it("W2b. the 20 s timeout counts from the address's answer, in the Decks screen's words", function()
         open_and_load()
         _tts_mock.wait_time_step()
         assert.is_true(card_up())
         _tts_mock.wait_timeout()
+        assert.is_true(card_up())
+        assert.are.equal("Reading the deck...", status())
+        probes[1].cb({ response_code = 200, text = "[]" })
         assert.is_true(panel_back())
+        _tts_mock.wait_timeout()
         assert.are.equal(DecksUI.TIMEOUT_LINE, status())
         assert.is_truthy(status():find("did not answer in 20 s", 1, true))
-        assert.is_truthy(status():find("allow it in Permissions (bottom left), then press LOAD again.", 1, true))
+        assert.is_truthy(status():find("then press LOAD again.", 1, true))
         -- a late reply after the timeout changes nothing
         cbs[1](import_of("griza"))
         -- AMENDED 2026-12-28 (owner): no deck before a load (S391), so still none
@@ -228,11 +258,15 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         assert.is_true(panel_back())
     end)
 
-    it("W2e. stale 3 s timers of answered or superseded LOADs never show the card", function()
+    -- AMENDED S410: the LOADs' own timers run for an address the probe did not ask about (another site); the probe
+    -- (malediction.gg) is answered first, so only the two LOAD timers are left
+    it("W2e. stale 1.5 s timers of answered or superseded LOADs never show the card", function()
         A.open("Red")
+        probes[1].cb({ response_code = 200, text = "[]" })
+        _tts_mock.wait_time_step()
         A.choose("mine", "custom")
-        A.load_url("Red", "https://malediction.gg/deck/1/tts")
-        A.load_url("Red", "https://malediction.gg/deck/2/tts")
+        A.load_url("Red", "https://decks.example.org/deck/1.json")
+        A.load_url("Red", "https://decks.example.org/deck/2.json")
         -- the live LOAD is answered before its 3 s; the first one was superseded: both timers are stale
         cbs[2](import_of("griza"))
         cbs[1](import_of("thundersteps"))
@@ -256,6 +290,8 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
             if finish == "reply" then
                 cbs[1](import_of("griza"))
             else
+                -- AMENDED S410: the timeout counts once the address has answered
+                probes[1].cb({ response_code = 200, text = "[]" })
                 _tts_mock.wait_timeout()
             end
             assert.is_true(panel_back(), finish)
@@ -289,9 +325,10 @@ describe("S356 W: the analyser's LOAD waiting on TTS's Permissions prompt", func
         _tts_mock.wait_time_step()
         assert.is_true(card_up())
         record()
+        -- AMENDED S410: a new LOAD while the permission is still pending takes the card over (it stays up)
         A.load_url("Red", "https://malediction.gg/deck/2/tts")
-        assert.are.equal("false", writes["engineAnalyserWait.active"])
-        assert.are.equal("true", writes["engineAnalyserPanel.active"])
+        assert.is_true(card_up())
+        assert.is_true(A._wait_for == A._load)
         -- Back (onAnalyserBack) and close
         for _, take_down in ipairs({
             function()

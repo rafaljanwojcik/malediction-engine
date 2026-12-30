@@ -166,9 +166,13 @@ def worker(units: list[str]) -> int:
 def run_worker(index: int, units: list[str], log_dir: Path) -> dict:
     log = log_dir / f"worker_{index}.txt"
     started = time.time()
+    # The class names go through a file: on Windows a command line holds 32,767 characters at most, and one
+    # worker's share of the names can pass that (CreateProcess then fails with WinError 206).
+    names = log_dir / f"worker_{index}_units.txt"
+    names.write_text("\n".join(units), encoding="utf-8")
     with log.open("wb") as out:
         code = subprocess.call(
-            [sys.executable, "-u", str(Path(__file__).resolve()), "--worker", *units],
+            [sys.executable, "-u", str(Path(__file__).resolve()), "--worker", f"@{names}"],
             cwd=ROOT,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             stdin=subprocess.DEVNULL,
@@ -209,7 +213,13 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.worker:
-        return worker(args.names)
+        names = []
+        for name in args.names:
+            if name.startswith("@"):
+                names.extend(Path(name[1:]).read_text(encoding="utf-8").split())
+            else:
+                names.append(name)
+        return worker(names)
 
     local = load_json(TIMINGS)
     if args.save_ci_timings:
