@@ -136,7 +136,9 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         -- + the Deck Workshop menu icon: 57; + the Malediction Stats logo and the magnifier: 59
         -- AMENDED 2026-12-29: + the Top ranked icon (was 59); S407: + the Male Lab icon; S407 round 5: + the eight
         -- credit badge: 69
-        assert.are.equal(69, count)
+        -- AMENDED S418: 72 (+ S417's shine, engineShine, which had left this at 69; + the two Male Lab pictures by
+        -- source, engineMenu_malelab_mstats / engineMenu_malelab_mgg)
+        assert.are.equal(72, count)
         local used = {}
         for name in xml:gmatch('image="([%w_]+)"') do
             assert.is_truthy(known[name], name .. " is not registered")
@@ -147,7 +149,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
             -- AMENDED 2026-12-28 (S387): the matchup pictures (engineSeekerVs_*) are shown by lua/decks_ui.lua's
             -- loading card; s387 checks them
             assert.is_truthy(
-                used[name] or name:find("^engineMenu_") or name:find("^engineSeekerVs_"),
+                -- AMENDED S418: and S417's shine (engineShine) is shown by lua/analyser_ui.lua; s417 checks it
+                used[name] or name:find("^engineMenu_") or name:find("^engineSeekerVs_") or name == "engineShine",
                 name .. " is registered and never shown"
             )
         end
@@ -258,11 +261,13 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         -- AMENDED 2026-12-16: 33, was 32 (one more: the panel's background, engineSeekerPanelArt)
         -- AMENDED 2026-12-28 (S387): 57, the 24 matchup pictures added
         -- AMENDED 2026-12-29: + the Top ranked icon; S407: + the Male Lab icon; round 5: + the eight credit badges
-        assert.are.equal(70, #stored)
+        -- AMENDED S418: 73 (+ S417's shine; + the two Male Lab pictures by source)
+        assert.are.equal(73, #stored)
         assert.are.equal("Splash", stored[1].name)
         assert.are.equal("https://example.invalid/splash", stored[1].url)
         local names = {}
-        for i = 2, 70 do -- AMENDED: was 60; S407: 62 (+ Male Lab); round 5: 70 (+ the eight badges)
+        -- AMENDED: was 60; S407: 62 (+ Male Lab); round 5: 70 (+ the eight badges); AMENDED S418: 73
+        for i = 2, 73 do
             names[stored[i].name] = stored[i].url
         end
         for _, a in ipairs(Setup.faction_assets()) do
@@ -299,7 +304,8 @@ describe("S231 seeker menu: a row of portraits per seat", function()
         -- AMENDED 2026-12-28 (S387): 56, the 24 matchup pictures added
         -- AMENDED 2026-12-29: + the Top ranked icon (was 59); S407: + the Male Lab icon; round 5: + the eight
         -- credit badges
-        assert.are.equal(69, #stored)
+        -- AMENDED S418: 72 (+ S417's shine; + the two Male Lab pictures by source)
+        assert.are.equal(72, #stored)
         assert.are.equal(first.url, stored[1].url)
     end)
 

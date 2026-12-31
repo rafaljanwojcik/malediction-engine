@@ -419,8 +419,10 @@ describe("S293 -- the two plans' narration", function()
         assert.are.equal("Blue (Agent) is thinking... 0:12", line())
     end)
 
+    -- AMENDED S413: the popup comes during the step only with the link lost (spec/s413_plan_wait_spec.lua)
     it("W10. the 90 s popup during the step names the setup plan", function()
         planning()
+        AgentLink.state = "lost" -- AMENDED S413
         wait_s(90)
         assert.are.equal(
             "Blue (Agent) is still preparing its setup plan (1:30). Switch Blue to Normal, so the bot finishes the "

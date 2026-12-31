@@ -386,6 +386,11 @@ def faction_assets(setup_lua=None):
     if not panel:
         raise RuntimeError(f"no PANEL_ART found in {path}")
     out.append(("engineSeekerPanelArt", base.group(1) + panel.group(1)))
+    # the Workshop's waiting shine (Setup.SHINE_URL: a full address, or a tail under the same base; empty = none)
+    shine = re.search(r'^Setup\.SHINE_URL = "([^"]*)"', text, re.M)
+    if shine and shine.group(1):
+        tail = shine.group(1)
+        out.append(("engineShine", tail if "://" in tail else base.group(1) + tail))
     # the Decks loading card's matchup pictures: one per Seeker per side (VS_ART), keys sorted like the portraits
     block = re.search(r"local VS_ART = \{(.*?)\n\}", text, re.S)
     for key, body in sorted(re.findall(r"(\w+) = \{(.*?)\}", block.group(1), re.S)) if block else []:

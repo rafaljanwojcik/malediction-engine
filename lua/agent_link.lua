@@ -72,6 +72,10 @@ do
     ---narration for as long as it is up.
     AL.PLAN_STEP = "agent_plan"
     AL.PLAN_HEADING = "is preparing its setup plan, please wait"
+    ---S413 (owner, 2026-12-30: "we want the agent to plan, thats the whole point"): during the planning step, with
+    ---the link paired, the AL.STUCK_S popup does not come; at its time the panel under the prompt bar
+    ---(engineAgentPlanWait) shows this line beside a small grey "Switch to Normal".
+    AL.PLAN_WAIT_TEXT = "The agent is planning the game. This is its longest step; play starts as soon as it is done."
     ---Back-off after a failed request, by consecutive failure.
     AL.BACKOFF_S = { 1, 2, 4, 8, 15, 30 }
     ---Consecutive failures before a paired link reads "lost".
@@ -157,6 +161,8 @@ do
         AL.over_sent = false
         -- base / base_id: the wait at the agent's last answer to item base_id (the clock restarts there)
         AL.popup = { shown = false, mode = nil, id = nil, next_at = AL.STUCK_S, base = 0, base_id = nil }
+        -- S413: the planning step's patience panel (engineAgentPlanWait) is up
+        AL.plan_wait = false
         AL.painted = nil
         -- (2026-12-23) the narration: the agent's activity ({ key, t = when it was set, on AL._narr_clock }), the
         -- line shown (its key, false for the plain line, nil before any) and since when
@@ -3438,6 +3444,7 @@ do
         AL._reset_fields()
         AL.reason = reason
         AL._hide_popup()
+        AL._hide_plan_wait()
         -- S163 (live drive 1, L1): the pump stops here; a line it painted is brought up to date once more (an agent
         -- seat still waiting reads "waiting for pairing"; any other seat's prompt is put back)
         if had ~= nil then
@@ -3525,6 +3532,10 @@ do
         local waited = (Bot and Bot.remote_wait_s and Bot.remote_wait_s()) or 0
         local ok = Bot and Bot.remote_take_over and Bot.remote_take_over(AL.SEAT)
         AL._hide_popup()
+        -- S413: the planning step's grey "Switch to Normal" comes here too; its panel goes with the switch
+        if ok then
+            AL._hide_plan_wait()
+        end
         if not ok then
             return false
         end
@@ -3758,7 +3769,9 @@ do
             end
         end
         local w = AL.wait_s()
-        if remote and w > 0 then
+        -- S413: the planning step on a paired link has no popup; its patience panel comes at the popup's time
+        local quiet = remote and AL.plan_wait_quiet()
+        if remote and w > 0 and not quiet then
             if w >= AL.popup.next_at and not AL.popup.shown then
                 AL._show_popup("stuck")
             elseif AL.popup.shown and AL.popup.mode == "stuck" then
@@ -3767,6 +3780,7 @@ do
         elseif AL.popup.mode == "stuck" then
             AL._hide_popup()
         end
+        AL._paint_plan_wait(quiet and w >= AL.STUCK_S)
         AL._paint_thinking()
     end
 
@@ -3831,7 +3845,8 @@ do
         if AL.state == "lost" then
             return colour .. " (Agent): the agent bridge is not answering (" .. AL.clock(w) .. ")"
         end
-        if w >= AL.STUCK_S then
+        -- S413: not on the planning step of a paired link (its patience line says why the wait is long)
+        if w >= AL.STUCK_S and not AL.plan_wait_quiet() then
             return colour .. " (Agent): no " .. (AL._refused() and "accepted " or "") .. "answer for " .. AL.clock(w)
         end
         -- (2026-12-23) what the agent is doing, when the connector said so lately (AL.NARRATION)
@@ -3943,6 +3958,18 @@ do
         if AL.planning_open() and Bot and Bot._resolve then
             pcall(Bot._resolve, "start")
         end
+        -- S413: the patience panel goes with the step (not a pump step later)
+        if AL.plan_wait and not AL.planning_open() then
+            AL._hide_plan_wait()
+        end
+    end
+
+    ---S413: is the planning step up on a link that is paired and answering (state "paired")? Then the wait is the
+    ---agent's planning: no AL.STUCK_S popup, no "no answer for" line; the patience panel instead. A lost link
+    ---("lost") and no pairing keep today's popup and lines.
+    ---@return boolean
+    function AL.plan_wait_quiet()
+        return AL.state == "paired" and AL.paired() and AL.planning_open()
     end
 
     ---The agent seat's colour ("Blue").
@@ -4067,6 +4094,29 @@ do
         set_attr("engineAgentStuck", "active", "false")
     end
 
+    ---S413: the planning step's patience panel (engineAgentPlanWait: AL.PLAN_WAIT_TEXT and the grey "Switch to
+    ---Normal"), shown or hidden; written only when that changes (the pump calls it every second).
+    ---@param show boolean
+    function AL._paint_plan_wait(show)
+        show = show == true
+        if show == (AL.plan_wait == true) then
+            return
+        end
+        if not show then
+            AL._hide_plan_wait()
+            return
+        end
+        AL.plan_wait = true
+        set_attr("engineAgentPlanWaitText", "text", AL.PLAN_WAIT_TEXT)
+        set_attr("engineAgentPlanWait", "active", "true")
+    end
+
+    ---S413: the patience panel down, whatever was cached (a disarm resets the fields first).
+    function AL._hide_plan_wait()
+        AL.plan_wait = false
+        set_attr("engineAgentPlanWait", "active", "false")
+    end
+
     ---Is the agent's line due on the prompt now: Blue's decision pending, or (fix round) a decision-free step Blue
     ---still owes (a placement, a husk, an arbitration) with no other prompt up. Never on Red's turn: S163 (live drive
     ---1, L1), Bot.remote_wait_s is 0 once a decision-free step has passed to Red.
@@ -4171,6 +4221,14 @@ do
             -- fix round M3: the menu as it was when Hard was pressed (any start meanwhile bumps the epoch)
             AL.menu_epoch = State and State._game_epoch or nil
         end
+        -- (S422) the Workshop reads deck links from the deck builder: its permission request goes out now, beside the
+        -- connector's, so the player answers both in one visit (DeckBuild.probe: once, and not when answered)
+        if purpose == "analysis" then
+            local DB = rawget(_G, "DeckBuild")
+            if type(DB) == "table" and type(DB.probe) == "function" then
+                pcall(DB.probe)
+            end
+        end
         AL.typed = ""
         AL.panel_open = true
         AL.help_open = false
@@ -4256,6 +4314,23 @@ do
     ---S410: the card's line online, where it is shown to everyone and the prompt is on the host's screen (the same
     ---text as DecksUI.WAIT_LINE_ONLINE; used when DecksUI is absent).
     AL.WAIT_LINE_ONLINE = "The host: open Permissions (bottom left) and click Allow for This Mod."
+    ---S422 (owner, 2026-12-31: "merge the two"): the Deck Workshop's pairing raises the deck builder's request with
+    ---the connector's, so both are answered in one visit to the Permissions panel (the game wants a click for each).
+    AL.WAIT_LINE_BOTH = "Open Permissions (bottom left) and click Allow for This Mod for both addresses."
+    AL.WAIT_NOTE_BOTH = "Tabletop Simulator asks before a mod first connects to an address. Two are asked here:"
+        .. " the connector on this computer (127.0.0.1), for the pairing code, the game as the agent's seat sees it"
+        .. " and your deck's card list; and malediction.gg (the official deck builder), to read the deck link you"
+        .. " paste."
+
+    ---S422: does the deck builder's request wait beside the Workshop's pairing?
+    ---@return boolean
+    function AL._both_wait()
+        local DB = rawget(_G, "DeckBuild")
+        return AL.purpose == "analysis"
+            and type(DB) == "table"
+            and type(DB.host_pending) == "function"
+            and DB.host_pending(DB.PROBE_HOST) == true
+    end
 
     ---The card's XML (DecksUI's builder), or "" without DecksUI.
     ---@return string
@@ -4292,7 +4367,13 @@ do
         elseif State and State.hot_seat == false then
             line = AL.WAIT_LINE_ONLINE
         end
+        -- (S422) both requests wait: the card says so (hot seat; online the host's line stays)
+        local both = AL._both_wait()
+        if both and not (State and State.hot_seat == false) then
+            line = AL.WAIT_LINE_BOTH
+        end
         set_attr(AL.WAIT_ID .. "Line", "text", line)
+        set_attr(AL.WAIT_ID .. "Note", "text", both and AL.WAIT_NOTE_BOTH or AL.WAIT_NOTE)
         set_attr("engineAgentPanel", "active", "false")
         set_attr(AL.WAIT_ID, "active", "true")
         return true
@@ -4340,8 +4421,11 @@ do
     ---keeps waiting (the toggle reopens the panel; the 90 s popup offers the switch); a /pair in flight is dropped.
     function AL.cancel()
         AL.close_panel()
+        -- S420: a pairing asked from inside the Deck Workshop goes back to the Workshop, not to the menu
+        local A = rawget(_G, "AnalyserUI")
+        local to_workshop = AL.purpose == "analysis" and type(A) == "table" and A._pairing == true
         -- S248: back to the menu the pairing panel was opened from (still the open menu: no game started)
-        if AL._landing_hidden and UI_Engine and UI_Engine.landing_open then
+        if AL._landing_hidden and not to_workshop and UI_Engine and UI_Engine.landing_open then
             set_attr("engineLanding", "active", "true")
         end
         AL._landing_hidden = false
@@ -4353,6 +4437,9 @@ do
             AL._new_gen()() -- (round 7, K-A) the old generation's chains end (their outcomes run)
             AL.state = "unpaired"
             AL.reason = nil
+        end
+        if to_workshop and type(A.pair_cancelled) == "function" then
+            pcall(A.pair_cancelled)
         end
     end
 
@@ -4707,6 +4794,51 @@ do
             return n
         end
         return nil
+    end
+
+    ---S414: the most card names a side of the player's counter edits sent (the connector's own bound is the same).
+    AL.WORKSHOP_EDITS_MAX = 30
+    AL.WORKSHOP_EDIT_KINDS = { built = true, community = true, ranked = true }
+
+    ---S414: the player's edits of the built counter as the request sends them (AnalyserUI._counter_edits): { seeker,
+    ---from_kind ("built" | "community" | "ranked"), from_name, added = { [name] = copies }, removed = { ... } }, each
+    ---name a text of at most 80 characters, copies 1 to 50, at most AL.WORKSHOP_EDITS_MAX names a side (by name);
+    ---other fields dropped. nil when there is nothing to send (no table, a wrong kind, no Seeker, no card on either
+    ---side). The caller's table is not changed.
+    ---@return table|nil
+    function AL._workshop_edits(e)
+        if type(e) ~= "table" or type(e.seeker) ~= "string" or #e.seeker > 20 then
+            return nil
+        end
+        if not AL.WORKSHOP_EDIT_KINDS[e.from_kind] then
+            return nil
+        end
+        local function side(t)
+            local names = {}
+            for k, v in pairs(type(t) == "table" and t or {}) do
+                if type(k) == "string" and k ~= "" and #k <= 80 and ws_count(v) then
+                    names[#names + 1] = k
+                end
+            end
+            table.sort(names)
+            local out = {}
+            for i = 1, math.min(#names, AL.WORKSHOP_EDITS_MAX) do
+                out[names[i]] = ws_count(t[names[i]])
+            end
+            return out, math.min(#names, AL.WORKSHOP_EDITS_MAX)
+        end
+        local added, na = side(e.added)
+        local removed, nr = side(e.removed)
+        if na + nr == 0 then
+            return nil
+        end
+        return {
+            seeker = e.seeker,
+            from_kind = e.from_kind,
+            from_name = ws_str(e.from_name, 80),
+            added = added,
+            removed = removed,
+        }
     end
 
     ---A "done" reply as the Workshop reads it: { analysis = { well, open, comment, swaps = { { out = {name, n},
@@ -5070,6 +5202,8 @@ do
             cards = type(req.cards) == "table" and req.cards or {},
             analysis = ws_analysis(req.analysis),
             candidates = cands,
+            -- (S414) the player's edits of the built counter, for the agent building the next one (nil: none)
+            counter_edits = AL._workshop_edits(req.counter_edits),
         }
         local rid = ws.req_id
         local function send()

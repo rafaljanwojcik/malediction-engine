@@ -405,6 +405,46 @@ local ENGINE_XML = [[
             alignment="MiddleCenter" />
     </Panel>
 
+    <!-- S413 (owner, 2026-12-30): the agent's planning step, past the 90 s
+         a stalled decision waits for its popup. The planning step has no
+         popup: this strip under the prompt bar says why the wait is long,
+         and holds a small grey Switch to Normal at its bottom right, the
+         popup's own handler. Shown and hidden by agent_link.lua
+         AL._paint_plan_wait. Same slot as engineSkills, which only the
+         action menu shows. ASCII only, and no double hyphen here. -->
+    <Panel id="engineAgentPlanWait"
+        height="44"
+        width="680"
+        rectAlignment="UpperRight"
+        offsetXY="0 -202"
+        color="#1a1a2eEE"
+        outline="#6a6a8a"
+        padding="6"
+        active="false">
+        <HorizontalLayout spacing="8" childAlignment="LowerRight" childForceExpandWidth="false"
+            childForceExpandHeight="false">
+            <Text id="engineAgentPlanWaitText"
+                text=""
+                color="#C8C8DD"
+                fontSize="13"
+                fontStyle="Italic"
+                alignment="MiddleLeft"
+                horizontalOverflow="Wrap"
+                flexibleWidth="1"
+                preferredHeight="32" />
+            <Button id="engineAgentPlanSwitchBtn"
+                text="Switch to Normal"
+                onClick="onAgentStuckSwitch"
+                tooltip="The bot (Normal) plays Blue for the rest of the game"
+                tooltipPosition="Below"
+                textColor="#A8A8B0"
+                colors="#3A3A42|#4A4A54|#2E2E34|#3A3A4288"
+                fontSize="12"
+                preferredWidth="118"
+                preferredHeight="24" />
+        </HorizontalLayout>
+    </Panel>
+
     <!-- Unit-specific AP-skill panel: surfaces below the prompt during
          action_choose_action when the activated unit has at least one
          currently-usable AP-skill. Collapsed by default — only the
@@ -1215,7 +1255,7 @@ local ENGINE_XML = [[
             </Panel>
             <Button id="engineLandingAnalyserBtn" onClick="onLandingAnalyser"
                 onMouseEnter="onLandingAnalyserEnter" onMouseExit="onLandingAnalyserExit"
-                tooltip="Build a deck, see it beside a counter deck, and test it (pairs the Claude desktop app first)"
+                tooltip="Build a deck, see it beside a counter deck, and test it (with or without Claude paired)"
                 colors="#FFFFFF00|#F0C85A14|#F0C85A38|#FFFFFF00" />
         </Panel>
     </Panel>
@@ -1313,6 +1353,31 @@ local ENGINE_XML = [[
         tooltip="What the rules engine is, and how to use it"
         rectAlignment="LowerRight" offsetXY="-24 16" width="100" height="36"
         textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" fontStyle="Bold" fontSize="16" />
+    <!-- S420: the Deck Workshop card's question while no agent is paired (UI_Engine.show_workshop_ask): pair with
+         Claude, or continue without. Over the whole menu; a click beside the card closes it. -->
+    <Panel id="engineLandingWorkshopAsk" active="false">
+        <Button id="engineLandingWorkshopAskShade" onClick="onLandingWorkshopAskClose" text=""
+            colors="#0A080AC0|#0A080AC0|#0A080AC0|#0A080AC0" />
+        <Panel width="560" height="250" rectAlignment="MiddleCenter" color="#141012FA" outline="#F0C85A"
+            outlineSize="2 2">
+            <Text text="Deck Workshop" color="#F0C85A" fontStyle="Bold" fontSize="26"
+                rectAlignment="UpperCenter" offsetXY="0 -18" height="36" alignment="MiddleCenter"
+                raycastTarget="false" />
+            <Text id="engineLandingWorkshopAskText"
+    text="Pair with Claude for the AI analysis, a counter deck built against yours, and a test game vs Hard?"
+                color="#E8E0D0" fontSize="17" rectAlignment="UpperCenter" offsetXY="0 -62" width="500" height="58"
+                alignment="MiddleCenter" horizontalOverflow="Wrap" raycastTarget="false" />
+            <Button id="engineLandingWorkshopPairBtn" text="Pair with Claude" onClick="onLandingWorkshopPair"
+                rectAlignment="LowerCenter" offsetXY="-125 58" width="230" height="44" fontSize="18" fontStyle="Bold"
+                textColor="#1A1410" colors="#F0C85A|#FFD97A|#C9A23A|#F0C85A66" />
+            <Button id="engineLandingWorkshopWithoutBtn" text="Continue without" onClick="onLandingWorkshopWithout"
+                rectAlignment="LowerCenter" offsetXY="125 58" width="230" height="44" fontSize="18" fontStyle="Bold"
+                textColor="#E8E0D0" colors="#4A4446|#5E5759|#3A3537|#4A444688" />
+            <Text text="You can pair later from inside the Workshop." color="#A09890" fontSize="14"
+                rectAlignment="LowerCenter" offsetXY="0 18" height="24" alignment="MiddleCenter"
+                raycastTarget="false" />
+        </Panel>
+    </Panel>
 </Panel>
 
 <!-- S99: the Tutorial's tips panel. Upper left, clear of the HUD (upper
@@ -2285,6 +2350,8 @@ end
 ---The landing menu's page: "home" (the three ways to play) or "bots" (the levels).
 ---@param page string
 function UI_Engine.landing_page(page)
+    -- (S420) any page change takes the Deck Workshop question down
+    UI_Engine.show_workshop_ask(false)
     local bots = page == "bots"
     local learn = page == "learn" -- S244
     local home = not (bots or learn)
@@ -2342,6 +2409,40 @@ end
 _G.onLandingAnalyserExit = function()
     UI.setAttribute("engineLandingAnalyserBg", "color", "#141012F2")
     UI.setAttribute("engineLandingAnalyserBg", "outline", "#F0C85A00")
+end
+
+---S420 (owner, 2026-12-30): the Deck Workshop card's question while no agent is paired, shown or taken down.
+---@param on boolean
+function UI_Engine.show_workshop_ask(on)
+    UI_Engine.menu_set_attr("engineLandingWorkshopAsk", "active", on and "true" or "false")
+end
+
+---S420: the question's two buttons (AnalyserUI.pair_from_menu: today's pairing; AnalyserUI.continue_without: the
+---Workshop unpaired), and a click beside its card (closes it).
+_G.onLandingWorkshopPair = function(player)
+    local analyser = rawget(_G, "AnalyserUI")
+    local color = nil
+    pcall(function()
+        color = player and player.color
+    end)
+    if analyser and analyser.pair_from_menu then
+        analyser.pair_from_menu(color)
+    end
+end
+
+_G.onLandingWorkshopWithout = function(player)
+    local analyser = rawget(_G, "AnalyserUI")
+    local color = nil
+    pcall(function()
+        color = player and player.color
+    end)
+    if analyser and analyser.continue_without then
+        analyser.continue_without(color)
+    end
+end
+
+_G.onLandingWorkshopAskClose = function(_player)
+    UI_Engine.show_workshop_ask(false)
 end
 
 _G.onLandingAnalyser = function(player)

@@ -22,6 +22,17 @@ require("lua.analyser_ui")
 
 local D = DecksUI
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local writes
 
 local function record()
@@ -32,6 +43,7 @@ local function record()
 end
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -48,6 +60,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     D.reset()
     A.close(true)
     A.sides = {}

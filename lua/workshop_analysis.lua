@@ -656,6 +656,49 @@ do
         return out
     end
 
+    ---S414: the Deck Workshop's FINDINGS row, read from an analysis (W.analyse's result) without changing it: per
+    ---strength (W.strong_classes) and per opening (W.open_rules), at most two of each, its label ("healing",
+    ---"area-damage cards": W.CLASS_LABEL, W.answer_noun) and its sentence (the very line W.notes makes for it). An
+    ---analysis with no measures (a spec's stub) has none.
+    ---@return table { strong = { { key, label, line } }, open = { { key, label, line } } }
+    function W.findings(a)
+        local out = { strong = {}, open = {} }
+        if type(a) ~= "table" or type(a.measures) ~= "table" then
+            return out
+        end
+        local strong, rules = W.strong_classes(a), W.open_rules(a)
+        local notes = W.notes(a, strong, rules)
+        for k = 1, math.min(2, #strong) do
+            local cl = strong[k].cl
+            out.strong[k] = { key = cl, label = W.CLASS_LABEL[cl] or cl, line = notes.well[k] }
+        end
+        for k = 1, math.min(2, #rules) do
+            local r = rules[k].rule
+            out.open[k] = { key = r.id or rules[k].index, label = W.answer_noun(r.counter), line = notes.open[k] }
+        end
+        return out
+    end
+
+    ---S414: every label a finding can carry, in a fixed order (the Workshop declares one hover text per label: a
+    ---tooltip written at run time never shows): the classes in W.CLASS_ORDER, the counter rules' answers in the rules'
+    ---order, each once.
+    ---@return table { strong = { label... }, open = { label... } }
+    function W.finding_labels()
+        local out = { strong = {}, open = {} }
+        for _, cl in ipairs(W.CLASS_ORDER) do
+            out.strong[#out.strong + 1] = W.CLASS_LABEL[cl] or cl
+        end
+        local seen = {}
+        for _, r in ipairs(W.data().counter_rules or {}) do
+            local label = W.answer_noun(r.counter)
+            if not seen[label] then
+                seen[label] = true
+                out.open[#out.open + 1] = label
+            end
+        end
+        return out
+    end
+
     ---The deck analysis (see the file header). Never errors: an empty, a one-card or an unknown deck reads zeros.
     ---@param seeker_key string|nil a SEEKER_LIST key
     ---@param cards table|nil { [card name] = copies }

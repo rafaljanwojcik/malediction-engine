@@ -2442,7 +2442,12 @@ STYLES = {
         "lessons": False,
         "lookups": False,
         "community": None,
-        "deck": False,
+        # S421 (owner, 2026-12-31): Base on a list that is not the box deck notes that list (the handbook's deck
+        # block, never its advice: "deck_advice" False), so the agent is not told it plays the box deck. The box deck
+        # (kind "official") is not one of these kinds: nothing is noted, as before.
+        "deck": True,
+        "deck_kinds": ("community", "malelab", "ranked"),
+        "deck_advice": False,
         "tuned": None,
         "sheet": True,
         "drop_lookups": False,
@@ -2498,13 +2503,20 @@ STYLE_LABELS = {
 }
 
 
-def style_label(name, counter: bool = False) -> str:
+def style_label(name, counter: bool = False, deck: dict | None = None) -> str:
     """The agent's words for a style (STYLE_LABELS). The Strategist's says whether this connector has notes from
     earlier games: only a process with a sound notes store (AGENT_BRIDGE_NOTES_FILE, notes_view.snapshot) shows any,
     and none ships with the connector. S409: `counter` (the deck is the Deck Workshop's built counter): the label says
     so and points at the COUNTER BRIEF; its deck is never the style's own ("the box deck", "deck and advice": the
-    advice only), and the Strategist keeps its notes words."""
+    advice only), and the Strategist keeps its notes words. S421: `deck` (the list Base notes, resolve_style's
+    "deck"): Base's label names that list and never the box deck; the other styles' labels are unchanged."""
     label = STYLE_LABELS.get(name, str(name or "the default"))
+    if name == "official" and not counter and isinstance(deck, dict) and deck.get("name"):
+        dname = str(deck["name"])[:120]
+        return (
+            label.replace("plays the box deck from the board", "plays from the board")[:-1]
+            + f"; your deck: the list {dname}, in your handbook)"
+        )
     if counter:
         label = (
             label.replace("the box deck; ", "")
@@ -2587,6 +2599,9 @@ def resolve_style(style, seeker=None, deck=None) -> tuple[str, dict, bool]:
                     "cards": dict(e["cards"]),
                     "source": str(e.get("source") or ""),
                 }
+                if row.get("deck_advice") is False:
+                    # S421: Base notes the list alone (no list advice)
+                    sw["deck"]["advice"] = False
     # S409: the Deck Workshop's built counter (any style): its own list and its counter brief, whatever the style notes
     # (fix round: a Seeker this connector knows, never a name merely folded)
     ck = seeker_key(seeker) if isinstance(seeker, str) else None
@@ -2704,32 +2719,80 @@ def counter_source(cnt: dict) -> str:
     return "built in the Deck Workshop"
 
 
+# S411 (fault 1: a use line said "when their Knights stand close together" for Nature's Wrath, whose text is "Choose
+# a terrain piece. Deal 2 damage to all units on that terrain piece."): a builder's note is never shown without the
+# card's own printed text beside it, and the text rules where the two disagree
+COUNTER_TEXT_MAX = 260
+
+
+def counter_card_text(name: str) -> str:
+    """S411: a counter card's printed text for the brief and the hand reminder (card_text_of, the card data's
+    ability_text, one line, at most COUNTER_TEXT_MAX characters), quoted after CARD TEXT. A card with no text of its
+    own (a unit: its skills are its text) reads CARD: its type, cost and skills; "" when the card data has neither."""
+    t = re.sub(r"\s+", " ", card_text_of(name) or "").strip()
+    if not t:
+        try:
+            import workshop as _ws  # noqa: PLC0415
+
+            c = _ws.card_db().get(name) or {}
+        except Exception:  # (the card data cannot be read: the note stands with no card words)
+            c = {}
+        sk = [
+            f"{s.get('name')}" + (f" {s['level']}" if _number(s.get("level")) and s["level"] != 1 else "")
+            for s in c.get("skills") or []
+            if isinstance(s, dict) and s.get("name")
+        ]
+        if not c.get("card_type"):
+            return ""
+        return (
+            f"CARD: {c['card_type']}"
+            + (f", cost {c['echo_cost']}" if _number(c.get("echo_cost")) else "")
+            + (f", skills {', '.join(sk)}" if sk else "")
+            + f" ('rules {name}' for its full text)"
+        )
+    if len(t) > COUNTER_TEXT_MAX:
+        t = t[: COUNTER_TEXT_MAX - 3].rstrip() + "..."
+    return f'CARD TEXT: "{t}"'
+
+
+def counter_note_text(name: str, note: str) -> str:
+    """S411: a card's printed text, then the builder's note on it (the note never stands alone)."""
+    text = counter_card_text(name)
+    head = (text + " | ") if text else ""
+    return f"{head}BUILDER'S NOTE: {note}"
+
+
 def counter_brief_lines(dk: dict) -> list[str]:
     """S409: the COUNTER BRIEF of a seat's deck switch holding a built counter ([] otherwise): what it was built from
-    and against, each added card with the building agent's use line, the cards taken out. Suggestions, never orders."""
+    and against, each added card with the building agent's use line, the cards taken out. Suggestions, never orders.
+    S411: each added card's printed text beside its note; the builder's `why` lines, written to the PLAYER about the
+    player's own deck, are labelled as such (their "you" is the opponent this seat faces)."""
     cnt = dk.get("counter") if isinstance(dk, dict) else None
     if not isinstance(cnt, dict):
         return []
     cards = dk.get("cards") or {}
     uses = cnt.get("uses") or {}
     lines = [
-        f"{COUNTER_HEAD} (suggestions from the agent that built your deck in the Deck Workshop against this player's "
-        "deck; the board decides what you play):",
+        f"{COUNTER_HEAD} (suggestions from the agent that built your deck in the Deck Workshop against the deck your "
+        "opponent, the player, showed there; the board decides what you play):",
     ]
     b = cnt.get("base") or {}
     if b.get("kind") and b.get("name"):
         lines.append(f"- Built from: {COUNTER_BASE_WORDS[b['kind']]} {b['name']}.")
     if cnt.get("why"):
         lines.append(
-            "- What it aims at in this player's deck: "
-            + " ".join(w if w.endswith((".", "!", "?")) else w + "." for w in cnt["why"])
+            '- What the builder told the PLAYER about the player\'s own deck (written to them: there "you" and '
+            '"your" mean your opponent): ' + " ".join(w if w.endswith((".", "!", "?")) else w + "." for w in cnt["why"])
         )
     added = cnt.get("added") or {}
     if added:
-        lines.append("- Added for this match-up, with the builder's note on when and how to use each:")
+        lines.append(
+            "- Added for this match-up, each with its card text and the builder's note on when and how to use it (where "
+            "they disagree, the card text rules):"
+        )
         for c, n in added.items():
             note = uses.get(c) or "no note from the builder"
-            lines.append(f"  - {c} (+{n}, {cards.get(c, n)} in your deck): {note}")
+            lines.append(f"  - {c} (+{n}, {cards.get(c, n)} in your deck): {counter_note_text(c, note)}")
     out = cnt.get("out") or {}
     if out:
         lines.append("- Taken out: " + ", ".join(f"{n}x {c}" for c, n in out.items()) + ".")
@@ -2759,6 +2822,8 @@ def style_handbook_kw(sw: dict) -> dict:
         "community": sw.get("community") or "off",
         **({"tuned": bool(sw["tuned"])} if sw.get("tuned") is not None else {}),
         **({"deck_list": str(dk["name"])} if isinstance(dk, dict) and dk.get("name") else {}),
+        # S421: Base's list without its advice
+        **({"deck_advice": False} if isinstance(dk, dict) and dk.get("name") and dk.get("advice") is False else {}),
         # S407: the list itself (a Male Lab list may come from ranked_decks.json, which a name alone does not reach)
         **(
             {"deck_entry": _deck_entry_kw(dk)}
@@ -3421,7 +3486,10 @@ class Orders:
         """S350 (M39): an ability as a concurrent_trigger_order row names it ("resolve next: Relentless Surge — M3
         [k1]" -> "relentless_surge"), or as an order line names it ("Relentless Surge" -> the same)."""
         lab = re.sub(r"^\s*resolve next:\s*", "", str(label or ""), flags=re.I)
-        k = re.split(r"\s+[\u2014-]\s+", lab)[0].strip().lower()
+        # S411 (fault 4: "Regeneration ? Bloodfrenzy Berserker [M1]", the engine's em dash lost on its way from the
+        # mod, never matched 'trigger order regeneration first'): any one-character separator between the ability and
+        # its unit (a dash, an en or em dash, a lost character's "?" or U+FFFD, "--"), and a bracketed code, end it
+        k = re.split(r"\s+(?:--|[\u2014\u2013\-?\ufffd])\s+|\s+\[", lab)[0].strip().lower()
         return k.replace(" ", "_").replace("'", "").replace("\u2019", "")
 
     @staticmethod
@@ -5494,9 +5562,8 @@ class Core:
             def declined(o) -> bool:
                 # round 18 (review15c S4: the engine's label is "resolve next: Relentless Surge", so the key kept the
                 # prefix and never matched): the prefix and the " — unit [code]" tail go
-                lab = re.sub(r"^\s*resolve next:\s*", "", str(o.get("label") or ""), flags=re.I)
-                k = re.split(r"\s+[—-]\s+", lab)[0].strip().lower()
-                k = k.replace(" ", "_").replace("'", "")
+                # S411 (fault 4): Orders.trigger_key's reading (any one-character separator, a lost one's "?" too)
+                k = Orders.trigger_key(o.get("label"))
                 return self.orders.prompts.get(k) == "never"
 
             live = [o for o in opts if not declined(o)]
@@ -5547,31 +5614,6 @@ class Core:
                 return True
         return False
 
-    # S402: the slack (inches) of the Surge's husk bound for the unit's and the husk's own size (centres are measured)
-    SURGE_HUSK_SLACK = 1.5
-
-    def _surge_husk_bound(self, uid: str, v: dict) -> bool:
-        """S402 (planeval15 000 p1, R2 M3 Cabra Mauler: the Surge was declined for the seat while husk_4 stood 0.2" past
-        its two moves; the 3" Surge would have let it deny E2's claim): an open husk whose centre lies within the Surge's
-        3" plus the unit's moves this activation (SPD each, the AP the unit has: 2 if unknown) plus 1" of claim range and
-        SURGE_HUSK_SLACK, and beyond its moves alone less the slack: the Surge may decide a claim or a denial there, so
-        the default does not decline it (a straight-line bound; the view's `could_with` names only claims)."""
-        u = next(
-            (x for x in v.get("units") or [] if isinstance(x, dict) and str(x.get("id")) == uid),
-            None,
-        ) or (getattr(self, "units_now", None) or {}).get(uid)
-        if not isinstance(u, dict) or not (_number(u.get("x")) and _number(u.get("z")) and _number(u.get("spd"))):
-            return False
-        ap = u.get("ap") if _number(u.get("ap")) else 2
-        walk = u["spd"] * max(1, int(ap))
-        for h in v.get("husks") or []:
-            if not isinstance(h, dict) or h.get("used") or not (_number(h.get("x")) and _number(h.get("z"))):
-                continue
-            dist = ((h["x"] - u["x"]) ** 2 + (h["z"] - u["z"]) ** 2) ** 0.5
-            if walk + 1 - self.SURGE_HUSK_SLACK < dist <= walk + 3 + 1 + self.SURGE_HUSK_SLACK:
-                return True
-        return False
-
     def _surge_default(self, d: dict):
         """S342 (step 12 G0-15, r001p1: Relentless Surge woke the seat 11 times with nothing to do): with no
         'legacy relentless_surge ...' order (Orders answers first), the prompt is declined when its INFO says the 3"
@@ -5591,8 +5633,10 @@ class Core:
             for w in (h.get("could_with") or []) if isinstance(h, dict) else []:
                 if str(w).startswith(uid + " with") and "Relentless Surge" in str(w):
                     return None
-        if self._surge_husk_bound(uid, v):
-            return None
+        # S411 (fault 6): the husk the 3" move alone brings into claim or deny range is the game side's fact now (the
+        # INFO's "brings husk_N into claim range" tail, AB.surge_husks: its route search, never a straight-line band),
+        # which the whole-sentence match above already refuses; the S402 band woke the seat at husks its own moves
+        # reach (2026-12-30 game, R1: M3 2 moves from husk_1)
         if _max_kill((getattr(self, "last", None) or {}).get("xp:" + uid) or "") >= EXPOSURE_STOP_KILL:
             return None
         if self._surge_discard_feeds(d):
@@ -8188,8 +8232,10 @@ class Core:
         before = self.counter_hand or {}
         for name in sorted(now):
             if now[name] > before.get(name, 0):
+                # S411 (fault 1): the card's own text beside the note, never the note alone
                 out.append(
-                    f"{COUNTER_HAND}{name}: {uses[name]} (the counter brief's note: a suggestion, the board decides)"
+                    f"{COUNTER_HAND}{name}: {counter_note_text(name, uses[name])} (the counter brief's note: a "
+                    "suggestion, the board decides; where it disagrees with the card text, the card text rules)"
                 )
         self.counter_hand = now
         return out
@@ -18594,6 +18640,15 @@ class Core:
         dk = self.deck_switch
         brief = counter_brief_lines(dk) if isinstance(dk, dict) and isinstance(dk.get("counter"), dict) else []
         tail = ("\n\n" + "\n".join(brief)) if brief and part in (None, "mine") else ""
+        enemy_why = L["enemy_why"]
+        if brief and L["enemy"] is None:
+            # S411 (fault 2: "is not known (an imported deck's list is hidden)" beside a brief "built against this
+            # player's deck"): the list stays hidden here; the brief's builder read the deck the player showed in the
+            # Deck Workshop, which is not shown to this seat
+            enemy_why = (
+                f"{enemy_why or 'an imported deck'}: not shown to you; your {COUNTER_HEAD} (`plan material mine`, your "
+                "handbook) was written in the Deck Workshop by the agent that read the deck the player showed there"
+            )
         text = gp.material_text(
             own=L["own"],
             own_seeker=L["own_seeker"],
@@ -18602,7 +18657,7 @@ class Core:
             enemy=L["enemy"],
             enemy_seeker=L["enemy_seeker"],
             enemy_legacy=L["enemy_legacy"],
-            enemy_why=L["enemy_why"],
+            enemy_why=enemy_why,
             threats_text=th,
             sheet=None,
             lessons=self.lessons_switch,

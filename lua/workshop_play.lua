@@ -1,23 +1,28 @@
 -- WorkshopPlay: the Deck Workshop's test game (S400, stage D of the Workshop build).
 --
 -- WorkshopPlay.start(level, mine, counter, color) starts a solo game of your Workshop deck (Red) against the counter
--- deck shown (Blue), through the very chain the main menu's Play vs Bot uses for that level, then presets the Decks
--- screen so only READY is left to press:
+-- deck shown (Blue), played by the agent (Hard) or, S420, while no agent is paired, by the scripted Normal bot,
+-- through the very chain the main menu's Play vs Bot uses for that level, then presets the Decks screen and confirms
+-- it (S412: no READY press; the player presses START THE GAME):
 --   1. the checks (nothing has changed yet when one refuses: the Workshop stays open and shows the reason);
 --   2. the Workshop closes (AnalyserUI.close, which also cancels the agent link's request);
---   3. the start: "normal" = the menu's Normal button (setupVsBotHard: EngineMode.set_enabled(true), then
---      Bot.setup_vs_bot(player, "hard"); level key "hard" is the menu's Normal since S156); "hard" = the menu's Hard
---      button on a link already paired this session (setupVsAgent -> AgentLink.reuse_start(color): Bot.setup_vs_bot
---      quiet, the agent's flag on Blue, the hello on the kept token). Both end in Setup.start_standard (the table and
---      the SELECT YOUR SEEKERS panel);
+--   3. the start: "hard" = the menu's Hard button on a link already paired this session (setupVsAgent ->
+--      AgentLink.reuse_start(color): Bot.setup_vs_bot quiet, the agent's flag on Blue, the hello on the kept token),
+--      which ends in Setup.start_standard (the table and the SELECT YOUR SEEKERS panel); S420 (owner, 2026-12-30):
+--      "normal" = the menu's Normal button (Bot.setup_vs_bot, level key "hard", quiet), the unpaired Workshop's;
 --   4. both Seekers are picked (Setup.select_seeker, what the panel's tiles call) and confirmed into the Decks screen
 --      (Setup.open_decks, what NEXT: DECKS calls when the Decks screen is wanted);
 --   5. DecksUI.preset: Red = your deck (a custom deck), Blue = the counter (its Malediction Stats or top-ranked list,
 --      or the built counter as a custom deck), both halves locked with the line "Deck Workshop test game". S409: the
 --      Blue half's Hard style is DecksUI.counter_style's (the one table the Workshop's Play style badge reads too), and
 --      a built counter carries its base list, use lines and why-lines to the connector at READY.
--- READY then runs the normal Decks confirm (DecksUI.confirm -> Setup.confirm_decks), the loading bar and START THE
--- GAME. Fix round: a failure after the Workshop closed is said in chat ("[Workshop] ..."), and the Workshop comes back
+--   6. S412 (owner, 2026-12-30: "I dont think it makes sense to display Deck Screen after Deck Workshop presses play
+--      vs hard button"): DecksUI.confirm_all is run at once, what READY runs (DecksUI.confirm
+--      -> Setup.confirm_decks): the panel shows its loading bar, and when the loading is done DecksUI.show_start
+--      shows START THE GAME (owner, 2026-12-30: "it shouldnt happen automatically, and they should end the same
+--      way"; the Hard style's wait included). A confirm that fails leaves the Decks screen
+--      with its reason on both halves (its own error path; READY retries) and says so in chat.
+-- Fix round: a failure after the Workshop closed is said in chat ("[Workshop] ..."), and the Workshop comes back
 -- when it came before the table was set up (no new game epoch: Setup.start_standard's State.init never ran); a Hard
 -- start goes on to the Seekers only once the agent's game really started (P.agent_game_started). Nothing here changes
 -- how a game from the menu starts or plays: it only calls what the menu's buttons call.
@@ -29,20 +34,28 @@ WorkshopPlay = WorkshopPlay or {}
 do
     local P = WorkshopPlay
 
-    P.LEVELS = { normal = "Normal", hard = "Hard" }
+    ---(S412: Hard only: the Workshop's Normal level went.) S420 (owner, 2026-12-30): "normal" again, the Workshop
+    ---unpaired: the scripted Normal bot (the menu's Normal button, level key "hard": Bot.setup_vs_bot) plays the
+    ---counter list; the rest of the chain is the Hard route's.
+    P.LEVELS = { hard = "Hard", normal = "Normal" }
+    ---S420: the bot level key the menu's Normal button starts (lua/setup_compat.lua setupVsBotHard).
+    P.NORMAL_LEVEL_KEY = "hard"
     ---The plain reasons a start is refused (the Workshop's status line shows them).
     P.TEXT = {
-        level = "Pick Play vs Normal or Play vs Hard (agent).",
+        level = "The Deck Workshop's test game is against your agent or the Normal bot: press the play button.",
+        no_bot_game = "The Normal bot's game did not start.",
         mine = "Load or build your deck first.",
         counter = "There is no counter deck to play against.",
         seeker = "This Seeker cannot be set up on the table.",
         no_game = "The game cannot be started from here in this build.",
-        not_paired = "Pair your agent first: go back to the menu and open the Deck Workshop again to pair it.",
+        not_paired = "Pair your agent first: press Pair with Claude for AI analysis.",
         busy = "Your agent is still attached to another game: go back to the menu and pair it again.",
         no_decks = "The Decks screen did not open: press PLAY AGAIN to go back to the menu.",
         no_agent_game = "Your agent's game did not start.",
+        no_confirm = "the decks could not be set up: the reason is on the Decks screen",
     }
-    ---The last test game started: { level, mine_seeker, counter = { seeker, kind, name, built, style } }. For drivers.
+    ---The last test game started: { level, mine_seeker, counter = { seeker, kind, name, built, style, play } }. For
+    ---drivers.
     P.last = nil
 
     function P._say(msg)
@@ -109,10 +122,12 @@ do
                 and setup.open_decks
                 and type(decks) == "table"
                 and decks.preset
+                and decks.confirm_all
             )
         then
             return P.TEXT.no_game
         end
+        -- (S420) only the agent's game needs the pairing
         if level == "hard" then
             local ok, why = P.agent_ready()
             if not ok then
@@ -124,7 +139,8 @@ do
 
     ---The Decks screen's preset for the two decks (DecksUI.preset's argument). S409: Blue's `style` is the Hard style
     ---for this counter (DecksUI.counter_style; a scripted bot's half never reads it), and a built counter's `counter`
-    ---{ base, uses, why } goes with it.
+    ---{ base, uses, why } goes with it. S419: the counter's `play` (the Workshop's Play style choice, "base" |
+    ---"strategist") is read by DecksUI.counter_style: Base sends "official" whatever the deck.
     function P.preset_of(mine, counter)
         local kind = counter.kind
         if kind ~= "community" and kind ~= "ranked" and kind ~= "custom" then
@@ -203,28 +219,34 @@ do
         return false, why
     end
 
-    ---Step 3: the menu's start for the level. Returns true, or false and why (nothing started).
+    ---Step 3: the menu's Hard start on the kept pairing (S420: "normal", the menu's Normal button: Bot.setup_vs_bot
+    ---with its level key). Returns true, or false and why (nothing started).
     function P._start_game(level, color)
-        if level == "hard" then
-            if not P._link().reuse_start(color) then
-                return false, P.TEXT.busy
-            end
+        if level == "normal" then
+            -- (quiet: its own start line would ask for a Seeker; the Workshop picks both)
+            Bot.setup_vs_bot(P._player(color), P.NORMAL_LEVEL_KEY, true)
             return true
         end
-        -- the menu's Normal button: setupVsBotHard, whose EngineMode route ("engine_on") switches the engine on first
-        local mode = rawget(_G, "EngineMode")
-        if type(mode) == "table" and type(mode.set_enabled) == "function" and mode.enabled ~= true then
-            mode.set_enabled(true)
+        if not P._link().reuse_start(color) then
+            return false, P.TEXT.busy
         end
-        -- (quiet: the menu's line tells the player to pick Seekers, which is done here; our own line follows)
-        Bot.setup_vs_bot(P._player(color), "hard", true)
         return true
     end
 
-    ---Start a test game. `level` "normal" | "hard"; `mine` = AnalyserUI.mine_for_play() ({ seeker, cards, custom,
-    ---kind = "custom" }); `counter` = AnalyserUI.counter_for_play() ({ seeker, kind = "community" | "ranked" |
-    ---"custom", name, cards, built, pick; a built one: base = { kind, name, title, pick }, uses, why }); `color` the
-    ---clicking colour (seated at Red, as the menu's buttons do).
+    ---S420: did the Normal bot's game start (a new game epoch, the bot on Blue, no agent flag)?
+    ---@return boolean
+    function P.bot_game_started(epoch_before)
+        local st = rawget(_G, "State")
+        local bots = type(st) == "table" and type(st.bot_players) == "table" and st.bot_players.player2 == true
+        local remote = type(st) == "table" and type(st.remote_players) == "table" and st.remote_players.player2 == true
+        return P._epoch() ~= epoch_before and bots and not remote
+    end
+
+    ---Start a test game. `level` "hard" (paired) or "normal" (S420: the unpaired Workshop's); `mine` =
+    ---AnalyserUI.mine_for_play() ({ seeker, cards, custom, kind = "custom" }); `counter` =
+    ---AnalyserUI.counter_for_play() ({ seeker, kind = "community" | "ranked" | "custom", name, cards, built, pick; a
+    ---built one: base = { kind, name, title, pick }, uses, why }); `color` the clicking colour (seated at Red, as the
+    ---menu's buttons do).
     ---@return boolean started
     ---@return string|nil why a plain reason when not started
     function P.start(level, mine, counter, color)
@@ -249,6 +271,9 @@ do
             end
             return false, swhy
         end
+        if level == "normal" and not P.bot_game_started(epoch) then
+            return P._failed(P.TEXT.no_bot_game, epoch, color)
+        end
         if level == "hard" and not P.agent_game_started(epoch) then
             -- the link took the start, then refused it (AL._on_paired says why in AgentLink.reason)
             local l = P._link()
@@ -267,8 +292,10 @@ do
         if not opened then
             return P._failed(P.TEXT.no_decks, epoch, color)
         end
-        -- (5) the decks, locked
-        local okc, okp, pwhy = pcall(DecksUI.preset, P.preset_of(mine, counter))
+        -- (5) the decks, locked. (owner, 2026-12-30: "it shouldnt happen automatically, and they should end the same
+        -- way": no `auto` any more, so the loading ends on START THE GAME as on the Decks screen's own route)
+        local preset = P.preset_of(mine, counter)
+        local okc, okp, pwhy = pcall(DecksUI.preset, preset)
         if not okc then
             return P._failed(tostring(okp), epoch, color)
         end
@@ -283,15 +310,26 @@ do
                 kind = counter.kind,
                 name = counter.name,
                 built = counter.built == true,
-                -- (S409) the style Hard is sent (a Normal game: what Hard would be sent; the bot never reads it)
-                style = (DecksUI and DecksUI.counter_style) and DecksUI.counter_style(counter) or nil,
+                -- (S409) the style Hard is sent (S419: by the Play style chosen in the Workshop, counter.play; S420:
+                -- none for the scripted Normal bot)
+                style = (level == "hard" and DecksUI and DecksUI.counter_style) and DecksUI.counter_style(counter)
+                    or nil,
+                play = counter.play,
             },
         }
         P._say(
             "[Workshop] Test game against "
-                .. ((level == "hard") and "your agent (Hard)" or "the Normal bot")
-                .. ": your deck plays Red, the counter deck plays Blue. Press READY on the Decks screen."
+                .. ((level == "normal") and "the Normal bot" or "your agent (Hard)")
+                .. ": your deck plays Red, the counter deck plays Blue. Loading the table..."
         )
+        -- (6) S412: what READY runs, at once: the loading, then START THE GAME for the player to press
+        local okf, confirmed = pcall(DecksUI.confirm_all)
+        if not okf then
+            return P._failed(tostring(confirmed), epoch, color)
+        end
+        if confirmed ~= true then
+            return P._failed(P.TEXT.no_confirm, epoch, color)
+        end
         return true, nil
     end
 end

@@ -113,7 +113,10 @@ describe("S355 B: every icon label fits its box", function()
         for _, cap in ipairs({ "Red", "Blue" }) do
             local tags = label_tags(cap)
             local prev_right = 0
-            for n = 1, DecksUI.ICON_SLOTS do
+            -- AMENDED S419 (owner, 2026-12-30): ICON_SLOTS counts the Hard half's fifth slot, declared hidden where
+            -- that half's narrower five-slot row puts it (spec/s419_deck_style_split_spec.lua A2); the declared deck
+            -- row is the first four
+            for n = 1, #DecksUI.ROLE_ICONS.human do
                 local x = tonumber(attr(tags[n], "offsetXY"):match("^(%-?%d+)"))
                 local w = tonumber(attr(tags[n], "width"))
                 assert.is_true(x >= prev_right, cap .. " " .. n .. " overlaps its neighbour")
@@ -130,7 +133,8 @@ describe("S355 B: every icon label fits its box", function()
     -- AMENDED S407 (owner, 2026-12-29): the styles are Base, Strategist (Male Lab), Strategist (Malediction Stats)
     it("B3. the labels' wording", function()
         assert.are.equal("plays from the board", DecksUI.ICONS.style_official.line2)
-        assert.are.equal("Male Lab pick", DecksUI.ICONS.style_malelab.line2)
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("recommended list", DecksUI.ICONS.style_malelab.line2)
         assert.are.equal("Malediction Stats", DecksUI.ICONS.style_mstats.line2)
     end)
 end)

@@ -23,6 +23,17 @@ require("lua.agent_view")
 require("lua.agent_link")
 
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local writes, order
 
 ---AMENDED S395: the counter column follows WorkshopCounter.pick (lua/workshop_counter.lua, not loaded here); without
@@ -115,6 +126,7 @@ local bot_calls
 local saved_bot
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -143,6 +155,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     A.close(true)
     -- AMENDED S395: A.reset (was A.sides = {}): the builder's list and the counter state are session state too
     A.reset()
@@ -204,6 +217,8 @@ describe("S353 M: the main menu's Deck Analyser card", function()
 
     it("M3. not paired: the card opens the pairing panel with purpose analysis; the analyser waits", function()
         _G.onLandingAnalyser({ color = "Red" })
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         assert.are.equal("analysis", AgentLink.purpose)
         assert.are.equal("unpaired", AgentLink.state)
         assert.are.equal("Red", AgentLink.player_color)
@@ -216,6 +231,8 @@ describe("S353 M: the main menu's Deck Analyser card", function()
 
     it("M4. paired: the analyser opens; no game is started, no seat armed, no hello sent", function()
         _G.onLandingAnalyser({ color = "Red" })
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         _G.onAgentCodeChanged(nil, "123456")
         _G.onAgentPair(nil)
         reply(last("/pair"), 200, TOKEN_REPLY)
@@ -233,6 +250,8 @@ describe("S353 M: the main menu's Deck Analyser card", function()
 
     it("M5. already paired this session: the card skips the panel", function()
         _G.onLandingAnalyser({ color = "Red" })
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         _G.onAgentCodeChanged(nil, "123456")
         _G.onAgentPair(nil)
         reply(last("/pair"), 200, TOKEN_REPLY)
@@ -250,6 +269,8 @@ describe("S353 M: the main menu's Deck Analyser card", function()
 
     it("M6. Cancel on the panel: back to the menu, the link dropped, the analyser not opened", function()
         _G.onLandingAnalyser({ color = "Red" })
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         _G.onAgentCancel(nil)
         assert.are.equal("false", writes["engineAgentPanel.active"])
         assert.are.equal("true", writes["engineLanding.active"])
@@ -273,6 +294,8 @@ describe("S353 M: the main menu's Deck Analyser card", function()
 
     it("M8. a menu start while the analysis panel is open cancels the pairing", function()
         _G.onLandingAnalyser({ color = "Red" })
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         AgentLink.cancel_pending_start()
         assert.are.equal("off", AgentLink.state)
         assert.are.equal("false", writes["engineAgentPanel.active"])
@@ -280,6 +303,8 @@ describe("S353 M: the main menu's Deck Analyser card", function()
 
     it("M9. another game started meanwhile: pairing completes but the analyser does not open", function()
         _G.onLandingAnalyser({ color = "Red" })
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         State._game_epoch = (State._game_epoch or 0) + 1
         _G.onAgentCodeChanged(nil, "123456")
         _G.onAgentPair(nil)
@@ -311,7 +336,9 @@ describe("S353 X: the analyser's XML", function()
             for _ in xml:gmatch('<Panel id="engineAnalyserCard_' .. cap .. '_%d+" active="false"') do
                 n = n + 1
             end
-            assert.are.equal(A.SLOTS, n, cap)
+            -- AMENDED S412 (owner, 2026-12-30: more room between the counter column's rows): the counter's wall has
+            -- its own size, A.slots
+            assert.are.equal(A.slots((cap == "Mine") and "mine" or "counter"), n, cap)
         end
         -- no id clashes with the Decks screen or the rest of the engine document
         local others = DecksUI.get_xml() .. UI_Engine.get_xml()
@@ -525,13 +552,15 @@ describe("S353 S: the analyser screen", function()
         assert.are.same({ "counter_built", "mstats", "counter_mgg" }, A.ICONS.counter)
         assert.is_false(A.click_icon("mine", 2, "Red"))
         -- the counter: Built counter greyed and inert, Malediction Stats picked, Top ranked available
-        assert.are.equal("Built counter\nnot built yet", writes["engineAnalyserIconLabel_Counter_1.text"])
+        -- AMENDED S420 (owner, 2026-12-30): no agent paired here: the Built counter says what it needs, and a press on
+        -- it does nothing (no status line)
+        assert.are.equal("Built counter\nneeds the agent", writes["engineAnalyserIconLabel_Counter_1.text"])
         -- (owner, 2026-12-29: the Strategist's picture, faded, in place of the "C")
         assert.are.equal("#FFFFFF55", writes["engineAnalyserIconImg_Counter_1.color"])
         assert.are.equal(DecksUI.COLOR.gold, writes["engineAnalyserIconRing_Counter_2.color"])
         assert.is_false(_G.onAnalyserIcon_Counter_1({ color = "Red" }) == true)
         assert.is_false(A.click_icon("counter", 1, "Red"))
-        assert.are.equal(A.NO_BUILT, writes["engineAnalyserStatus_Counter.text"])
+        assert.are_not.equal(A.NO_BUILT, writes["engineAnalyserStatus_Counter.text"])
         assert.are.equal("community", A.choice_of("counter").kind)
         assert.is_true(A.click_icon("counter", 3, "Red"))
         assert.are.equal("ranked", A.choice_of("counter").kind)
@@ -629,8 +658,8 @@ describe("S353 S: the analyser screen", function()
         end)
         rawset(_G, "WorkshopPlay", nil)
         record()
-        _G.onAnalyserAction_1({ color = "Red" })
-        assert.are.equal(A.NO_PLAY, writes["engineAnalyserStatus.text"])
+        -- AMENDED S412 (owner, 2026-12-30: "we should allow only vs hard"): Play vs Normal Bot and its handler went
+        assert.is_nil(rawget(_G, "onAnalyserAction_1"))
         _G.onAnalyserAction_2({ color = "Red" })
         assert.are.equal(A.NO_PLAY, writes["engineAnalyserStatus.text"])
         _G.onAnalyserAction_3({ color = "Red" })

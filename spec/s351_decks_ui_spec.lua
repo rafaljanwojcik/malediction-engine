@@ -372,28 +372,37 @@ describe("S351 E: the Hard opponent's half", function()
     -- the style called "Official" is labelled "Base"; the key sent stays "official" (E2..E4)
     -- AMENDED S407 (owner, 2026-12-29): the styles are icons again (Base, Strategist (Male Lab), Strategist
     -- (Malediction Stats); spec/s407_male_lab_spec.lua); the box-deck Strategist left the menu
-    it("E1. three style icons and their labels; the hint; no Ready, no Custom", function()
+    -- AMENDED S419 (owner, 2026-12-30): the Hard half chooses its deck (the three deck icons) and its play style
+    -- (Base, Strategist) apart (spec/s419_deck_style_split_spec.lua); the hint says both
+    it("E1. three deck icons and two style icons with their labels; the hint; no Ready, no Custom", function()
         DecksUI.open({ red = "sigrith", blue = "thundersteps" })
         assert.are.equal("agent", DecksUI.sides.blue.role)
         assert.are.equal("HARD OPPONENT - THUNDERSTEPS", writes["engineDecksName_Blue.text"])
-        assert.are.equal("choose its style - different styles, not harder levels", writes["engineDecksHint_Blue.text"])
-        assert.are.equal("Base\nplays from the board", writes["engineDecksIconLabel_Blue_1.text"])
-        assert.are.equal("Strategist\nMale Lab pick", writes["engineDecksIconLabel_Blue_3.text"])
-        assert.are.equal("Strategist\nMalediction Stats", writes["engineDecksIconLabel_Blue_2.text"])
-        assert.are.equal("true", writes["engineDecksIconRing_Blue_3.active"])
-        assert.are.equal("false", writes["engineDecksIconRing_Blue_4.active"])
+        assert.are.equal(
+            "choose its deck and play style - styles are not harder levels",
+            writes["engineDecksHint_Blue.text"]
+        )
+        assert.are.equal("Official Box Deck\n", writes["engineDecksIconLabel_Blue_1.text"])
+        assert.are.equal("Malediction Stats\ncommunity list", writes["engineDecksIconLabel_Blue_2.text"])
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("Recommended\nsame as Stats list", writes["engineDecksIconLabel_Blue_3.text"])
+        assert.are.equal("Base\nplays from the board", writes["engineDecksIconLabel_Blue_4.text"])
+        assert.are.equal("Strategist\nplans, keeps notes", writes["engineDecksIconLabel_Blue_5.text"])
+        assert.are.equal("true", writes["engineDecksIconRing_Blue_5.active"])
         assert.are.equal("false", writes["engineDecksReady_Blue.active"])
         assert.is_false(DecksUI.choose("blue", "custom"))
     end)
 
+    -- AMENDED S419: the Male Lab pick with the Strategist (Thundersteps' pick is its Stats list, so greyed: Vorendal)
     it("E2. Strategist (Male Lab) plays the Male Lab pick; Ready sends the style before the confirm", function()
-        DecksUI.open({ red = "sigrith", blue = "thundersteps" })
+        DecksUI.open({ red = "sigrith", blue = "vorendal" })
         DecksUI.click_icon("blue", 3, "Red")
+        DecksUI.click_icon("blue", 5, "Red")
         DecksUI.click_ready("red", "Red")
         assert.are.equal(1, #sent)
-        local ml = DeckBuild.lists_for("thundersteps").malelab[1]
+        local ml = DeckBuild.lists_for("vorendal").malelab[1]
         assert.are.same(
-            { style = "malelab", seeker = "thundersteps", deck = { kind = "malelab", name = ml.name } },
+            { style = "malelab", seeker = "vorendal", deck = { kind = "malelab", name = ml.name } },
             sent[1]
         )
         assert.are.equal("malelab", confirmed.blue.kind)
@@ -404,14 +413,17 @@ describe("S351 E: the Hard opponent's half", function()
         DecksUI.click_icon("blue", 2, "Red")
         onConfirmDecks()
         local cv = DeckBuild.lists_for("thundersteps").community[1]
+        -- AMENDED S420 (owner, 2026-12-30): Thundersteps' Stats list is its Male Lab pick: our notes on those cards
+        -- ("malelab"); a Stats list that is not the pick keeps "mstats" (spec/s420_workshop_unpaired_spec.lua C3)
         assert.are.same(
-            { style = "mstats", seeker = "thundersteps", deck = { kind = "community", name = cv.name } },
+            { style = "malelab", seeker = "thundersteps", deck = { kind = "community", name = cv.name } },
             sent[1]
         )
         assert.are.equal("community", confirmed.blue.kind)
         assert.are.same(cv.cards, confirmed.blue.cards)
     end)
 
+    -- (S419: slot 2 is now the Malediction Stats DECK icon, greyed the same way; the assertions stand as they were)
     it("E4. a Seeker with no community list: the style icon is greyed and inert", function()
         DecksUI.open({ red = "thundersteps", blue = "sigrith" })
         -- AMENDED S384: the greyed pill (was the greyed icon's "no list yet" label). AMENDED S407: the greyed icon
@@ -754,7 +766,8 @@ describe("S351 S: the Hard opponent's style before Start (U8, U13)", function()
     local function to_loading_vs_agent()
         State.bot_players = { player2 = true }
         State.remote_players = { player2 = true }
-        DecksUI.open({ red = "sigrith", blue = "thundersteps" })
+        -- (AMENDED S419: Vorendal's Male Lab pick with the Strategist, its default: Thundersteps' pick is greyed)
+        DecksUI.open({ red = "sigrith", blue = "vorendal" })
         DecksUI.click_icon("blue", 3, "Red")
         DecksUI.click_ready("red", "Red")
         State.set_pending_decision({

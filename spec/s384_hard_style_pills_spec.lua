@@ -75,23 +75,29 @@ describe("S384 S: the Hard opponent's play style", function()
         end
     end)
 
-    it("S2. the agent's half: OPPONENT PLAY STYLE over its three style icons, the chosen one's badges", function()
+    -- AMENDED S419 (owner, 2026-12-30): the Hard half chooses its deck and its play style apart: "OPPONENT DECK" over
+    -- its three deck icons, "PLAY STYLE" over Base and Strategist (spec/s419_deck_style_split_spec.lua); the badge
+    -- row shows no Play style group any more
+    it("S2. the agent's half: OPPONENT DECK and PLAY STYLE over its five icons, the chosen deck's badges", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.are.equal("OPPONENT PLAY STYLE", writes["engineDecksRowHead_Blue.text"])
+        assert.are.equal("OPPONENT DECK", writes["engineDecksRowHead_Blue.text"])
+        assert.are.equal("true", writes["engineDecksRowHead2_Blue.active"])
         assert.are.equal("DECK", writes["engineDecksRowHead_Red.text"])
         for n = 1, 3 do
             assert.are.equal("true", writes["engineDecksIconRing_Blue_" .. n .. ".active"])
             assert.are.equal("true", writes["engineDecksIconRing_Red_" .. n .. ".active"])
         end
-        -- AMENDED S407: a half opens on the recommended option (Strategist (Male Lab) for the agent, the third
-        -- style); then Base is picked, and the box deck on the human half
-        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_3.color"])
-        assert.are.equal("true", writes["engineDecksBadge_Blue_style_strategist.active"])
+        assert.are.equal("true", writes["engineDecksIconRing_Blue_5.active"])
+        -- the half opens on the recommended pair (Thundersteps: its Malediction Stats list, the Strategist); then
+        -- Base is picked, and the box deck on the human half
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_2.color"])
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_5.color"])
         assert.is_true(D.click_style("blue", 1, "Red"))
         assert.is_true(D.click_icon("red", 1, "Red"))
-        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_1.color"])
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_4.color"])
         assert.are.equal("true", writes["engineDecksBadges_Blue.active"])
-        assert.are.equal("true", writes["engineDecksBadge_Blue_style_base.active"])
+        assert.are_not.equal("true", writes["engineDecksBadge_Blue_style_base.active"])
+        assert.are.equal("true", writes["engineDecksBadge_Blue_deck_mstats.active"])
         -- (AMENDED S407 round 5: every half shows its chosen icon's badges, a human half too)
         assert.are.equal("true", writes["engineDecksBadge_Red_deck_box.active"])
     end)
@@ -102,9 +108,8 @@ describe("S384 S: the Hard opponent's play style", function()
             assert.is_nil(D.ICONS[key].line2:find("Official", 1, true), key)
         end
         D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.is_true(D.click_style("blue", 3, "Red"))
-        assert.are.equal("true", writes["engineDecksBadge_Blue_style_strategist.active"])
-        assert.is_true(D.click_icon("blue", 1, "Red"))
+        -- (AMENDED S419: the style is its own icon; Base on the Malediction Stats list)
+        assert.is_true(D.click_style("blue", 1, "Red"))
         onConfirmDecks()
         assert.are.equal("official", sent[1].style)
     end)

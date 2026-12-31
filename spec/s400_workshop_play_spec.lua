@@ -1,6 +1,7 @@
 -- S400 (Deck Workshop, stage D and the link wiring): the test game against the counter deck (lua/workshop_play.lua:
 -- the menu's own start for the level, both Seekers picked, the Decks screen preset and locked, READY into the normal
--- confirm), the agent link wired into the Workshop screen (lua/analyser_ui.lua: asked on open and on every change of
+-- confirm; AMENDED S412, owner 2026-12-30: Hard only, and the confirm runs at once, no READY and no START press), the
+-- agent link wired into the Workshop screen (lua/analyser_ui.lua: asked on open and on every change of
 -- the deck in use, debounced, cancelled on close; its answer painted), and three corrections (the counter reasons
 -- speak to the player; a matchup or a "heavy on" line only when it is a reason; the Top ranked icon's glyph).
 -- Real data throughout: the shipped lists (lua/data/deck_lists.lua), the Workshop data, the real WorkshopBuild /
@@ -31,6 +32,17 @@ require("lua.agent_view")
 require("lua.agent_link")
 
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local D = DecksUI
 local P = WorkshopPlay
 local AL = AgentLink
@@ -118,6 +130,8 @@ end
 ---"analysis"), the code, the token; paired, AgentLink opens the Workshop itself.
 local function pair()
     A.start("Red")
+    -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+    _G.onLandingWorkshopPair({ color = "Red" })
     assert.are.equal("analysis", AL.purpose)
     AL.typed = "123456"
     assert.is_true(AL.pair("123456"))
@@ -143,7 +157,9 @@ local function stub_bot()
 end
 
 ---The Hard start's stand-in: AgentLink.reuse_start as s156 drives it (the agent's start: Bot.setup_vs_bot quiet,
----the remote flag on Blue, a game id), and the Decks hook that tells the connector its deck.
+---the remote flag on Blue, a game id), and the Decks hook that tells the connector its deck. (AMENDED S412: the
+---Workshop's own request reads not paired, so the counter column shows a ready-made list, as these tests expect,
+---rather than the grey panel of a Built counter being built: spec/s412_workshop_review_spec covers that.)
 local function stub_agent(paired)
     calls.styles = {}
     stub(_G, "AgentLink", {
@@ -167,7 +183,7 @@ local function stub_agent(paired)
             calls.cancel = (calls.cancel or 0) + 1
         end,
         workshop_paired = function()
-            return paired
+            return false
         end,
         workshop_ask = function() end,
         setup_settled = function()
@@ -177,6 +193,7 @@ local function stub_agent(paired)
 end
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -223,6 +240,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     A.close(true)
     A.reset()
     D.reset()
@@ -244,24 +262,27 @@ end
 
 -- =====================================================================================================================
 describe("S400 T: the test game against the counter deck", function()
+    -- AMENDED S412 (owner, 2026-12-30): Hard only (was: Play vs Normal Bot, the menu's Normal start), and the Decks
+    -- screen's confirm runs at once (was: the choose stage, waiting for READY)
     it(
-        "T1. Play vs Normal: the Workshop goes, the menu's Normal start, both Seekers, the Decks screen preset",
+        "T1. Play vs Hard: the Workshop goes, the agent's start, both Seekers, the Decks screen preset and confirmed",
         function()
             stub_bot()
+            stub_agent(true)
             local counter = workshop_with("thundersteps")
             local mine = A.sides.mine.custom.cards
-            assert.is_true(A.action(1, "Red"))
-            -- the Workshop closed (the link request with it), the menu's Normal: engine on, level key "hard", quiet
+            assert.is_true(A.action(2, "Red"))
+            -- the Workshop closed (the link request with it), the agent's start: level key "hard", quiet
             assert.is_false(A.is_open)
             assert.are.equal("false", writes["engineAnalyserPanel.active"])
-            assert.is_true(calls.engine_on)
+            assert.are.equal(1, calls.reuse)
             assert.are.equal(1, #calls.bot)
             assert.are.equal("hard", calls.bot[1].level)
             assert.is_true(calls.bot[1].quiet)
             assert.are.equal(1, calls.starts)
-            -- both Seekers picked, the Decks screen open
+            -- both Seekers picked, the Decks screen open and confirmed: its loading
             assert.are.same({ red = "thundersteps", blue = counter.seeker }, Setup.get_seeker_selection())
-            assert.are.equal("choose", D.stage)
+            assert.are.equal("loading", D.stage)
             assert.are.equal("false", writes["seekerPanel.active"])
             assert.are.equal("true", writes["engineDecksPanel.active"])
             -- Red: your deck, as a custom deck; Blue: the counter's own list
@@ -272,27 +293,36 @@ describe("S400 T: the test game against the counter deck", function()
             assert.are.equal(counter.name, blue.name)
             assert.are.same(counter.cards, blue.cards)
             assert.are.equal(counter.seeker, blue.seeker)
-            assert.are.equal("bot", D.sides.blue.role)
+            assert.are.equal("agent", D.sides.blue.role)
             -- both locked, with the line; the walls are the two decks
             for _, cap in ipairs({ "Red", "Blue" }) do
                 assert.are.equal(D.PRESET_LINE, writes["engineDecksHint_" .. cap .. ".text"], cap)
             end
             assert.are.equal("Deck Workshop test game", D.PRESET_LINE)
-            assert.are.equal("set in the Deck Workshop", writes["engineDecksStatus_Blue.text"])
-            assert.are.equal("Your deck from the Deck Workshop: press READY", writes["engineDecksStatus_Red.text"])
             assert.are.equal("false", writes["engineDecksCustom_Red.active"])
             assert.are.equal(DeckBuild.total(mine), DeckBuild.total(red.cards))
             assert.are.same(DeckBuild.entries(counter.cards), D.entries_of("blue"))
-            -- nothing ready yet; the chat line says what to press
-            assert.is_false(D.sides.red.ready)
-            assert.are.equal("normal", P.last.level)
+            -- ready for the player (no READY press); the chat line names no button to press
+            assert.is_true(D.sides.red.ready)
+            -- AMENDED 2026-12-30 (owner: "it shouldnt happen automatically"): no automatic start any more
+            -- AMENDED S420 fix round: D.auto_start went (nothing set it); START is never pressed for the player
+            assert.is_nil(D.auto_start)
+            assert.are.equal("hard", P.last.level)
+            assert.is_nil(table.concat(calls.chat, "\n"):find("Press READY", 1, true))
         end
     )
 
-    it("T2. locked: no icon, link or LOAD changes a half; READY runs the normal confirm with the two decks", function()
+    -- AMENDED S412: Play vs Hard (was Normal); the normal confirm runs at once (was: at READY), and when the loading is
+    -- done the game starts with no START press (was: the Start state)
+    it("T2. locked: no icon, link or LOAD changes a half; the normal confirm runs with the two decks", function()
         stub_bot()
+        stub_agent(true)
+        stub(Setup, "commit_start_game", function()
+            calls.commit = (calls.commit or 0) + 1
+            D.close()
+        end)
         local counter = workshop_with("polinore")
-        assert.is_true(A.action(1, "Red"))
+        assert.is_true(A.action(2, "Red"))
         local before = D.choice_of("blue")
         for n = 1, D.ICON_SLOTS do
             assert.is_false(D.click_icon("red", n, nil), n)
@@ -305,19 +335,18 @@ describe("S400 T: the test game against the counter deck", function()
         assert.are.same(before, D.choice_of("blue"))
         -- the locked icons: the deck's own picked, the rest greyed with their own labels
         assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Red_4.color"])
-        local picked = D.PRESET_ICON[counter.kind]
-        for n, key in ipairs(D.ROLE_ICONS.bot) do
-            local want = (key == picked) and D.COLOR.gold or D.COLOR.frame
+        -- (AMENDED S412: the agent half's locked icons are its styles, the one it plays lit)
+        -- AMENDED S419 (owner, 2026-12-30): the agent half's icons are its three decks then its two styles: the
+        -- preset deck's icon lit (none for a top-ranked list, which has no Decks-screen icon) and its style's
+        local bs = D.sides.blue
+        for n, key in ipairs(D.ROLE_ICONS.agent) do
+            local lit = D.PLAY_OF[key] and D.play_picked(bs, key) or D.PRESET_ICON[bs.preset.kind] == key
+            local want = lit and D.COLOR.gold or D.COLOR.frame
             assert.are.equal(want, writes["engineDecksIconRing_Blue_" .. n .. ".color"], key)
-            assert.are.equal(
-                D.ICONS[key].line1 .. "\n" .. D.ICONS[key].line2,
-                writes["engineDecksIconLabel_Blue_" .. n .. ".text"],
-                key
-            )
         end
-        -- READY: the normal confirm (Setup.confirm_decks) unpacks both boxes and builds the two lists
-        assert.is_true(D.click_ready("red", nil))
+        -- the normal confirm (Setup.confirm_decks) unpacked both boxes and builds the two lists; READY is not there
         assert.are.equal("loading", D.stage)
+        assert.is_false(D.click_ready("red", nil))
         assert.are.equal(2, #unpacked)
         local by = {}
         for _, u in ipairs(unpacked) do
@@ -331,23 +360,31 @@ describe("S400 T: the test game against the counter deck", function()
         for _, u in ipairs(unpacked) do
             u.done()
         end
-        assert.are.equal("setup_ready", State.pending_decision and State.pending_decision.type)
+        -- (AMENDED S412: the game started with no START press. AMENDED 2026-12-30, owner: "it shouldnt happen
+        -- automatically, and they should end the same way": START THE GAME shows and the player presses it)
+        assert.are.equal("setup_ready", State.pending_decision.type)
+        assert.are.equal(0, calls.commit or 0)
         assert.are.equal("start", D.stage)
+        assert.is_true(D.click_start(nil))
+        assert.is_nil(State.pending_decision)
+        assert.are.equal(1, calls.commit)
+        assert.is_nil(D.stage)
     end)
 
-    it("T3. the built counter plays as a custom deck on the bot's seat", function()
+    -- AMENDED S412: the agent's seat (was the bot's, Play vs Normal Bot), no READY press
+    it("T3. the built counter plays as a custom deck on the agent's seat", function()
         stub_bot()
+        stub_agent(true)
         workshop_with("sigrith")
         local built = DeckBuild.lists_for("griza").community[1].cards
         assert.is_true(A.set_built_counter({ seeker = "griza", cards = built, based_on = "x", why = { "w" } }, true))
-        assert.is_true(A.action(1, "Red"))
+        assert.is_true(A.action(2, "Red"))
         local blue = D.choice_of("blue")
         assert.are.equal("custom", blue.kind)
         assert.are.equal("Built counter", blue.name)
         assert.are.equal("griza", blue.seeker)
         assert.are.same(built, blue.cards)
         assert.are.equal("griza", Setup.get_seeker_selection().blue)
-        assert.is_true(D.click_ready("red", nil))
         local blue_unpack = nil
         for _, u in ipairs(unpacked) do
             if u.color == "Blue" then
@@ -359,7 +396,7 @@ describe("S400 T: the test game against the counter deck", function()
     end)
 
     it(
-        "T4. Play vs Hard: the agent's start on the kept pairing, the agent half locked, its deck told at READY",
+        "T4. Play vs Hard: the agent's start on the kept pairing, the agent half locked, its deck told at once",
         function()
             stub_bot()
             stub_agent(true)
@@ -369,7 +406,8 @@ describe("S400 T: the test game against the counter deck", function()
             assert.are.equal("Red", calls.reuse_color)
             assert.is_true((calls.cancel or 0) >= 1)
             assert.are.equal("agent", D.sides.blue.role)
-            assert.are.equal("choose", D.stage)
+            -- (AMENDED S412: confirmed at once, no READY press: was "choose")
+            assert.are.equal("loading", D.stage)
             -- the agent half: its style lit and locked; (AMENDED S407 round 5) its badges credit the counter deck;
             -- (AMENDED S409) the style is DecksUI.counter_style's (a top-ranked Male Lab pick plays the Male Lab style)
             local style = D.counter_style(A.counter_for_play())
@@ -379,7 +417,6 @@ describe("S400 T: the test game against the counter deck", function()
                 assert.are.equal("true", writes["engineDecksBadge_Blue_deck_" .. deck_badge .. ".active"])
             end
             assert.is_false(D.click_style("blue", 1, nil))
-            assert.is_true(D.click_ready("red", nil))
             assert.are.equal(1, #calls.styles)
             local told = calls.styles[1]
             -- (AMENDED S407: the style is sent as it is; no D.SENT_STYLE map any more)
@@ -412,9 +449,11 @@ describe("S400 T: the test game against the counter deck", function()
             assert.are.equal(want, c.kind)
             local pick = A.counter_for_play().pick
             assert.is_true(A.action(2, "Red"))
-            assert.is_true(D.click_ready("red", nil))
+            -- (AMENDED S412: told at once, no READY press)
             local told = calls.styles[1]
-            local style = (want == "community") and "mstats" or (pick and "malelab" or "official")
+            -- AMENDED S420 (owner, 2026-12-30): a Stats list that is the Male Lab pick plays "malelab"
+            local style = (want == "community") and (pick and "malelab" or "mstats")
+                or (pick and "malelab" or "official")
             assert.are.equal(style, told.style, want)
             assert.are.same({ kind = want, name = c.name }, told.deck, want)
         end
@@ -428,7 +467,6 @@ describe("S400 T: the test game against the counter deck", function()
         local built = DeckBuild.lists_for("polinore").community[1].cards
         assert.is_true(A.set_built_counter({ seeker = "polinore", cards = built }, true))
         assert.is_true(A.action(2, "Red"))
-        assert.is_true(D.click_ready("red", nil))
         assert.are.equal("strategist", calls.styles[1].style)
         local deck = calls.styles[1].deck
         assert.are.same({ "custom", "Built counter", true }, { deck.kind, deck.name, deck.built })
@@ -439,10 +477,14 @@ describe("S400 T: the test game against the counter deck", function()
         stub_bot()
         stub_agent(false)
         workshop_with("liena")
-        assert.is_false(A.action(2, "Red"))
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the Workshop's button is Play vs Normal Bot
+        -- (spec/s420_workshop_unpaired_spec.lua U6): the Hard start's own refusal is WorkshopPlay's
+        assert.is_false(A.play("hard", "Red"))
+        local ok0, why0 = P.start("hard", A.mine_for_play(), A.counter_for_play(), "Red")
+        assert.is_false(ok0)
+        assert.are.equal(P.TEXT.not_paired, why0)
         assert.is_true(A.is_open)
         assert.are.equal(0, #calls.bot)
-        assert.is_truthy(writes["engineAnalyserStatus.text"]:find(P.TEXT.not_paired, 1, true))
         assert.is_truthy(P.TEXT.not_paired:find("Pair your agent first", 1, true))
         -- paired, but still attached to a game
         stub_agent(true)
@@ -456,10 +498,12 @@ describe("S400 T: the test game against the counter deck", function()
         local ok, why = P.start("easy", mine, counter)
         assert.is_false(ok)
         assert.are.equal(P.TEXT.level, why)
-        ok, why = P.start("normal", nil, counter)
+        -- (AMENDED S412: "normal" is a bad level too now; AMENDED S420: "normal" is the unpaired Workshop's again,
+        -- spec/s420_workshop_unpaired_spec.lua U6)
+        ok, why = P.start("hard", nil, counter)
         assert.is_false(ok)
         assert.are.equal(P.TEXT.mine, why)
-        ok, why = P.start("normal", mine, { seeker = "nobody", cards = { X = 1 } })
+        ok, why = P.start("hard", mine, { seeker = "nobody", cards = { X = 1 } })
         assert.are.equal(P.TEXT.seeker, why)
         assert.is_false(ok)
         assert.are.equal(0, #calls.bot)
@@ -481,14 +525,16 @@ describe("S400 T: the test game against the counter deck", function()
         assert.is_truthy(writes["engineAnalyserStatus.text"]:find(P.TEXT.busy, 1, true))
     end)
 
+    -- AMENDED S412: through Play vs Hard (was Normal): the agent's start calls Bot.setup_vs_bot, which throws
     it("T9. (fix round) a failure before the table is set up: said in chat, and the Workshop comes back", function()
         stub_bot()
+        stub_agent(true)
         Bot.setup_vs_bot = function()
             error("no bot here")
         end
         workshop_with("morrida")
         local v = A.version
-        assert.is_false(A.action(1, "Red"))
+        assert.is_false(A.action(2, "Red"))
         assert.is_true(A.is_open)
         assert.are.equal(v, A.version)
         assert.are.equal(0, calls.starts)
@@ -497,13 +543,15 @@ describe("S400 T: the test game against the counter deck", function()
         assert.is_truthy(said:find("no bot here", 1, true), said)
     end)
 
+    -- AMENDED S412: through Play vs Hard (was Normal)
     it("T10. (fix round) a failure after the table is set up: said in chat; the table stays", function()
         stub_bot()
+        stub_agent(true)
         workshop_with("morrida")
         stub(Setup, "open_decks", function()
             return false
         end)
-        assert.is_false(A.action(1, "Red"))
+        assert.is_false(A.action(2, "Red"))
         assert.are.equal(1, calls.starts)
         assert.is_false(A.is_open, "the table is set up: the Workshop does not come back over it")
         local said = table.concat(calls.chat, "\n")
@@ -593,14 +641,20 @@ describe("S400 L: the agent link in the Workshop screen", function()
         local counter = workshop_with("thundersteps")
         assert.is_false(AL.workshop_paired())
         assert.are.equal(0, count("/workshop"))
-        assert.are.equal(A.NOT_PAIRED, A.agent.state)
-        -- (a long line: in the comment box, never cut)
-        assert.are.equal(A.NOT_PAIRED, writes["engineAnalyserAgentComment.text"])
-        assert.are.equal("", writes["engineAnalyserAgentState.text"])
-        assert.is_truthy(A.NOT_PAIRED:find("need a paired agent", 1, true))
+        -- AMENDED S420 fix round: A.NOT_PAIRED went (it was never shown): no line is kept
+        assert.is_nil(A.agent.state)
+        -- AMENDED S414 (the comment box went): the agent's FINDINGS icon is dimmed, its hover text says what it needs
+        assert.are.equal("unpaired", A.agent_status())
+        assert.are.equal("true", writes["engineAnalyserFindTip_5_unpaired.active"])
+        -- AMENDED S420 (owner, 2026-12-30): pressable; its detail says what it needs
+        assert.is_true(A.select_finding(5, "Red"))
+        assert.are.equal(A.AGENT_UNPAIRED_DETAIL, A._detail_text())
+        assert.is_nil(A.NOT_PAIRED) -- AMENDED S420 fix round
         assert.is_table(counter)
-        assert.is_truthy(writes["engineAnalyserLine_1.text"]:find("cards", 1, true))
-        assert.are.equal("true", writes["engineAnalyserAction_1.interactable"])
+        -- AMENDED S412: the ready lines are no longer shown (the analysis keeps them); Play vs Hard is button 2
+        assert.is_truthy(A.analysis.lines[1]:find("cards", 1, true))
+        assert.is_nil(writes["engineAnalyserLine_1.text"])
+        assert.are.equal("true", writes["engineAnalyserAction_2.interactable"])
     end)
 
     it("L2. paired: open with a deck asks once; the agent's answer is painted and its counter offered", function()
@@ -626,9 +680,10 @@ describe("S400 L: the agent link in the Workshop screen", function()
         reply(open_req("/workshop_result"), 200, done)
         assert.are.equal(errors, AL.stats.errors)
         assert.are.equal(AL.WORKSHOP_TEXT.done, A.agent.state)
-        assert.are.equal("A sturdy list.", writes["engineAnalyserAgentComment.text"])
-        assert.are.equal(AL.WORKSHOP_TEXT.done, writes["engineAnalyserAgentState.text"])
-        assert.are.equal("agent well", writes["engineAnalyserWell_1.text"])
+        -- AMENDED S414: the agent's view is its FINDINGS icon's text, shown at once (nothing else was selected)
+        assert.are.equal(5, A.selected)
+        assert.are.equal("Does well: agent well\nA sturdy list.", writes["engineAnalyserDetail.text"])
+        assert.are.equal("true", writes["engineAnalyserFindTip_5_answered.active"])
         -- the built counter: its Seeker from the candidate it was based on, its source line naming that list
         assert.is_true(A.icon_available("counter", "counter_built"))
         assert.are.equal(cand.seeker, A.built_counter.seeker)
@@ -734,8 +789,9 @@ describe("S400 L: the agent link in the Workshop screen", function()
         A.open("Red")
         assert.are.equal(1, count("/workshop"), "the answer for this deck is held: no new request")
         assert.are.equal(AL.WORKSHOP_TEXT.done, A.agent.state)
-        assert.are.equal(AL.WORKSHOP_TEXT.done, writes["engineAnalyserAgentState.text"])
-        assert.are.equal("A sturdy list.", writes["engineAnalyserAgentComment.text"])
+        -- AMENDED S414: the held answer is the agent's FINDINGS view (the state line and comment box went)
+        assert.are.equal("answered", A.agent_status())
+        assert.are.equal("Does well: agent well\nA sturdy list.", writes["engineAnalyserDetail.text"])
         -- a counter-only answer is held the same way
         A.apply_import(import_of("polinore"), nil, "Red")
         post = open_req("/workshop")
@@ -898,7 +954,8 @@ describe("S400 I: the Top ranked icon's picture (registered 2026-12-29)", functi
             assert.are.equal("engineMenu_badge_mgg", writes["engineAnalyserIconImg_Counter_3.image"])
             D.open({ red = "sigrith", blue = "thundersteps" })
             assert.are.equal("true", writes["engineDecksIconImg_Red_3.active"])
-            assert.are.equal(D.MALELAB_ICON_URL, writes["engineDecksIconImg_Red_3.image"])
+            -- AMENDED S418: the Male Lab pick's picture follows where it started (Sigrith's: a top-ranked list)
+            assert.are.equal("engineMenu_malelab_mgg", writes["engineDecksIconImg_Red_3.image"])
         end
     )
 end)

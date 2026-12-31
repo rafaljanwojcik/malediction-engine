@@ -157,8 +157,24 @@ class TestSurgeDefaultKeepsAHuskInReach(unittest.TestCase):
         return core
 
     def test_a_husk_past_its_moves_but_inside_the_surge_is_not_declined(self):
+        # S411 (fault 6): the game side says it (lua/agent_view.lua AB.surge_husks, the INFO's tail); the connector's
+        # straight-line band is gone (it woke the seat at husks its own moves reach)
         core = self._core({"id": "husk_4", "x": -2, "z": 14})
-        self.assertIsNone(core._surge_default(surge_prompt()))
+        d = surge_prompt()
+        d["info"] = (
+            SURGE_INFO + '; its 3" move brings husk_4 into claim range this round, to claim or to deny, where its own '
+            'moves do not reach: husk_4 (0.7" short of claim range after its own moves)'
+        )
+        self.assertIsNone(core._surge_default(d))
+
+    def test_a_husk_in_the_old_band_its_moves_reach_is_declined(self):
+        # S411 (fault 6, 2026-12-30 game R1: M3 at (-13.7,-10.4), SPD 6, husk_1 at (-5,-1) 12.8" off: its own two
+        # moves reach claim range, so the INFO carries no husk tail and the Surge opens nothing)
+        core = self._core({"id": "husk_1", "x": -5, "z": -1})
+        core.view_now["units"][0].update(x=-13.7, z=-10.4)
+        r = core._surge_default(surge_prompt())
+        self.assertIsNotNone(r)
+        self.assertEqual(r[0], "4")
 
     def test_a_far_husk_is_still_declined(self):
         core = self._core({"id": "husk_4", "x": 20, "z": 20})

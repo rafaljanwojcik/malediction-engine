@@ -26,6 +26,17 @@ require("lua.decks_ui")
 require("lua.analyser_ui")
 
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local C = DecksUI.COLOR
 local writes, order
 
@@ -64,6 +75,7 @@ local function deep_copy(t)
 end
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -78,6 +90,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     A.close(true)
     -- AMENDED S395: A.reset (was A.sides = {}): the builder's list and the counter state are session state too
     A.reset()
@@ -143,7 +156,9 @@ describe("S391 X: your column's XML", function()
         local ring = assert(xml:find('id="engineAnalyserSeekerRing_1"', 1, true))
         assert.is_true(b0 < ring)
         assert.is_truthy(xml:find('id="engineAnalyserBuildCount"', 1, true))
-        local mock = xml:sub(b0, xml:find('id="engineAnalyserCount_Mine"', 1, true))
+        -- AMENDED S412: the builder is declared after the three columns (it draws over the counter column too): it
+        -- runs to the lift panels declared after it
+        local mock = xml:sub(b0, xml:find('id="engineAnalyserLift_', b0, true))
         -- one labelled row per card rank, named and limited by DeckBuild.COPY_LIMIT
         for _, rank in ipairs({ "basic", "elite", "unique" }) do
             local n = DeckBuild.COPY_LIMIT[rank]
@@ -167,12 +182,14 @@ describe("S391 X: your column's XML", function()
                     tag:find('onClick="onAnalyserSeeker_%d+"')
                         or tag:find('onClick="onAnalyserTileClick"', 1, true)
                         or tag:find('onClick="onAnalyserPlus_%d"')
-                        or tag:find('onClick="onAnalyserUseDeck"', 1, true),
+                        or tag:find('onClick="onAnalyserUseDeck"', 1, true)
+                        or tag:find('onClick="onAnalyserBuildCancel"', 1, true),
                     tag
                 )
             end
         end
-        assert.are.equal(#A.SEEKERS + A.BT_SLOTS + 3 + 1, n)
+        -- (AMENDED S412: + the counter builder's Cancel)
+        assert.are.equal(#A.SEEKERS + A.BT_SLOTS + 3 + 1 + 1, n)
     end)
 end)
 
@@ -191,6 +208,9 @@ describe("S391 E: before a deck is loaded", function()
         assert.are.equal("", writes["engineAnalyserCount_Mine.text"])
         for i = 1, A.SLOTS do
             assert.are.equal("false", writes["engineAnalyserCard_Mine_" .. i .. ".active"], i)
+        end
+        -- (AMENDED S412: the counter's wall has its own size)
+        for i = 1, A.slots("counter") do
             assert.are.equal("false", writes["engineAnalyserCard_Counter_" .. i .. ".active"], i)
         end
         -- the analysis: one line, no numbers, no placeholder text
@@ -215,15 +235,16 @@ describe("S391 E: before a deck is loaded", function()
             _G["onAnalyserIcon_Counter_" .. n]({ color = "Red" })
             assert.is_nil(writes["engineAnalyserStatus_Counter.text"], n)
         end
-        -- the buttons: greyed and inert (AMENDED S395: four)
+        -- the buttons: greyed and inert (AMENDED S395: four; AMENDED S412: three, A.ACTION_IDS)
         A.close(true)
         record()
         A.open("Red")
-        for n = 1, #A.ACTIONS do
+        assert.are.equal(3, #A.ACTION_IDS)
+        for _, n in ipairs(A.ACTION_IDS) do
             assert.are.equal("false", writes["engineAnalyserAction_" .. n .. ".interactable"], n)
             assert.are.equal(C.dim, writes["engineAnalyserAction_" .. n .. ".textColor"], n)
         end
-        for n = 1, #A.ACTIONS do
+        for _, n in ipairs(A.ACTION_IDS) do
             record()
             assert.is_false(A.action(n))
             _G["onAnalyserAction_" .. n]({ color = "Red" })
@@ -255,13 +276,14 @@ describe("S391 E: before a deck is loaded", function()
         -- the first load names no switch; a second deck of another Seeker does
         assert.is_nil(writes["engineAnalyserStatus_Mine.text"]:find("switched", 1, true))
         -- AMENDED S395: the two test games and Build another counter are live; Apply changes waits for the agent
-        for _, n in ipairs({ 1, 2, 4 }) do
+        -- (AMENDED S412: one test game, Play vs Hard, button 2)
+        for _, n in ipairs({ 2, 4 }) do
             assert.are.equal("true", writes["engineAnalyserAction_" .. n .. ".interactable"], n)
         end
         assert.are.equal("false", writes["engineAnalyserAction_3.interactable"])
         local saved = rawget(_G, "WorkshopPlay")
         rawset(_G, "WorkshopPlay", nil)
-        assert.are.equal(A.NO_PLAY, A.action(1))
+        assert.are.equal(A.NO_PLAY, A.action(2))
         rawset(_G, "WorkshopPlay", saved)
         assert.is_true(A.apply_import(import_of("thundersteps"), nil, nil))
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("Seeker switched to Thundersteps", 1, true))
