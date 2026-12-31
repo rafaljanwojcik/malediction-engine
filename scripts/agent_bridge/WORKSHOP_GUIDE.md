@@ -68,6 +68,20 @@ Follow DECK_BUILDING.md section 6 steps 4 to 7:
    starts a charge chain"). Write it as a suggestion, never an order: Hard reads these lines as its COUNTER BRIEF
    when it plays the counter in the test game, and a card's line again once when the card comes into its hand. No
    line for a card you did not add; a counter that adds nothing (only removals) needs none.
+   A use line is written for the agent who will PLAY the counter, not for the player: name the opponent in the third
+   person ("their Knights", "when they charge"), never "you" / "your" for the player's side. It must agree with the
+   card's own text and name the card's real condition: its targets, its range, a terrain piece or a husk it needs,
+   its timing (a swift's trigger, a channel in your own activation). Read the card text in the request first: for
+   Nature's Wrath ("Choose a terrain piece. Deal 2 damage to all units on that terrain piece.") write "Cast it when
+   two or more of their units stand on one terrain piece", not "when their units stand close together". Hard sees
+   the card's text beside your line, and the text rules where they disagree. The why-lines (step 6) are the
+   player's: they may say "your".
+
+**The player edited the counter.** When the request has a section THE PLAYER EDITED THE COUNTER SHOWN, the player
+changed your earlier counter (or a ready-made list) by hand: those cards were added and removed by the player, with
+copies. Your new counter replaces that edited one. Keep the player's edits where they fit your plan, drop them where
+they weaken it, and say which in `why` ("Kept your Echo of Sarstan; dropped Tragedy of the Wronged, it slows the
+curve"). A kept card the candidate does not hold is a card you add: it needs its `uses` line like any other.
 
 ## 5. What the connector refuses, and how to fix it
 

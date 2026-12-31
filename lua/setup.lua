@@ -237,6 +237,11 @@ local MENU_ART = {
     -- S407: the Male Lab channel's icon (the owner's channel; the Decks screen's Male Lab pick and the Hard opponent's
     -- Strategist (Male Lab) style), on the owner's Steam Cloud
     malelab = "15148977964871933637/DD23578BFBEEBC9C4E45E6A6F09742ACEBF233CB/",
+    -- S418 (owner, 2026-12-30): a Male Lab pick's list icon by where the pick started (lua/decks_ui.lua
+    -- D.MALELAB_ICON_BY_FROM): the Male Lab icon with the Malediction Stats mark, or the malediction.gg mark, in a
+    -- circle at its lower right; on the owner's Steam Cloud
+    malelab_mgg = "13134433794045244594/A517D700AC9D772EAF30ECACC77CC281CBFCD6EB/",
+    malelab_mstats = "10384523141653192772/BC49D1C3E12A8755660076AE870120DADAB1CD04/",
     -- S407 round 5 (owner, 2026-12-29): the Decks screen's credit badges (lua/decks_ui.lua D.BADGES: "Deck",
     -- "Advice", "Tuned", "Play style"), drawn for the engine; the official box, Malediction Stats, Seekers of the
     -- Malediction, malediction.gg, Male Lab, Base, Strategist and a custom deck
@@ -255,6 +260,11 @@ local MENU_ART = {
 -- that shades from red to blue across the middle (lines across the middle were tried and refused).
 -- A picked card sits on its vortex's centre. Made for the engine; on the owner's Steam Cloud, 2026-12-16.
 local PANEL_ART = "16262354555807058630/A00F03924C56AF2E14CBC3E1D1C0A0E0AE974A91/"
+-- S417 (owner, 2026-12-30): the Deck Workshop's shine (lua/analyser_ui.lua A.SHINE_IMAGE), a white picture whose
+-- alpha is a soft horizontal bump, registered as the custom UI asset "engineShine". Its address: a full address,
+-- or the part after the Steam Cloud's ugc/ as the pictures above. The session owner fills it in once the picture is
+-- uploaded; while it is empty the asset is not registered and nothing shines (the waiting parts stay still and grey).
+Setup.SHINE_URL = "17484242749731778647/76A2C87669675E17C84FB851567BB28F4C377432/"
 local MENU_ART_KEYS = {
     "badge_base",
     "badge_box",
@@ -270,6 +280,8 @@ local MENU_ART_KEYS = {
     "hard",
     "learn",
     "malelab",
+    "malelab_mgg",
+    "malelab_mstats",
     "mstats",
     "normal",
     "ranked",
@@ -2216,6 +2228,11 @@ function Setup.faction_assets()
         out[#out + 1] = { name = "engineMenu_" .. key, url = STEAM_UGC .. MENU_ART[key] }
     end
     out[#out + 1] = { name = "engineSeekerPanelArt", url = STEAM_UGC .. PANEL_ART }
+    -- (S417) the Workshop's shine, once its address is filled in
+    local shine = Setup.SHINE_URL
+    if type(shine) == "string" and shine ~= "" then
+        out[#out + 1] = { name = "engineShine", url = shine:find("://", 1, true) and shine or (STEAM_UGC .. shine) }
+    end
     -- (S387) the matchup pictures that exist, in the portraits' order
     for _, key in ipairs(ART_KEYS) do
         local vs = VS_ART[key]

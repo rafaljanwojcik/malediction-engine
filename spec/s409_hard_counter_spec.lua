@@ -9,7 +9,9 @@
 --   e. built on a top-ranked list: the pick -> malelab; not the pick -> strategist, + the counter
 -- AgentLink posts the counter in /setup's deck; a connector that does not answer `counter: true` is an older one: the
 -- game is told the Base style and { kind, name } as before. The save carries the counter (a reload sends it again).
--- Play vs Normal is unchanged (the bot's half reads no style and no counter).
+-- Play vs Normal Bot is unchanged (the bot's half reads no style and no counter). AMENDED S412 (owner, 2026-12-30): the
+-- Workshop has no Play vs Normal any more, and Play vs Hard confirms the Decks screen itself (no READY press): what was
+-- "told at READY" is told at the press of Play vs Hard.
 require("spec.tts_mock")
 require("lua.config")
 require("lua.cards")
@@ -34,6 +36,17 @@ require("lua.agent_view")
 require("lua.agent_link")
 
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local D = DecksUI
 local P = WorkshopPlay
 local AL = AgentLink
@@ -144,6 +157,7 @@ local function stub_agent()
 end
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -186,6 +200,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     A.close(true)
     A.reset()
     D.reset()
@@ -198,7 +213,19 @@ after_each(function()
 end)
 
 ---The Workshop open with `key`'s deck in use, the counter column moved to `seeker`'s `kind` candidate.
+---AMENDED S420 (owner, 2026-12-30): an agent paired (AgentLink.paired; its Workshop request not asked, so the
+---ready-made lists show): the play style choice and Play vs Hard are the paired Workshop's.
+local function paired_here()
+    stub(AL, "paired", function()
+        return true
+    end)
+    stub(AL, "workshop_paired", function()
+        return false
+    end)
+end
+
 local function workshop_on(key, seeker, kind)
+    paired_here()
     A.open("Red")
     assert.is_true(A.apply_import(import_of(key), nil, "Red"))
     for _ = 1, #(A._cands or {}) + 1 do
@@ -228,19 +255,21 @@ local function build_on(cand, uses)
     return b
 end
 
----Play vs Hard, READY: what the connector was told.
+---Play vs Hard (AMENDED S412: it confirms the Decks screen itself, no READY press): what the connector was told.
 local function play_hard()
     stub_bot()
     stub_agent()
     assert.is_true(A.action(2, "Red"))
-    assert.is_true(D.click_ready("red", nil))
+    assert.are.equal("loading", D.stage)
     assert.are.equal(1, #calls.styles)
     return calls.styles[1]
 end
 
+-- AMENDED S419 (owner, 2026-12-30): the Play style group shows both icons (a choice); the one Hard plays is ringed
 local function badge_style()
     for _, k in ipairs({ "strategist", "base" }) do
-        if writes["engineAnalyserBadge_Counter_style_" .. k .. ".active"] == "true" then
+        local id = "engineAnalyserBadge_Counter_style_" .. k
+        if writes[id .. ".active"] == "true" and writes[id .. ".color"] == D.COLOR.gold then
             return k
         end
     end
@@ -250,7 +279,8 @@ end
 describe("S409 DecksUI.counter_style: the one table", function()
     it("maps the six cases", function()
         assert.are.equal("mstats", D.counter_style({ kind = "community" }))
-        assert.are.equal("mstats", D.counter_style({ kind = "community", pick = true }))
+        -- AMENDED S420 (owner, 2026-12-30): a Stats list that is the Male Lab pick plays "malelab" (was "mstats")
+        assert.are.equal("malelab", D.counter_style({ kind = "community", pick = true }))
         assert.are.equal("malelab", D.counter_style({ kind = "ranked", pick = true }))
         assert.are.equal("official", D.counter_style({ kind = "ranked", pick = false }))
         assert.are.equal("mstats", D.counter_style({ kind = "custom", built = true, base = { kind = "community" } }))
@@ -267,8 +297,10 @@ describe("S409 the five cases, sent at READY and shown on the badge", function()
     it("a. a ready-made Malediction Stats list: mstats with that list", function()
         local c = workshop_on("sigrith", "thundersteps", "community")
         assert.are.equal("strategist", badge_style())
+        -- AMENDED S420 (owner, 2026-12-30): a Stats list that is the Male Lab pick plays "malelab"
+        local want = A.counter_for_play().pick and "malelab" or "mstats"
         local told = play_hard()
-        assert.are.equal("mstats", told.style)
+        assert.are.equal(want, told.style)
         assert.are.same({ kind = "community", name = c.name }, told.deck)
     end)
 
@@ -293,7 +325,10 @@ describe("S409 the five cases, sent at READY and shown on the badge", function()
         assert.are.same({ kind = "ranked", name = c.name }, told.deck)
     end)
 
-    it("d. built on a Malediction Stats list: mstats, the built list, its base, uses and why", function()
+    -- AMENDED S420 (owner, 2026-12-30): built on a Stats list that is its Seeker's Male Lab pick (Griza's), our notes
+    -- on that list: "malelab" (was "mstats")
+    it("d. built on a Malediction Stats list (the pick): malelab, the built list, its base, uses and why", function()
+        paired_here()
         A.open("Red")
         assert.is_true(A.apply_import(import_of("sigrith"), nil, "Red"))
         local cand = cand_of("griza", "community")
@@ -301,9 +336,10 @@ describe("S409 the five cases, sent at READY and shown on the badge", function()
         local b = build_on(cand, { [card] = "Use it when they shoot." })
         assert.are.equal(cand.name, b.based_name)
         assert.are.equal("strategist", badge_style())
-        assert.are.equal("mstats", A.hard_style())
+        assert.is_true(A.built_counter.based_pick)
+        assert.are.equal("malelab", A.hard_style())
         local told = play_hard()
-        assert.are.equal("mstats", told.style)
+        assert.are.equal("malelab", told.style)
         local deck = told.deck
         assert.are.equal("custom", deck.kind)
         assert.are.equal("Built counter", deck.name)
@@ -315,6 +351,7 @@ describe("S409 the five cases, sent at READY and shown on the badge", function()
     end)
 
     it("e. built on a top-ranked list: the pick -> malelab; another -> strategist", function()
+        paired_here() -- AMENDED S420
         A.open("Red")
         assert.is_true(A.apply_import(import_of("thundersteps"), nil, "Red"))
         build_on(cand_of("auric", "ranked"), {})
@@ -328,6 +365,7 @@ describe("S409 the five cases, sent at READY and shown on the badge", function()
             rawset(saved[i].tbl, saved[i].key, saved[i].val)
         end
         saved = {}
+        paired_here() -- AMENDED S420
         stub(Setup, "start_standard", function()
             State._game_epoch = (State._game_epoch or 0) + 1
         end)
@@ -349,22 +387,21 @@ describe("S409 the five cases, sent at READY and shown on the badge", function()
         assert.is_true(told.deck.built)
         -- the Decks screen's agent half: the Strategist's badge, the deck locked
         assert.are.equal("strategist", D.sides.blue.style)
-        assert.are.equal("true", writes["engineDecksBadge_Blue_style_strategist.active"])
+        -- AMENDED S419: the Hard half's style is its own icon (was its Play style badge), lit
+        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_5.color"])
     end)
 
-    it("Play vs Normal with a built counter: the bot half reads no style and no counter", function()
+    -- AMENDED S412 (owner, 2026-12-30: "we should allow only vs hard"): no Normal game from the Workshop (was: Play vs
+    -- Normal with a built counter, the bot half reading no style and no counter)
+    it("no Play vs Normal Bot with a built counter: nothing starts a bot game", function()
         A.open("Red")
         assert.is_true(A.apply_import(import_of("sigrith"), nil, "Red"))
         local cand = cand_of("griza", "community")
         build_on(cand, {})
         stub_bot()
-        assert.is_true(A.action(1, "Red"))
-        local blue = D.choice_of("blue")
-        assert.are.equal("bot", D.sides.blue.role)
-        assert.is_nil(blue.style)
-        assert.is_nil(blue.counter)
-        assert.are.same(cand.cards, blue.cards)
-        assert.are.equal("custom", blue.kind)
+        assert.is_false(A.action(1, "Red"))
+        assert.are.same({}, calls.bot)
+        assert.is_true(A.is_open)
     end)
 end)
 
@@ -381,6 +418,8 @@ describe("S409 AgentLink carries the counter", function()
 
     local function paired_game()
         A.start("Red")
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the card asks first; "Pair with Claude" is today's pairing
+        _G.onLandingWorkshopPair({ color = "Red" })
         AL.typed = "123456"
         assert.is_true(AL.pair("123456"))
         reply(open_req("/pair"), 200, { ok = true, token = "tok_S409_counter_0123456789abcdef", protocol = 2 })
@@ -497,11 +536,12 @@ describe("S409 AgentLink carries the counter", function()
         assert.are.equal(cand.name, data.counter.name)
         assert.is_true(A.set_built_counter(A._built_from(data.counter, { cand }), true))
         local told = play_hard()
-        assert.are.equal("mstats", told.style)
+        -- AMENDED S420 (owner, 2026-12-30): built on Griza's Stats list, its Male Lab pick: "malelab" (was "mstats")
+        assert.are.equal("malelab", told.style)
         -- the real link posts what READY told it
         assert.is_true(AL.send_setup(told.style, told.seeker, told.deck))
         local body = open_req("/setup").body
-        assert.are.equal("mstats", body.style)
+        assert.are.equal("malelab", body.style)
         assert.are.same(cards, body.deck.cards)
         assert.are.same({ kind = "community", name = cand.name }, body.deck.base)
         assert.are.same({ [card] = "Use it when they shoot." }, body.deck.uses)

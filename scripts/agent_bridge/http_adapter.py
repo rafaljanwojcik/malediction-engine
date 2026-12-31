@@ -22,6 +22,8 @@ view(), query(), stop(). The mod feeds it:
     POST /bye           {game_id, reason: "switched" | "over" | "cancel", waited_s, result} -> {ok}
     POST /workshop      {req_id, seeker, cards, analysis, candidates}  (S399, the Deck Workshop; no game_id)
                             -> {ok: true, req_id, agent_listening} | 400 {ok: false, error}
+                        S414: optional counter_edits {seeker, from_kind, from_name, added, removed}: the player's
+                        edits of the built counter, which the agent's `workshop request` text names (workshop.py).
                         workshop.py checks the request; a newer one replaces the older. It ends a held wait of the
                         agent while no game is connected (workshop_news; mcp_server.py says WORKSHOP REQUEST ...).
     POST /workshop_result {req_id}                  -> held up to WORKSHOP_HOLD_S while the request is pending:
@@ -578,7 +580,10 @@ class HttpAdapter(GameAdapter):
             self.workshop_unsaid = None
             listening = self.agent_listening()
             self.cv.notify_all()
-        self.log(f"[agent bridge] Deck Workshop request {req.req_id} ({req.seeker}, {sum(req.cards.values())} cards)")
+        edits = ", the player's counter edits" if req.counter_edits else ""
+        self.log(
+            f"[agent bridge] Deck Workshop request {req.req_id} ({req.seeker}, {sum(req.cards.values())} cards{edits})"
+        )
         return 200, {"ok": True, "req_id": req.req_id, "agent_listening": listening}
 
     def workshop_reply(self, st: dict) -> dict:

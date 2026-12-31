@@ -4376,3 +4376,25 @@ game; the connector no longer needs a restart with other flags to change how the
   handbook from then on, but the planning step does not open (it is decided at Start).
 
 Tests: `scripts/agent_bridge/tests/test_style_setup.py`, `spec/s3_agent_setup_style_spec.lua`.
+
+## The built-counter game's faults (S411, 2026-12-30)
+
+What the agent reads changed in five places (docs/decisions.md "Hard faults from the built-counter game"):
+
+- **COUNTER BRIEF and COUNTER CARD IN HAND.** Each added card reads `<card> (+n, k in your deck): CARD TEXT: "<the
+  card's printed text>" | BUILDER'S NOTE: <use line>` (a unit with no text of its own: `CARD: unit, cost N, skills
+  ...`); the reminder ends "where it disagrees with the card text, the card text rules". The why-lines are introduced
+  as what the builder told the player about the player's own deck. The plan material's hidden-list sentence names
+  the brief when one is there.
+- **Terrain slot options** (`FULL.action_select_spell_slot_card_name`, any option whose value is a terrain piece's
+  guid): `text` = "on this piece: enemy <code> <card> hp N, ...; yours ..." or "on this piece: no unit"
+  (`AB.terrain_occupants_text`, by `Terrain.is_on_terrain`).
+- **Trigger-order rows** read "resolve next: <ability> - <unit's card> [<code>]" (an ASCII dash,
+  `AB.trigger_row_label`); `Orders.trigger_key` reads any one-character separator, "?" included. The em dash was lost
+  between the mod and the connector (the snapshot's trip); other non-ASCII engine text is open to the same loss, and
+  escaping it in the mod's encoders waits for a live check.
+- **Relentless Surge INFO** gains "; its 3" move brings husk_N into claim range this round, to claim or to deny,
+  where its own moves do not reach: husk_N (X" short of claim range after its own moves)" (`AB.surge_husks`); the
+  connector's own straight-line husk band (`Core._surge_husk_bound`, S402) is gone.
+- **A decision the built-in bot took for the seat** is a private line of that seat's next events: "[private
+  <seat>] the built-in bot answered this decision of yours (<type>): <answer>" (`AV.note_bot_answer`).

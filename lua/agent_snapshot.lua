@@ -506,6 +506,13 @@ do
         end
         local r = (
             s:gsub('[%c"\\]', function(c)
+                -- (S411, checked live 2026-12-30) in TTS a character past Latin-1 (the em dash of an engine
+                -- label) matches %c and reads as byte 63: it left as "\\u003f", a "?". Only a true control
+                -- character is escaped; any other goes out as itself (TTS sends it as UTF-8).
+                local b = c:byte()
+                if not ESC[c] and b >= 32 and b ~= 127 then
+                    return c
+                end
                 return ESC[c] or string.format("\\u%04x", c:byte())
             end)
         )

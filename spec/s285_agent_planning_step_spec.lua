@@ -303,7 +303,11 @@ describe("S285 -- the agent's planning step", function()
         assert.are.equal(HEADING .. "\nthe agent bridge is not answering (0:40)", AgentLink.thinking_text("player2"))
         AgentLink.state = "paired"
         wait_s(50)
-        assert.are.equal(HEADING .. "\nno answer for 1:30", AgentLink.thinking_text("player2"))
+        -- AMENDED S413: on the planning step of a paired link the clock runs on under the heading ("no answer for" is
+        -- the stalled-decision line; spec/s413_plan_wait_spec.lua)
+        assert.are.equal(HEADING .. "\nthinking... 1:30", AgentLink.thinking_text("player2")) -- AMENDED S413
+        AgentLink.state = "lost" -- AMENDED S413: a lost link keeps its line
+        assert.are.equal(HEADING .. "\nthe agent bridge is not answering (1:30)", AgentLink.thinking_text("player2"))
     end)
 
     it("P4. plan_done ends the step: placement starts, one chat line, the bar back to one line", function()
@@ -344,8 +348,11 @@ describe("S285 -- the agent's planning step", function()
         assert.are.equal(0, count(said, "Blue (Agent) has its game plan."), "no plan: no plan line")
     end)
 
-    it("P7. 90 s without plan_done: the popup; Keep waiting offers it again 90 s later", function()
+    -- AMENDED S413: the popup no longer comes on the planning step of a paired link (spec/s413_plan_wait_spec.lua);
+    -- with the link lost it comes as before, and Keep waiting re-offers it 90 s later
+    it("P7. 90 s without plan_done, the link lost: the popup; Keep waiting offers it again 90 s later", function()
         planning()
+        AgentLink.state = "lost" -- AMENDED S413
         wait_s(89)
         assert.is_not.equal("true", attrs["engineAgentStuck.active"])
         wait_s(1)
@@ -362,9 +369,10 @@ describe("S285 -- the agent's planning step", function()
     it("P8. Switch to Normal: the built-in bot answers the step and the game starts", function()
         planning()
         wait_s(90)
-        assert.are.equal("true", attrs["engineAgentStuck.active"])
+        -- AMENDED S413: the way out at 90 s is the patience panel's grey button (the same handler), not the popup
+        assert.are.equal("true", attrs["engineAgentPlanWait.active"]) -- AMENDED S413
         _G.onAgentStuckSwitch(nil)
-        assert.are.equal("false", attrs["engineAgentStuck.active"])
+        assert.are.equal("false", attrs["engineAgentPlanWait.active"]) -- AMENDED S413
         tick(3)
         assert.is_false(AgentLink.planning_open())
         assert.is_true(placement_entered(), "the bot did not start the game")
@@ -543,8 +551,10 @@ describe("S285 -- the agent's planning step", function()
         assert.is_false(placement_entered())
     end)
 
+    -- AMENDED S413: the popup comes during the step only with the link lost (spec/s413_plan_wait_spec.lua)
     it("P17. the 90 s popup during the step has its own words; on another decision it reads as before", function()
         planning()
+        AgentLink.state = "lost" -- AMENDED S413
         wait_s(90)
         assert.are.equal(
             "Blue (Agent) is still preparing its setup plan (1:30). Switch Blue to Normal, so the bot finishes the "

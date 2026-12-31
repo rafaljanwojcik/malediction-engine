@@ -23,6 +23,17 @@ require("lua.decks_ui")
 require("lua.analyser_ui")
 
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local W = WorkshopBuild
 local C = DecksUI.COLOR
 local writes
@@ -44,6 +55,22 @@ local function import_of(key, list)
         unknown = {},
         faces = {},
     }
+end
+
+-- AMENDED S416: a change of your deck that ends with the analysed list is no change (the analysis and the counter
+-- stay, s416 S8), and some Seekers' official list holds the same cards as their first Malediction Stats list. A test
+-- that needs another deck of the same Seeker takes this one: the official list with one card of the Seeker's pool it
+-- lacks added (WorkshopBuild.add).
+local function other_list(key)
+    local res = import_of(key, "official")
+    for _, rank in ipairs({ "basic", "elite", "unique" }) do
+        for _, e in ipairs(WorkshopBuild.pool(key, rank)) do
+            if not res.cards[e.name] and WorkshopBuild.add(res.cards, key, e.name) then
+                return res
+            end
+        end
+    end
+    error("no other list for " .. key)
 end
 
 ---A list's title as WorkshopCounter.title_of gives it: a ranked list's own name, a community list's id in words.
@@ -108,6 +135,7 @@ local calls
 local saved = {}
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -168,6 +196,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     A.close(true)
     A.reset()
     for g, v in pairs(saved) do
@@ -232,13 +261,16 @@ describe("S396 X: the XML", function()
         assert.are.equal(A.POOL_SLOTS, count('<Panel id="engineAnalyserPool_%d+" active="false"'))
         assert.are.equal(A.POOL_SLOTS, count('<Button id="engineAnalyserPoolZoom_%d+"'))
         assert.is_truthy(xml:find('<Panel id="engineAnalyserPool" active="false"', 1, true))
-        for n, label in ipairs(A.ACTIONS) do
+        -- AMENDED S412 (owner, 2026-12-30: "we should allow only vs hard"): Play vs Normal Bot (button 1) went; the
+        -- others keep their numbers (A.ACTION_IDS)
+        for _, n in ipairs(A.ACTION_IDS) do
+            local label = A.ACTIONS[n]
             local tag = xml:match('<Button id="engineAnalyserAction_' .. n .. '"[^>]*>')
             assert.is_truthy(tag, n)
             assert.is_truthy(tag:find('text="' .. label .. '"', 1, true), label)
         end
         assert.are.same(
-            { "Play vs Normal", "Play vs Hard (agent)", "Apply changes", "Build another counter" },
+            { [2] = "Play vs Hard Bot (agent)", [3] = "Apply changes", [4] = "Build another counter" },
             A.ACTIONS
         )
         for _, h in ipairs({
@@ -259,7 +291,9 @@ describe("S396 X: the XML", function()
             assert.are.equal("function", type(_G[h]), h)
         end
         -- the agent's parts are their own elements, with their defaults
-        assert.is_truthy(xml:find('id="engineAnalyserAgentComment"[^>]*text="' .. A.NO_AGENT .. '"'))
+        -- AMENDED S414 (owner, 2026-12-30: one FINDINGS section): the agent's comment box went; its view is the
+        -- agent icon's text in the detail area (its hint the default); the suggested changes keep their line
+        assert.is_truthy(xml:find('id="engineAnalyserDetailHint"[^>]*text="' .. A.DETAIL_HINT .. '"'))
         assert.is_truthy(xml:find('id="engineAnalyserSwaps"[^>]*text="' .. A.NO_SWAPS .. '"'))
     end)
 
@@ -276,16 +310,23 @@ describe("S396 X: the XML", function()
         -- the counter's why lines (three of up to 90 characters, six lines at 11 px) fit their box; its wall ends
         -- above its status line, which ends inside the column
         local xml = A.get_xml()
-        local why = xml:match('<Text id="engineAnalyserWhy"[^>]*>')
+        -- AMENDED S414 (owner, 2026-12-30: the counter's rows moved lower): the why lines scroll in a three-line box
+        local why = xml:match('<VerticalScrollView id="engineAnalyserWhyScroll"[^>]*>')
         local h = tonumber(why:match('height="(%d+)"'))
-        assert.is_true(h >= 6 * 14, h)
+        -- AMENDED S414 (owner, 2026-12-30: "move why this counter a bit lower still"): six lines at 13 px a line
+        -- (11 px text measured at 12.7 px a line in a live capture), was 14
+        assert.is_true(h >= 3 * 13, h)
+        assert.is_true(A._why_height({ ("x"):rep(90), ("x"):rep(90), ("x"):rep(90) }) >= 6 * 13)
         local wy = tonumber(why:match('offsetXY="%d+ %-(%d+)"'))
         -- AMENDED (owner, 2026-12-29): "Counter k of n" sits on the badge row now; the why box ends above the count
         -- line
         local of = xml:match('<Text id="engineAnalyserCounterOf"[^>]*>')
         assert.is_true(tonumber(of:match('offsetXY="%d+ %-(%d+)"')) + 36 <= wy)
-        assert.is_true(wy + h <= A.WALL_Y_COUNTER - 20)
-        local wall_end = A.WALL_Y_COUNTER + 4 * (A.CARD_H + A.CARD_GAP) + A.CARD_H
+        assert.is_true(wy + h <= A.WALL_Y_COUNTER - 20) -- (the count line sits between)
+        -- (AMENDED S412: the counter's wall has its own size, A.slots: four rows)
+        -- AMENDED S415: the rows the wall SHOWS (A.shown_slots); A.slots is what it declares, and more scroll
+        local wrows = math.ceil(A.shown_slots("counter") / A.COLS)
+        local wall_end = A.WALL_Y_COUNTER + (wrows - 1) * (A.CARD_H + A.CARD_GAP) + A.CARD_H
         local st = xml:match('<Text id="engineAnalyserStatus_Counter"[^>]*>')
         local sy = tonumber(st:match('offsetXY="%d+ %-(%d+)"'))
         assert.is_true(wall_end <= sy, wall_end)
@@ -459,7 +500,14 @@ describe("S396 B: the builder", function()
         assert.are.equal("true", writes["engineAnalyserCard_Mine_1.active"])
         assert.are.equal("true", writes["engineAnalyserEdit.active"])
         assert.is_truthy(writes["engineAnalyserDeckLine.text"]:find("(built here)", 1, true))
-        assert.are.equal("line one: 30 cards", writes["engineAnalyserLine_1.text"])
+        -- AMENDED S412: the ready lines are not shown any more (only their Strong in / Open to chips; this stub's
+        -- lines have neither)
+        assert.is_nil(writes["engineAnalyserLine_1.text"])
+        -- AMENDED S414: the chips went; FINDINGS reads WorkshopAnalysis.findings, which this stub lacks: no finding
+        -- icon, only the agent's
+        assert.are.equal("false", writes["engineAnalyserFind_1.active"])
+        assert.are.equal("true", writes["engineAnalyserFind_5.active"])
+        assert.are.equal("line one: 30 cards", A.analysis.lines[1])
         assert.are.equal(contract_candidates("griza")[1].seeker, A.sides.counter.seeker)
         assert.is_truthy(writes["engineAnalyserStatus_Mine.text"]:find("Built deck in use: 30 cards", 1, true))
     end)
@@ -559,17 +607,26 @@ describe("S396 N: the analysis column", function()
         A.open("Red")
         A.apply_import(import_of("thundersteps"))
         assert.are.equal(1, calls.analyse)
-        assert.are.equal("line one: 30 cards", writes["engineAnalyserLine_1.text"])
-        assert.are.equal("line two", writes["engineAnalyserLine_2.text"])
-        assert.are.equal("", writes["engineAnalyserLine_3.text"])
-        assert.are.equal("well one for thundersteps", writes["engineAnalyserWell_1.text"])
-        assert.are.equal("well two", writes["engineAnalyserWell_2.text"])
-        assert.are.equal("open one for thundersteps", writes["engineAnalyserOpen_1.text"])
-        assert.are.equal("", writes["engineAnalyserOpen_2.text"])
-        assert.are.equal("WHAT THIS DECK DOES WELL", writes["engineAnalyserWellHead.text"])
-        assert.are.equal(A.NO_AGENT, writes["engineAnalyserAgentComment.text"])
-        assert.are.equal(A.NO_SWAPS, writes["engineAnalyserSwaps.text"])
-        assert.are.equal(A.NO_SWAPS, writes["engineAnalyserApplyWhy.text"])
+        -- AMENDED S412 (owner, 2026-12-30: the stats lines overwhelm): the ready lines are kept for the agent but no
+        -- longer painted; of them only Strong in / Open to show, as chips (this stub has neither: both hidden)
+        assert.are.same({ "line one: 30 cards", "line two" }, A.analysis.lines)
+        assert.is_nil(writes["engineAnalyserLine_1.text"])
+        -- AMENDED S414 (owner, 2026-12-30: "merge these two sections into one, with icons which are clickable"): the
+        -- chips and the notes' text blocks went. FINDINGS reads WorkshopAnalysis.findings (this stub has none: no
+        -- finding icon); nothing is selected, the detail area shows its hint; the notes are still the analysis's
+        assert.are.same({ "well one for thundersteps", "well two" }, A.analysis.notes.well)
+        for k = 1, 4 do
+            assert.are.equal("false", writes["engineAnalyserFind_" .. k .. ".active"], k)
+        end
+        assert.are.equal("true", writes["engineAnalyserFind_5.active"])
+        assert.is_nil(A.selected)
+        assert.are.equal("true", writes["engineAnalyserDetailHint.active"])
+        assert.is_nil(writes["engineAnalyserWell_1.text"])
+        assert.is_nil(writes["engineAnalyserAgentComment.text"])
+        -- AMENDED S420 (owner, 2026-12-30): no agent paired here: the one quiet line says where they come from
+        assert.are.equal(A.SWAPS_NEED_AGENT, writes["engineAnalyserSwaps.text"])
+        -- (the line beside Apply changes went: the suggested changes are right above it)
+        assert.is_nil(writes["engineAnalyserApplyWhy.text"])
         assert.are.equal("false", writes["engineAnalyserAction_3.interactable"])
         for id, v in pairs(writes) do
             assert.is_nil(tostring(v):find("Placeholder", 1, true), id)
@@ -591,16 +648,18 @@ describe("S396 N: the analysis column", function()
         end
         assert.is_false(A.set_agent_analysis({ comment = "stale" }, v - 1))
         A.set_agent_state("The agent is reading your deck")
-        assert.are.equal("The agent is reading your deck", writes["engineAnalyserAgentState.text"])
+        -- AMENDED S414: the state line beside THE AGENT'S VIEW went (the agent's icon says what it is doing)
+        assert.are.equal("The agent is reading your deck", A.agent.state)
         assert.is_true(A.set_agent_analysis({
             well = { "agent well" },
             comment = "A sturdy list.",
             swaps = { { out = { name = out_name, n = 1 }, ["in"] = { in_name, 1 } } },
         }, v))
-        assert.are.equal("A sturdy list.", writes["engineAnalyserAgentComment.text"])
-        assert.are.equal("agent well", writes["engineAnalyserWell_1.text"])
-        assert.are.equal("WHAT THIS DECK DOES WELL (the agent)", writes["engineAnalyserWellHead.text"])
-        assert.are.equal("open one for thundersteps", writes["engineAnalyserOpen_1.text"])
+        -- AMENDED S414: the agent's view is its FINDINGS icon's text (its well lines no longer replace the game's:
+        -- the game's own findings keep their icons)
+        assert.are.equal("answered", A.agent_status())
+        assert.is_true(A.select_finding(5, "Red"))
+        assert.are.equal("Does well: agent well\nA sturdy list.", writes["engineAnalyserDetail.text"])
         local sw = writes["engineAnalyserSwaps.text"]
         assert.is_truthy(sw:find("out 1 " .. out_name .. ", in 1 " .. in_name, 1, true), sw)
         assert.are.equal("true", writes["engineAnalyserAction_3.interactable"])
@@ -612,7 +671,9 @@ describe("S396 N: the analysis column", function()
         assert.are.equal(1, now[in_name])
         assert.is_true((W.check("thundersteps", now)))
         assert.are.equal(v + 1, A.version)
-        assert.are.equal(A.NO_AGENT, writes["engineAnalyserAgentComment.text"])
+        -- AMENDED S414: the agent's view went with the old deck: nothing selected, the hint
+        assert.is_nil(A.selected)
+        assert.are.equal("true", writes["engineAnalyserDetailHint.active"])
         assert.are.equal("false", writes["engineAnalyserAction_3.interactable"])
         assert.is_truthy(writes["engineAnalyserStatus.text"]:find("changes are in your deck", 1, true))
     end)
@@ -688,7 +749,7 @@ describe("S396 K: the counter column", function()
         assert.are.equal("Counter 1 of " .. #cands .. " (best first)", writes["engineAnalyserCounterOf.text"])
         -- a new deck starts at the best candidate again
         A.another_counter("Red")
-        A.apply_import(import_of("liena", "official"))
+        A.apply_import(other_list("liena")) -- AMENDED S416: another list (the same one is no change)
         assert.are.equal(0, A.counter_skip)
     end)
 
@@ -708,7 +769,8 @@ describe("S396 K: the counter column", function()
         assert.are.equal("community", A.choice_of("counter").kind)
         assert.is_false(A.icon_available("counter", "counter_built"))
         assert.is_false(A.click_icon("counter", 1, "Red"))
-        assert.are.equal(A.NO_BUILT, writes["engineAnalyserStatus_Counter.text"])
+        -- AMENDED S420 (owner, 2026-12-30): no agent paired here: the greyed Built counter does nothing
+        assert.are_not.equal(A.NO_BUILT, writes["engineAnalyserStatus_Counter.text"])
         assert.is_true(A.click_icon("counter", 3, "Red"))
         assert.are.equal("ranked", A.choice_of("counter").kind)
         assert.are.equal(DeckBuild.lists_for(seeker).ranked[1].name, A.choice_of("counter").name)
@@ -729,7 +791,7 @@ describe("S396 K: the counter column", function()
         assert.are.equal(C.gold, writes["engineAnalyserIconRing_Counter_1.color"])
         -- AMENDED (owner, 2026-12-29: "fix the counter disappearing issue"): a new deck in use KEEPS the built
         -- counter, still picked, marked as made against the previous list, until the agent's next one replaces it
-        A.apply_import(import_of("sigrith", "official"))
+        A.apply_import(other_list("sigrith")) -- AMENDED S416: another list (the same one is no change)
         assert.is_true(A.built_counter.stale)
         assert.is_true(A.icon_available("counter", "counter_built"))
         c = A.choice_of("counter")
@@ -763,7 +825,7 @@ describe("S396 K: the counter column", function()
         A.apply_import(import_of("sigrith"))
         local cards = DeckBuild.lists_for("griza").community[1].cards
         assert.is_true(A.set_built_counter({ seeker = "griza", cards = cards }))
-        A.apply_import(import_of("sigrith", "official"))
+        A.apply_import(other_list("sigrith")) -- AMENDED S416: another list (the same one is no change)
         assert.is_true(A.built_counter.stale)
         assert.are_not.equal("built", A.choice_of("counter").kind)
         assert.is_true(A.click_icon("counter", 1, "Red"))
@@ -785,14 +847,24 @@ describe("S396 K: the counter column", function()
 end)
 
 describe("S396 P: the test games", function()
-    it("P1. Play vs Normal / vs Hard: WorkshopPlay.start with your deck and the counter", function()
+    -- AMENDED S412 (owner, 2026-12-30: "we should allow only vs hard"): Play vs Hard is the one test game; there is no
+    -- Normal button or handler, and A.play refuses any other level
+    it("P1. Play vs Hard: WorkshopPlay.start with your deck and the counter", function()
+        -- AMENDED S420 (owner, 2026-12-30): Play vs Hard is the PAIRED Workshop's test game (unpaired it is Play vs
+        -- Normal, spec/s420_workshop_unpaired_spec.lua U6): an agent is paired here
+        saved.AgentLink = rawget(_G, "AgentLink")
+        rawset(_G, "AgentLink", {
+            paired = function()
+                return true
+            end,
+        })
         A.open("Red")
         A.apply_import(import_of("polinore"))
-        _G.onAnalyserAction_1({ color = "Red" })
+        assert.is_nil(rawget(_G, "onAnalyserAction_1"))
+        assert.is_false(A.play("normal", "Red"))
         _G.onAnalyserAction_2({ color = "Red" })
-        assert.are.equal(2, #calls.play)
-        assert.are.equal("normal", calls.play[1].level)
-        assert.are.equal("hard", calls.play[2].level)
+        assert.are.equal(1, #calls.play)
+        assert.are.equal("hard", calls.play[1].level)
         local mine = calls.play[1].mine
         assert.are.equal("polinore", mine.seeker)
         assert.are.equal("custom", mine.kind)
@@ -807,9 +879,9 @@ describe("S396 P: the test games", function()
         assert.are.same(cand.cards, counter.cards)
         -- the built counter goes as a custom deck, built = true
         A.set_built_counter({ seeker = "griza", cards = DeckBuild.lists_for("griza").community[1].cards }, true)
-        A.play("normal", "Red")
-        assert.are.equal("custom", calls.play[3].counter.kind)
-        assert.is_true(calls.play[3].counter.built)
+        A.play("hard", "Red")
+        assert.are.equal("custom", calls.play[2].counter.kind)
+        assert.is_true(calls.play[2].counter.built)
     end)
 
     it("P2. greyed with the reason while your deck breaks a rule (an import against the faction rule)", function()
@@ -824,13 +896,12 @@ describe("S396 P: the test games", function()
         res.cards[primal] = 1
         -- (the Decks screen's check does not know the faction rule: the import is taken)
         assert.is_true(A.apply_import(res))
-        for n = 1, 2 do
-            assert.are.equal("false", writes["engineAnalyserAction_" .. n .. ".interactable"], n)
-        end
+        -- (AMENDED S412: one test game, button 2)
+        assert.are.equal("false", writes["engineAnalyserAction_2.interactable"])
         local line = writes["engineAnalyserStatus.text"]
         assert.is_truthy(line:find("Your deck breaks a deck rule", 1, true), line)
         assert.is_truthy(line:find(primal, 1, true), line)
-        assert.is_false(A.play("normal", "Red"))
+        assert.is_false(A.play("hard", "Red"))
         assert.are.same({}, calls.play)
         -- Edit this deck, take the card out, use it: playable
         A.edit_deck("Red")
@@ -840,14 +911,14 @@ describe("S396 P: the test games", function()
             end
         end
         assert.is_true(A.use_build("Red"))
-        assert.are.equal("true", writes["engineAnalyserAction_1.interactable"])
+        assert.are.equal("true", writes["engineAnalyserAction_2.interactable"])
     end)
 
     it("P3. without WorkshopPlay: the game is not built yet, said on the status line", function()
         rawset(_G, "WorkshopPlay", nil)
         A.open("Red")
         A.apply_import(import_of("polinore"))
-        assert.are.equal(A.NO_PLAY, A.action(1, "Red"))
+        assert.are.equal(A.NO_PLAY, A.action(2, "Red"))
         assert.are.equal(A.NO_PLAY, writes["engineAnalyserStatus.text"])
         -- a start that refuses says why
         rawset(_G, "WorkshopPlay", {
@@ -975,6 +1046,9 @@ describe("S396 F: the review's fix round", function()
         assert.are.equal("Counter " .. at .. " of " .. n .. " (best first)", writes["engineAnalyserCounterOf.text"])
         -- without WorkshopCounter.why_of: no lines rather than the candidate's
         WorkshopCounter.why_of = nil
+        -- AMENDED S416: a fresh Workshop (the same list imported again is no change: the counter shown would stay)
+        A.close(true)
+        A.reset()
         to_thundersteps_community()
         assert.is_true(A.click_icon("counter", 3, "Red"))
         assert.are.equal("", writes["engineAnalyserWhy.text"])

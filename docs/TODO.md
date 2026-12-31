@@ -95,6 +95,17 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
 4. **Release.** A short video that documents every improvement since the last update; a report for the people
    behind Malediction Stats with an overview of everything explored with their material; then the Workshop update.
    The Workshop update waits until the deck analyser (item 3) is fully built (owner, 2026-12-27).
+   - **Before the release: win rates for every option** (owner, 2026-12-31). Run AI vs AI test games for every
+     deck option and every play style option of every Seeker, to get the release win rate of each. Then mark the
+     option with the highest win rate with our icon and say so on the screens. Until then the screens only say
+     "Recommended". The run's design and game count are agreed with the owner before it starts.
+     Disk space is part of that design (owner, 2026-12-31): the PC's drive had 14 GB free on 2026-12-31, and the
+     two earlier runs take 815 MB as whole working copies. A run's folder keeps the game data and the commit id
+     it was played from, not a copy of the code; size the run against the free space before it starts.
+     After the run lands: measure what it takes on disk. Then decide with the owner on a backup of all game
+     data (this run and the earlier ones, about 3.7 GB, mostly per-step files and agent transcripts) in one
+     compact database format on the owner's Google Drive, and removal of the local copies after the backup is
+     checked.
 5. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
    statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
    the Malediction statistics website. The report can follow the format their site already uses, with our mod's

@@ -70,7 +70,10 @@ describe("S386 X: the XML", function()
         function()
             local cases = {
                 { D.get_xml(), "engineDecks", "engineDecksCard_Blue_" .. D.SLOTS },
-                { A.get_xml(), "engineAnalyser", "engineAnalyserCard_Counter_" .. A.SLOTS },
+                -- AMENDED S412: the counter's wall has its own size (A.slots); the builder, declared after the
+                -- columns since S412, is before the lift too
+                { A.get_xml(), "engineAnalyser", "engineAnalyserCard_Counter_" .. A.slots("counter") },
+                { A.get_xml(), "engineAnalyser", "engineAnalyserTile_" .. A.BT_SLOTS },
             }
             for _, c in ipairs(cases) do
                 local xml, p = c[1], c[2]

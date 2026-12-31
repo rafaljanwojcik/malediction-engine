@@ -3,7 +3,8 @@ agent's answer is checked here before the mod sees it, and the operating guide i
 
 What a caller (the HTTP route and the MCP tool, a later stage) does, and when:
 
-    POST /workshop {req_id, seeker, cards, analysis, candidates}  -> new_request(body, now)   (ValueError: refuse it)
+    POST /workshop {req_id, seeker, cards, analysis, candidates[, counter_edits]}
+                                                                  -> new_request(body, now)   (ValueError: refuse it)
     the agent asks for the request                                -> request_text(current())
     the agent asks for the guide                                  -> guide_text()
     the agent asks for another Seeker's card pool                 -> pool_text(seeker)
@@ -79,6 +80,10 @@ SOURCE_MAX = 300
 CAND_WHY_MAX = 6  # a candidate's why-lines
 CAND_WHY_LEN = 200
 ANALYSIS_JSON_MAX = 8000  # the mod's analysis, as compact JSON
+# S414: the player's edits of the built counter (counter_edits): at most this many card names a side; what they were
+# made on: the agent's earlier counter ("built") or a ready-made list
+EDIT_NAMES_MAX = 30
+EDIT_KINDS = ("built", "community", "ranked")
 
 # The mod-safe character set for every text the mod will paint (TTS XmlUI rich text): printable ASCII except the
 # characters TTS reads as markup or that the mod's font has no use for: < > (rich-text tags), [ ] (TTS colour and
@@ -300,10 +305,24 @@ class Request:
     """One Workshop request, validated: req_id (str), seeker (key), cards ({db name: copies}), analysis (dict),
     candidates ([{seeker, kind, name, title, source, cards, why}]), created (caller's time), attempts, refusals
     (reason lists), status ("pending" | "done" | "refused"), answer (the mod's reply when done), answered; vm (the
-    mod's Lua VM token, or None) and body_key."""
+    mod's Lua VM token, or None) and body_key. S414: counter_edits (the player's edits of the built counter, see
+    _edits_field) or None."""
 
-    def __init__(self, req_id, seeker, cards, unknown, analysis, candidates, created, vm=None, body_key=None):
+    def __init__(
+        self,
+        req_id,
+        seeker,
+        cards,
+        unknown,
+        analysis,
+        candidates,
+        created,
+        vm=None,
+        body_key=None,
+        counter_edits=None,
+    ):
         self.req_id = req_id
+        self.counter_edits = counter_edits
         self.vm = vm  # the mod's Lua VM token when sent: the request is keyed by (vm, req_id)
         self.body_key = body_key  # the body as canonical JSON (a re-post of the same body is the same request)
         self.seeker = seeker
@@ -352,6 +371,59 @@ def _body_cards(cards, what: str) -> tuple[dict, list]:
     if total > CARDS_TOTAL_MAX:
         raise ValueError(f"{what} holds {total} cards; at most {CARDS_TOTAL_MAX}")
     return dict(sorted(out.items())), sorted(unknown)
+
+
+def _edit_cards(cards, what: str) -> tuple[dict, list]:
+    """S414: ({name: copies}, unknown names) of one side of the player's counter edits: as _body_cards (names resolved
+    where the card data knows them, an unknown one kept as given and reported, counts checked), but it may be empty
+    (an empty Lua table arrives as []) and holds at most EDIT_NAMES_MAX names."""
+    if cards is None or cards == [] or cards == {}:
+        return {}, []
+    if not isinstance(cards, dict):
+        raise ValueError(f"{what} must be an object of card name to copies")
+    if len(cards) > EDIT_NAMES_MAX:
+        raise ValueError(f"{what} names {len(cards)} different cards; at most {EDIT_NAMES_MAX}")
+    out: dict = {}
+    unknown = []
+    for raw, n in cards.items():
+        if not isinstance(raw, str) or not raw.strip() or len(raw) > NAME_MAX:
+            raise ValueError(f"{what}: a card name must be a text of 1 to {NAME_MAX} characters")
+        if not _count_ok(n) or n > COPIES_MAX:
+            raise ValueError(f"{what}: {raw} copies must be a whole number from 1 to {COPIES_MAX}, not {n!r}")
+        name = resolve_name(raw)
+        if name is None:
+            name = raw.strip()
+            unknown.append(name)
+        out[name] = out.get(name, 0) + n
+    return dict(sorted(out.items())), sorted(unknown)
+
+
+def _edits_field(v) -> dict | None:
+    """S414: the player's edits of the built counter as the request carries them, or None (none sent, or nothing on
+    either side): {seeker (key), from_kind ("built": the agent's earlier counter | "community" | "ranked": a ready-made
+    list), from_name (that list's title, may be ""), added {name: copies}, removed {name: copies}, unknown [names]}.
+    ValueError for a body the mod would never send."""
+    if v is None or v == [] or v == {}:
+        return None
+    if not isinstance(v, dict):
+        raise ValueError("counter_edits must be an object")
+    seeker = _seeker_field(v.get("seeker"), "counter_edits seeker")
+    kind = v.get("from_kind")
+    if kind not in EDIT_KINDS:
+        raise ValueError(f"counter_edits from_kind must be one of {', '.join(EDIT_KINDS)}, not {kind!r}")
+    name = _text_field(v.get("from_name"), "counter_edits from_name", NAME_MAX, required=False)
+    added, ua = _edit_cards(v.get("added"), "counter_edits added")
+    removed, ur = _edit_cards(v.get("removed"), "counter_edits removed")
+    if not added and not removed:
+        return None
+    return {
+        "seeker": seeker,
+        "from_kind": kind,
+        "from_name": name,
+        "added": added,
+        "removed": removed,
+        "unknown": sorted(set(ua) | set(ur)),
+    }
 
 
 def _seeker_field(v, what: str) -> str:
@@ -427,7 +499,8 @@ def parse_request(body, now=None) -> Request:
                 "why": why,
             }
         )
-    return Request(rid, seeker, cards, unknown, analysis, cands, now, vm=vm, body_key=body_key)
+    edits = _edits_field(body.get("counter_edits"))
+    return Request(rid, seeker, cards, unknown, analysis, cands, now, vm=vm, body_key=body_key, counter_edits=edits)
 
 
 # ------------------------------------------------------------------------------------------------------- the store
@@ -761,6 +834,32 @@ def _rules_lines(req: Request) -> list[str]:
     return out
 
 
+def _edits_lines(req: Request) -> list[str]:
+    """S414: the player's edits of the counter the Workshop showed, for the agent building the next one (it decides
+    whether to keep them); [] when the request carries none."""
+    e = req.counter_edits
+    if not e:
+        return []
+    if e["from_kind"] == "built":
+        base = "your earlier counter" + (f' (built from "{e["from_name"]}")' if e["from_name"] else "")
+    else:
+        kind = "Malediction Stats" if e["from_kind"] == "community" else "top-ranked"
+        base = f"the {kind} list" + (f' "{e["from_name"]}"' if e["from_name"] else "")
+    out = [
+        "",
+        f"THE PLAYER EDITED THE COUNTER SHOWN ({seeker_label(e['seeker'])}, edited from {base}):",
+        "  Added by the player: " + (_compact(e["added"]) if e["added"] else "nothing"),
+        "  Removed by the player: " + (_compact(e["removed"]) if e["removed"] else "nothing"),
+    ]
+    if e["unknown"]:
+        out.append("  Not in the card data: " + ", ".join(e["unknown"]))
+    out.append(
+        "  If you adapt a counter: keep these edits where they fit your plan, drop them where they weaken it, and say"
+        " which in `why` (guide section 4)."
+    )
+    return out
+
+
 ANSWER_FORMAT = """ANSWER FORMAT (one JSON object; the guide has a worked example; `workshop answer <json>`):
 {"req": "<this request's id>",
  "analysis": {"well": ["<= 2 lines, each <= 90 characters"], "open": ["<= 2 lines"], "comment": "<= 240 characters",
@@ -771,7 +870,9 @@ ANSWER_FORMAT = """ANSWER FORMAT (one JSON object; the guide has a worked exampl
              candidate's list), "why": ["<= 3 lines, each <= 90 characters"],
              "uses": {"<card>": "<= 140 characters"}  (one line for EVERY card the counter adds, i.e. holds more
              copies of than the candidate's list, and for no other card: when and how to use it against this
-             player's deck, written as a suggestion; Hard reads these lines in the test game)}}
+             player's deck, written as a suggestion for the agent who PLAYS the counter (Hard reads these lines in
+             the test game, beside the card's text): the opponent in the third person ("their"), consistent with the
+             card's text and naming its real condition (targets, range, terrain, timing))}}
 Either part may be left out. Text: plain ASCII letters, digits, spaces and . , ; : ! ? ' " - ( ) / + % & = # *"""
 
 
@@ -787,6 +888,8 @@ def _sections(req: Request, pool: bool, texts: bool) -> list[str]:
         f"   slots aimed at the open points, at most {MAX_CHANGED} copies changed, {COUNTER_MIN} to {COUNTER_MAX} cards;",
         "   for each card you add, one `uses` line on when and how to use it against this deck (Hard reads them when",
         "   it plays the counter in the test game, and is reminded of a card's line when the card comes into its hand).",
+        '   Write each `uses` line for that agent: the opponent as "they" / "their", consistent with the card\'s text',
+        "   below, naming its real condition (its targets, range, terrain piece or husk, timing).",
         "4. Use exact card names. Never invent a card or a rule. Answer in the format at the end.",
         "",
         f"THE PLAYER'S DECK: {lab}, Legacy {lg or '?'}; {sum(req.cards.values())} cards, sorted by name, whole texts:",
@@ -840,6 +943,7 @@ def _sections(req: Request, pool: bool, texts: bool) -> list[str]:
         if notes:
             out.append(f"  Community notes for {req.seeker} against {c['seeker']}:")
             out += ["    " + n for n in notes]
+    out += _edits_lines(req)
     rules = _rules_lines(req)
     out += [
         "",

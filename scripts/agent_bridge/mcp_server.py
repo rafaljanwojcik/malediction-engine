@@ -609,7 +609,12 @@ class Server:
         st = self.session.style or {}
         # S409: on the Deck Workshop's built counter the label says so (and where its COUNTER BRIEF is)
         dk = (st.get("switches") or {}).get("deck")
-        label = style_label(st.get("name"), counter=isinstance(dk, dict) and isinstance(dk.get("counter"), dict))
+        label = style_label(
+            st.get("name"),
+            counter=isinstance(dk, dict) and isinstance(dk.get("counter"), dict),
+            # S421: Base on a list names that list (never the box deck)
+            deck=dk if isinstance(dk, dict) else None,
+        )
         what = []
         if added:
             what.append("new tools: " + ", ".join(added))

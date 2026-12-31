@@ -6,8 +6,8 @@
 --   2. The Built counter shows the Strategist picture (the brain in a card).
 --   3. Header words over the row: TUNED TO YOUR DECK (slot 1), READY-MADE LISTS (slots 2-3); the Built counter's
 --      second line: made for your deck / for your previous list / not built yet.
---   4. While a Workshop request to the agent is open the Built counter pulses (its picture 100..112%, a step every
---      A.PULSE_S, one timer at most) and its line says the agent is building (or updating).
+--   4. While a Workshop request to the agent is open the Built counter's line says the agent is building (or
+--      updating). AMENDED S417: its picture no longer pulses (it shines, spec/s417_shine_spec.lua).
 --   5. A badge row under the icons (Deck / Tuned / Play style, the Decks screen's badges with their own hover texts)
 --      REPLACES the source line and the hint's words: the line under the title is the list's readable title only.
 require("spec.tts_mock")
@@ -30,6 +30,17 @@ require("lua.decks_ui")
 require("lua.analyser_ui")
 
 local A = AnalyserUI
+
+-- AMENDED S416 (owner, 2026-12-30): the analysis and the counter start on "Analyse deck & build counter"
+-- (A.analyse), no longer on every change of your deck. These tests press it after each change of the deck in use
+-- (A._deck_changed), which is what the screen did by itself before; the button's own flow is s416's.
+local s416_deck_changed = A._deck_changed
+local function s416_press_after_change()
+    A._deck_changed = function()
+        s416_deck_changed()
+        A.analyse(nil)
+    end
+end
 local D = DecksUI
 local writes, log
 
@@ -63,6 +74,7 @@ local link
 local saved_link
 
 before_each(function()
+    s416_press_after_change() -- AMENDED S416
     _tts_mock.snapshot()
     State.init()
     State.bot_players = {}
@@ -78,6 +90,7 @@ before_each(function()
 end)
 
 after_each(function()
+    A._deck_changed = s416_deck_changed -- AMENDED S416
     A.close(true)
     A.reset()
     rawset(_G, "AgentLink", saved_link)
@@ -88,6 +101,10 @@ end)
 local function pair()
     link = { asks = 0, cancels = 0 }
     rawset(_G, "AgentLink", {
+        -- AMENDED S420 (owner, 2026-12-30): the Workshop's paired form reads AgentLink.paired
+        paired = function()
+            return true
+        end,
         workshop_paired = function()
             return true
         end,
@@ -121,10 +138,19 @@ describe("S408 1: the icon row by source, the Male Lab pick by its icon", functi
         A.open("Red")
         A.apply_import(import_of("sigrith"))
         to_counter("thundersteps", "community")
-        assert.are.equal("engineMenu_malelab", writes["engineAnalyserIconImg_Counter_2.image"])
-        assert.are.equal("Male Lab pick\nfrom Malediction Stats", writes["engineAnalyserIconLabel_Counter_2.text"])
+        -- AMENDED S418: the Male Lab pick's picture follows where it started (Thundersteps': a Malediction Stats list)
+        -- AMENDED S421 (owner, 2026-12-31): the Workshop shows the slots by their own source and names (no relabel,
+        -- no merged picture); the slot holding the best list vs your deck says "best vs your deck"
+        assert.are.equal("engineMenu_mstats", writes["engineAnalyserIconImg_Counter_2.image"])
+        assert.are.equal(
+            "Malediction Stats\n" .. ((A.best_choice(A.sides.counter) == "community") and A.LINE2_BEST or A.LINE2_LIST),
+            writes["engineAnalyserIconLabel_Counter_2.text"]
+        )
         assert.are.equal("engineMenu_badge_mgg", writes["engineAnalyserIconImg_Counter_3.image"])
-        assert.are.equal("malediction.gg\nready-made list", writes["engineAnalyserIconLabel_Counter_3.text"])
+        assert.are.equal(
+            "malediction.gg\n" .. ((A.best_choice(A.sides.counter) == "ranked") and A.LINE2_BEST or A.LINE2_LIST),
+            writes["engineAnalyserIconLabel_Counter_3.text"]
+        )
         -- the top-ranked list: still kind "ranked" on the wire
         assert.is_true(A.click_icon("counter", 3, "Red"))
         local cf = A.counter_for_play()
@@ -140,8 +166,14 @@ describe("S408 1: the icon row by source, the Male Lab pick by its icon", functi
         assert.is_false(A.icon_available("counter", "mstats"))
         assert.are.equal("Malediction Stats\nno list yet", writes["engineAnalyserIconLabel_Counter_2.text"])
         assert.are.equal("engineMenu_mstats", writes["engineAnalyserIconImg_Counter_2.image"])
-        assert.are.equal("engineMenu_malelab", writes["engineAnalyserIconImg_Counter_3.image"])
-        assert.are.equal("Male Lab pick\nfrom a top-ranked list", writes["engineAnalyserIconLabel_Counter_3.text"])
+        -- AMENDED S418: the Male Lab pick's picture follows where it started (Auric's: a top-ranked list)
+        -- AMENDED S421 (owner, 2026-12-31): the Workshop shows the slots by their own source and names (no relabel,
+        -- no merged picture); the slot holding the best list vs your deck says "best vs your deck"
+        assert.are.equal("engineMenu_badge_mgg", writes["engineAnalyserIconImg_Counter_3.image"])
+        assert.are.equal(
+            "malediction.gg\n" .. ((A.best_choice(A.sides.counter) == "ranked") and A.LINE2_BEST or A.LINE2_LIST),
+            writes["engineAnalyserIconLabel_Counter_3.text"]
+        )
         assert.are.equal("ranked", A.counter_for_play().kind)
     end)
 
@@ -149,7 +181,12 @@ describe("S408 1: the icon row by source, the Male Lab pick by its icon", functi
         A.open("Red")
         A.apply_import(import_of("sigrith"))
         to_counter("griza", "community")
-        assert.are.equal("Male Lab pick\nfrom Malediction Stats", writes["engineAnalyserIconLabel_Counter_2.text"])
+        -- AMENDED S421 (owner, 2026-12-31): the Workshop shows the slots by their own source and names (no relabel,
+        -- no merged picture); the slot holding the best list vs your deck says "best vs your deck"
+        assert.are.equal(
+            "Malediction Stats\n" .. ((A.best_choice(A.sides.counter) == "community") and A.LINE2_BEST or A.LINE2_LIST),
+            writes["engineAnalyserIconLabel_Counter_2.text"]
+        )
         assert.is_false(A.icon_available("counter", "counter_mgg"))
         assert.are.equal("malediction.gg\nsame as Stats list", writes["engineAnalyserIconLabel_Counter_3.text"])
         assert.are.equal("engineMenu_badge_mgg", writes["engineAnalyserIconImg_Counter_3.image"])
@@ -194,7 +231,9 @@ describe("S408 2-3: the Built counter's picture, the header words, the lines", f
         assert.is_true(A.BADGE_Y + A.BADGE_SIZE <= A.WHY_HEAD_Y)
         assert.is_true(A.WHY_HEAD_Y + A.WHY_HEAD_H <= A.WHY_Y)
         assert.is_true(A.WHY_Y + A.WHY_H <= A.WALL_Y_COUNTER - 20)
-        assert.are.equal(320, A.WALL_Y_COUNTER)
+        -- AMENDED S412 (owner, 2026-12-30: more separation between the rows): the wall starts lower, under the count
+        -- line (was 320; spec/s412_workshop_review_spec checks every block's gap)
+        assert.are.equal(A.COUNT_Y_COUNTER + A.COUNT_H + A.BLOCK_GAP, A.WALL_Y_COUNTER)
         -- no source line any more
         assert.is_nil(xml:find('id="engineAnalyserSource"', 1, true))
     end)
@@ -202,7 +241,8 @@ describe("S408 2-3: the Built counter's picture, the header words, the lines", f
     it("3b. the Built counter's second line: not built yet, made for your deck, for your previous list", function()
         A.open("Red")
         A.apply_import(import_of("sigrith"))
-        assert.are.equal("Built counter\nnot built yet", writes["engineAnalyserIconLabel_Counter_1.text"])
+        -- AMENDED S420 (owner, 2026-12-30): no agent paired here: the greyed slot says what it needs
+        assert.are.equal("Built counter\nneeds the agent", writes["engineAnalyserIconLabel_Counter_1.text"])
         local cards = DeckBuild.lists_for("griza").community[1].cards
         assert.is_true(A.set_built_counter({ seeker = "griza", cards = cards }))
         assert.are.equal("Built counter\nmade for your deck", writes["engineAnalyserIconLabel_Counter_1.text"])
@@ -232,7 +272,10 @@ describe("S408 4: the pulse while the agent is building", function()
         return writes["engineAnalyserIconImg_Counter_1." .. attr]
     end
 
-    it("4a. asked: it pulses through its steps, one timer at most, only the picture's attributes", function()
+    -- AMENDED S417 (owner, 2026-12-30: the icons "only shine"): the Built counter no longer grows and shrinks, and
+    -- the wait has no Wait.time timer of its own (the shine runs on Wait.frames, spec/s417_shine_spec.lua): its
+    -- picture stays at its resting size throughout and only the ask's delay is a timer.
+    it("4a. asked: its line says the agent is building, its picture at rest size, no timer of its own", function()
         pair()
         _tts_mock.wait_time_defer(true)
         A.open("Red")
@@ -240,36 +283,24 @@ describe("S408 4: the pulse while the agent is building", function()
         assert.is_true(A.building())
         assert.is_true(A._pulse_on)
         assert.are.equal("Built counter\nagent is building...", writes["engineAnalyserIconLabel_Counter_1.text"])
-        -- the ask's delay and the pulse's one timer
-        assert.are.equal(2, _tts_mock.wait_time_pending())
+        -- the ask's delay only (AMENDED S417: was the ask's delay and the pulse's one timer)
+        assert.are.equal(1, _tts_mock.wait_time_pending()) -- AMENDED S417
+        assert.are.equal(A.ASK_DELAY_S, _tts_mock.wait_time_seconds(1)) -- AMENDED S417
         _tts_mock.wait_time_step()
         assert.are.equal(1, link.asks)
-        assert.are.equal("40", img("width"))
-        assert.are.equal("40", img("height"))
-        assert.are.equal("-1 1", img("offsetXY"))
-        assert.are.equal(1, _tts_mock.wait_time_pending())
-        assert.are.equal(A.PULSE_S, _tts_mock.wait_time_seconds(1))
+        assert.are.equal("38", img("width")) -- AMENDED S417: rest size (was 40, the pulse's first step)
+        assert.are.equal("38", img("height")) -- AMENDED S417
+        assert.are.equal("0 0", img("offsetXY")) -- AMENDED S417
+        assert.are.equal(0, _tts_mock.wait_time_pending()) -- AMENDED S417: no pulse timer
         record()
         _tts_mock.wait_time_step()
-        assert.are.equal("43", img("width"))
-        assert.are.equal("-3 3", img("offsetXY"))
-        table.sort(log)
-        assert.are.same({
-            "engineAnalyserIconImg_Counter_1.height",
-            "engineAnalyserIconImg_Counter_1.offsetXY",
-            "engineAnalyserIconImg_Counter_1.width",
-        }, log)
-        _tts_mock.wait_time_step()
-        _tts_mock.wait_time_step()
-        assert.are.equal("38", img("width"))
-        assert.are.equal(1, _tts_mock.wait_time_pending())
-        -- the answer: the pulse stops at the normal size, and its timer ends
-        _tts_mock.wait_time_step()
+        -- AMENDED S417: nothing steps any more: no size write to either icon, no colour fade
+        assert.are.same({}, log) -- AMENDED S417
+        -- the answer: the wait stops, the picture at its normal size
         link.cb("done", { analysis = {} })
         assert.is_false(A._pulse_on)
         assert.is_false(A.building())
-        assert.are.equal("38", img("width"))
-        assert.are.equal("0 0", img("offsetXY"))
+        assert.is_nil(img("width")) -- AMENDED S417: never moved, so never written again
         assert.are.equal("Built counter\nnot built yet", writes["engineAnalyserIconLabel_Counter_1.text"])
         _tts_mock.wait_time_step()
         assert.are.equal(0, _tts_mock.wait_time_pending())
@@ -299,19 +330,19 @@ describe("S408 4: the pulse while the agent is building", function()
             assert.is_false(A._pulse_on)
             assert.is_true(link.cancels > cancels)
             assert.are.equal("38", img("width"))
-            -- reopened at once: a new pulse (the answer for this deck never came); the old timer only re-arms
+            -- reopened at once: a new wait (the answer for this deck never came)
             A.open("Red")
             assert.is_true(A._pulse_on)
-            local pulses = 0
+            -- AMENDED S417: the wait has no timer of its own (the shine runs on frames, s417 S2): every timer is
+            -- an ask's delay, and stepping them paints no size (was: one PULSE_S timer, the old one painting nothing)
             for i = 1, _tts_mock.wait_time_pending() do
-                pulses = pulses + ((_tts_mock.wait_time_seconds(i) == A.PULSE_S) and 1 or 0)
+                assert.are.equal(A.ASK_DELAY_S, _tts_mock.wait_time_seconds(i), "no pulse timer") -- AMENDED S417
             end
-            assert.are.equal(1, pulses, "one pulse timer at most")
             record()
             _tts_mock.wait_time_step()
-            assert.is_nil(img("width"), "the older pulse's timer painted nothing")
             _tts_mock.wait_time_step()
-            assert.are.equal("40", img("width"))
+            assert.is_nil(img("width"), "no size step") -- AMENDED S417
+            assert.is_true(A._pulse_on) -- AMENDED S417
             _tts_mock.wait_time_defer(false)
         end
     )
@@ -344,23 +375,41 @@ describe("S408 4: the pulse while the agent is building", function()
         A.open("Red")
         A.apply_import(import_of("sigrith"))
         assert.is_false(A._pulse_on)
-        assert.are.equal("Built counter\nnot built yet", writes["engineAnalyserIconLabel_Counter_1.text"])
+        -- AMENDED S420 (owner, 2026-12-30): not paired, the greyed slot says what it needs
+        assert.are.equal("Built counter\nneeds the agent", writes["engineAnalyserIconLabel_Counter_1.text"])
     end)
 
-    it("4d. an inline Wait (no real timer) never loops: the pulse holds its step", function()
+    -- AMENDED S417: the wait's driver is the shine's (Wait.frames); an inline Wait leaves none armed
+    it("4d. an inline Wait (no real timer) never loops: nothing is left armed", function()
         pair()
         A.open("Red")
         A.apply_import(import_of("sigrith"))
         -- (the inline mock ran the ask at once; no answer yet)
         assert.are.equal(1, link.asks)
         assert.is_true(A._pulse_on)
-        assert.is_false(A._pulse_armed)
+        assert.is_nil(A._shine_token) -- AMENDED S417 (was A._pulse_armed false)
     end)
 end)
 
 describe("S408 5: the badge row", function()
+    -- AMENDED S420 (owner, 2026-12-30): an agent paired, its Workshop request not asked (the ready-made lists show)
+    local function paired_lists()
+        rawset(_G, "AgentLink", {
+            paired = function()
+                return true
+            end,
+            workshop_paired = function()
+                return false
+            end,
+        })
+    end
     local function shown(g, k)
         return writes["engineAnalyserBadge_Counter_" .. g .. "_" .. k .. ".active"] == "true"
+    end
+    -- AMENDED S419 (owner, 2026-12-30): the Play style group is a choice of two icons, both shown; the one Hard plays
+    -- is ringed (gold), and a counter with no notes shows the greyed Strategist (spec/s419_deck_style_split_spec.lua)
+    local function chosen(k)
+        return shown("style", k) and writes["engineAnalyserBadge_Counter_style_" .. k .. ".color"] == D.COLOR.gold
     end
 
     it(
@@ -385,7 +434,9 @@ describe("S408 5: the badge row", function()
             local r = A.badge_row()
             local w = 0
             for i, g in ipairs(A.BADGE_GROUPS) do
-                w = w + ((i > 1) and D.BADGE_GROUP_GAP or 0) + D.badge_word_w(g) + D.BADGE_GAP + r.size
+                -- AMENDED S421 (owner, 2026-12-31): the Workshop row's own words (the Decks screen's "Tuned" group
+                -- word is "Recommended" now; the Workshop's stays "Tuned")
+                w = w + ((i > 1) and D.BADGE_GROUP_GAP or 0) + D.badge_word_w(g, r.words) + D.BADGE_GAP + r.size
             end
             assert.is_true(r.x + w <= A.COUNTER_OF_X, r.x + w)
             -- the agent badge shows the Strategist art
@@ -412,33 +463,40 @@ describe("S408 5: the badge row", function()
     )
 
     it("5b. a Malediction Stats pick: Deck MS, Tuned Male Lab, Hard as the Strategist", function()
+        paired_lists() -- AMENDED S420: the play style choice is the paired Workshop's
         A.open("Red")
         A.apply_import(import_of("sigrith"))
         to_counter("thundersteps", "community")
         assert.is_true(shown("deck", "mstats"))
-        assert.is_true(shown("tuned", "malelab"))
-        assert.is_true(shown("style", "strategist"))
+        -- AMENDED S421 (owner, 2026-12-31): no Male Lab badge in the Workshop (its play style is unchanged)
+        assert.is_false(shown("tuned", "malelab"))
+        assert.is_true(chosen("strategist"))
         assert.is_false(shown("deck", "mgg"))
-        assert.is_false(shown("style", "base"))
-        assert.are.equal("mstats", A.hard_style())
+        assert.is_false(chosen("base"))
+        -- AMENDED S420 (owner, 2026-12-30): a Stats list that is the Male Lab pick plays "malelab" (was "mstats")
+        assert.are.equal("malelab", A.hard_style())
         -- its top-ranked list (not the pick): Deck malediction.gg, no Tuned, Hard as Base
         assert.is_true(A.click_icon("counter", 3, "Red"))
         assert.is_true(shown("deck", "mgg"))
         assert.is_false(shown("tuned", "malelab"))
-        assert.is_true(shown("style", "base"))
+        assert.is_true(chosen("base"))
+        assert.is_true(shown("style", "strategist_off"))
+        assert.is_false(shown("style", "strategist"))
         assert.are.equal("official", A.hard_style())
     end)
 
     -- AMENDED S409 (owner, 2026-12-29): the top-ranked Male Lab pick plays the Strategist (Male Lab pick), as the Decks
     -- screen does for that pick (was: Base)
     it("5c. a top-ranked Male Lab pick: Tuned Male Lab, Hard as the Strategist (DecksUI.counter_style)", function()
+        paired_lists() -- AMENDED S420: the play style choice is the paired Workshop's
         A.open("Red")
         A.apply_import(import_of("thundersteps"))
         to_counter("auric", "ranked")
         assert.is_true(shown("deck", "mgg"))
-        assert.is_true(shown("tuned", "malelab"))
-        assert.is_true(shown("style", "strategist"))
-        assert.is_false(shown("style", "base"))
+        -- AMENDED S421 (owner, 2026-12-31): no Male Lab badge in the Workshop (its play style is unchanged)
+        assert.is_false(shown("tuned", "malelab"))
+        assert.is_true(chosen("strategist"))
+        assert.is_false(chosen("base"))
         assert.are.equal("malelab", A.hard_style())
     end)
 
@@ -446,6 +504,7 @@ describe("S408 5: the badge row", function()
     it(
         "5d. the built counter: the Deck badge of the list it started from, Tuned by the agent, Hard as the Strategist",
         function()
+            paired_lists() -- AMENDED S420: the play style choice is the paired Workshop's
             A.open("Red")
             A.apply_import(import_of("sigrith"))
             local cands = A._cands
@@ -455,8 +514,8 @@ describe("S408 5: the badge row", function()
             assert.are.equal("built", A.choice_of("counter").kind)
             assert.is_true(shown("deck", (cands[1].kind == "ranked") and "mgg" or "mstats"))
             assert.is_true(shown("tuned", "agent"))
-            assert.is_true(shown("style", "strategist"))
-            assert.is_false(shown("style", "base"))
+            assert.is_true(chosen("strategist"))
+            assert.is_false(chosen("base"))
             assert.are.equal("Built from " .. cands[1].title, writes["engineAnalyserHint_Counter.text"])
             -- stale: still the agent's badge
             A.apply_import(import_of("polinore"))

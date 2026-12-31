@@ -73,7 +73,7 @@ local TIPS = {
     deck_custom = "Deck: your own list",
     advice_mstats = "Advice: Malediction Stats guides",
     advice_sotm = "Advice: Seekers of the Malediction videos",
-    tuned_malelab = "Tuned by Male Lab on AI vs AI games",
+    tuned_malelab = "Recommended by Male Lab", -- AMENDED 2026-12-30 (owner: recommend, do not claim the deck)
     style_base = "Play style: Base - plays from the board",
     style_strategist = "Play style: Strategist - plans before the game and keeps notes",
 }
@@ -251,7 +251,8 @@ describe("S407 I: the deck icons", function()
         assert.are.same({ "official", "mstats", "malelab" }, D.ROLE_ICONS.bot)
         assert.are.equal("Official Box Deck", D.ICONS.official.line1)
         assert.are.equal("", D.ICONS.official.line2)
-        assert.are.equal("Male Lab pick", D.ICONS.malelab.line1)
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("Recommended", D.ICONS.malelab.line1)
         assert.are.equal("engineMenu_malelab", D.ICONS.malelab.image)
     end)
 
@@ -294,7 +295,8 @@ describe("S407 I: the deck icons", function()
         assert.are.same({ "deck_mgg", "tuned_malelab" }, shown("Red"))
         assert.is_true(D.click_icon("red", 1, "Red"))
         assert.are.same(want_badges("sigrith", "official"), shown("Red"))
-        assert.are.equal("Male Lab pick\nfrom a top-ranked list", writes["engineDecksIconLabel_Red_3.text"])
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("Recommended\ntop-ranked list", writes["engineDecksIconLabel_Red_3.text"])
         assert.is_true(D.click_icon("red", 3, "Red"))
         local ml = DECK_LISTS.sigrith.malelab[1]
         local c = D.choice_of("red")
@@ -322,7 +324,8 @@ describe("S407 I: the deck icons", function()
             local cap = D.CAPS[side]
             assert.is_false(D.icon_available(D.sides[side], "malelab"), side)
             assert.is_false(D.click_icon(side, 3, "Red"), side)
-            assert.are.equal("Male Lab pick\nsame as Stats list", writes["engineDecksIconLabel_" .. cap .. "_3.text"])
+            -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+            assert.are.equal("Recommended\nsame as Stats list", writes["engineDecksIconLabel_" .. cap .. "_3.text"])
             assert.are.equal(D.COLOR.dim, writes["engineDecksIconLabel_" .. cap .. "_3.color"])
         end
         -- one card of our tuning changed: offered again, with its credit line
@@ -335,7 +338,8 @@ describe("S407 I: the deck icons", function()
         D.open({ red = "griza", blue = "thundersteps" })
         m.cards[name] = was
         assert.is_true(D.icon_available(D.sides.red, "malelab"))
-        assert.are.equal("Male Lab pick\nfrom Malediction Stats", writes["engineDecksIconLabel_Red_3.text"])
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("Recommended\nMalediction Stats list", writes["engineDecksIconLabel_Red_3.text"])
         assert.is_true(D.click_icon("red", 3, "Red"))
         assert.are.same({ "deck_mstats", "tuned_malelab" }, shown("Red"))
     end)
@@ -418,10 +422,13 @@ describe("S407 R: the badge row", function()
         State.remote_players = { player2 = true }
         D.open({ red = "sigrith", blue = "vorendal" })
         assert.is_true(D.click_icon("blue", 3, "Red"))
+        -- AMENDED S419 (owner, 2026-12-30): the Hard half's style has its own icons: its badge row has no Play style
+        -- group (the Male Lab pick with the Strategist: deck, advice, tuned)
         local want = want_badges("vorendal", "style_malelab")
+        table.remove(want)
         assert.are.same(want, shown("Blue"))
         local lo, hi = math.huge, -math.huge
-        for _, g in ipairs({ "deck", "advice", "tuned", "style" }) do
+        for _, g in ipairs({ "deck", "advice", "tuned" }) do
             local wx = tonumber(writes["engineDecksBadgeWord_Blue_" .. g .. ".offsetXY"]:match("^(%-?%d+)"))
             assert.are.equal("true", writes["engineDecksBadgeWord_Blue_" .. g .. ".active"])
             lo = math.min(lo, wx)
@@ -565,6 +572,8 @@ describe("S407 K: the link of the badge row to its icon (owner, 2026-12-29, roun
                 for _, n in ipairs({ 1, 3 }) do
                     assert.is_true(D.click_icon("blue", n, "Red") or n == 1)
                     local count = #D.ROLE_ICONS[D.sides.blue.role]
+                    -- AMENDED S419 (owner, 2026-12-30): the Hard half's row of five has its own slot step
+                    local step = D.row_of(D.sides.blue.role).step
                     local r = {}
                     for _, part in ipairs(D.LINK_PARTS) do
                         assert.are.equal("true", writes["engineDecksLink" .. part .. "_Blue.active"], part)
@@ -572,12 +581,12 @@ describe("S407 K: the link of the badge row to its icon (owner, 2026-12-29, roun
                     end
                     local t = D.LINK_STROKE_W
                     -- the frame spans the half's icon row and wraps the badge row
-                    assert.are.same({ D._icon_x(1, count), count * D.ICON_STEP }, { r.EdgeTop.x, r.EdgeTop.w })
+                    assert.are.same({ D._icon_x(1, count, step), count * step }, { r.EdgeTop.x, r.EdgeTop.w })
                     assert.is_true(r.EdgeTop.y + t <= D.BADGE_Y and r.EdgeBottom.y >= D.BADGE_Y + D.BADGE_SIZE)
                     assert.is_true(r.EdgeBottom.y + t <= D.COUNT_Y)
                     -- the line: centred on the chosen slot, from just under its second label line's text (inside
                     -- the label box, which is taller than its text) to the frame's top
-                    assert.are.equal(D._icon_x(n, count) + D.ICON_STEP / 2, r.Line.x + r.Line.w / 2)
+                    assert.are.equal(D._icon_x(n, count, step) + step / 2, r.Line.x + r.Line.w / 2)
                     assert.are.equal(D.LABEL_Y + D.LABEL_H - 9, r.Line.y)
                     assert.are.equal(r.EdgeTop.y, r.Line.y + r.Line.h, "the line meets the frame")
                     assert.is_true(r.Line.h >= 12, "long enough to see")
@@ -658,7 +667,9 @@ describe("S407 O: every half opens on the recommended option (owner, 2026-12-29)
         assert.are.same({
             human = { "malelab", "mstats", "official" },
             bot = { "malelab", "mstats", "official" },
-            agent = { "style_malelab", "style_mstats", "style_official" },
+            -- AMENDED S419 (owner, 2026-12-30): the Hard half's deck opens as a deck half's does (its style on the
+            -- Strategist where the deck has notes: spec/s419_deck_style_split_spec.lua)
+            agent = { "malelab", "mstats", "official" },
         }, D.DEFAULT_ORDER)
     end)
 
@@ -692,14 +703,20 @@ describe("S407 O: every half opens on the recommended option (owner, 2026-12-29)
         end
     end)
 
-    it("O3. the Hard half opens on Strategist (Male Lab pick); the player can still switch", function()
+    -- AMENDED S419 (owner, 2026-12-30): the deck as a deck half opens on (the Male Lab pick, or the Malediction Stats
+    -- list where the pick is that very list), played as the Strategist: "malelab" or "mstats" (was "malelab" for all)
+    it("O3. the Hard half opens on the recommended deck with the Strategist; the player can still switch", function()
         State.bot_players = { player2 = true }
         State.remote_players = { player2 = true }
         for _, key in ipairs(KEYS) do
             D.reset()
             D.open({ red = "sigrith", blue = key })
             assert.are.equal("agent", D.sides.blue.role)
-            assert.are.equal("malelab", D.sides.blue.style, key)
+            -- AMENDED S420 (owner, 2026-12-30): a Stats list that is the Male Lab pick plays "malelab" too
+            local want = (D.icon_available(D.sides.blue, "malelab") or D.stats_is_pick(D.sides.blue)) and "malelab"
+                or "mstats"
+            assert.are.equal(want, D.sides.blue.style, key)
+            assert.are.equal("strategist", D.sides.blue.play, key)
         end
         assert.is_true(D.click_style("blue", 1, "Red"))
         assert.are.equal("official", D.sides.blue.style)
@@ -727,109 +744,89 @@ describe("S407 B: the badge pictures", function()
     end)
 end)
 
-describe("S407 H: the Hard opponent's three styles", function()
+-- AMENDED S419 (owner, 2026-12-30): the Hard half's three styles (each a deck with its style) became three deck icons
+-- and two style icons, chosen apart (spec/s419_deck_style_split_spec.lua). The old style ICONS stay for the chat's
+-- style names (AgentLink.style_label); these tests keep what still holds of them.
+describe("S407 H: the Hard opponent's styles", function()
     before_each(function()
         State.bot_players = { player2 = true }
         State.remote_players = { player2 = true }
     end)
 
-    it("H1. the order and labels: Base, Strategist (Malediction Stats), Strategist (Male Lab pick)", function()
-        assert.are.same({ "style_official", "style_mstats", "style_malelab" }, D.ROLE_ICONS.agent)
-        assert.are.same(D.ROLE_ICONS.agent, D.STYLES)
-        assert.are.equal("Base", D.ICONS.style_official.line1)
-        assert.are.equal("Strategist", D.ICONS.style_malelab.line1)
-        assert.are.equal("Male Lab pick", D.ICONS.style_malelab.line2)
-        assert.are.equal("Strategist", D.ICONS.style_mstats.line1)
-        assert.are.equal("Malediction Stats", D.ICONS.style_mstats.line2)
+    it("H1. the old style icons' labels stay for the chat; the row is the decks then Base and Strategist", function()
+        assert.are.same({ "official", "mstats", "malelab", "play_base", "play_strategist" }, D.ROLE_ICONS.agent)
+        assert.are.same({ "play_base", "play_strategist" }, D.STYLES)
+        assert.are.equal("Base", D.ICONS.style_official.label)
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("Strategist (recommended list)", D.ICONS.style_malelab.label)
+        assert.are.equal("Strategist (Malediction Stats)", D.ICONS.style_mstats.label)
         assert.is_nil(D.ICONS.style_strategist)
         assert.is_nil(D.ICONS.style_ranked)
-        assert.are.same(D.ICONS.official.crop, D.ICONS.style_official.crop)
-        assert.are.equal(D.ICONS.malelab.image, D.ICONS.style_malelab.image)
-        assert.are.equal(D.ICONS.mstats.image, D.ICONS.style_mstats.image)
     end)
 
-    it("H2. the agent half shows icons (no pills): three rings, centred, labels, its badges", function()
-        local xml = D.get_xml()
-        assert.is_nil(xml:find('id="engineDecksStyle_', 1, true))
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        local sum = 0
-        for n = 1, 3 do
-            local key = D.STYLES[n]
-            assert.are.equal("true", writes["engineDecksIconRing_Blue_" .. n .. ".active"])
-            local x = tonumber(writes["engineDecksIconRing_Blue_" .. n .. ".offsetXY"]:match("^(%-?%d+)"))
-            sum = sum + x + D.ICON_SIZE / 2
-            assert.are.equal(
-                D.ICONS[key].line1 .. "\n" .. D.ICONS[key].line2,
-                writes["engineDecksIconLabel_Blue_" .. n .. ".text"]
-            )
+    it(
+        "H4. the Male Lab pick with the Strategist, ranked-based (Vorendal): its deck, its badges, malelab sent",
+        function()
+            D.open({ red = "sigrith", blue = "vorendal" })
+            assert.is_true(D.click_icon("blue", 3, "Red"))
+            assert.are.equal("malelab", D.picked_icon(D.sides.blue))
+            assert.are.same({ "deck_mgg", "advice_mstats", "advice_sotm", "tuned_malelab" }, shown("Blue"))
+            local ml = DECK_LISTS.vorendal.malelab[1]
+            local c = D.choice_of("blue")
+            assert.are.same({ "malelab", "malelab", ml.name }, { c.kind, c.style, c.name })
+            assert.is_true(same(ml.cards, c.cards))
+            onConfirmDecks()
+            assert.are.equal(1, #sent)
+            assert.are.equal("malelab", sent[1].style)
+            assert.are.same({ kind = "malelab", name = ml.name }, sent[1].deck)
         end
-        assert.are.equal(D.HALF_W / 2, sum / 3)
-        assert.are.equal("false", writes["engineDecksIconRing_Blue_4.active"])
-        assert.are.equal("OPPONENT PLAY STYLE", writes["engineDecksRowHead_Blue.text"])
-        -- AMENDED S407: a half opens on the recommended option (Strategist (Male Lab pick), the third); Base is
-        -- picked for the badges below
-        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_3.color"])
-        assert.is_true(D.click_style("blue", 1, "Red"))
-        assert.are.same({ "deck_box", "style_base" }, shown("Blue"))
-        assert.are.equal(D.COLOR.gold, writes["engineDecksIconRing_Blue_1.color"])
-    end)
+    )
 
-    it("H4. Strategist (Male Lab pick), ranked-based (Vorendal): its deck, its badges, malelab sent", function()
-        D.open({ red = "sigrith", blue = "vorendal" })
-        assert.is_true(D.click_icon("blue", 3, "Red"))
-        assert.are.equal("style_malelab", D.picked_icon(D.sides.blue))
-        assert.are.same(
-            { "deck_mgg", "advice_mstats", "advice_sotm", "tuned_malelab", "style_strategist" },
-            shown("Blue")
-        )
-        local ml = DECK_LISTS.vorendal.malelab[1]
-        local c = D.choice_of("blue")
-        assert.are.same({ "malelab", "malelab", ml.name }, { c.kind, c.style, c.name })
-        assert.is_true(same(ml.cards, c.cards))
-        onConfirmDecks()
-        assert.are.equal(1, #sent)
-        assert.are.equal("malelab", sent[1].style)
-        assert.are.same({ kind = "malelab", name = ml.name }, sent[1].deck)
-    end)
-
-    it("H4b. its pick the Malediction Stats list (Griza): both Strategists offered, each with its badges", function()
+    -- (S419: the Male Lab pick that is the Malediction Stats list is greyed on the Hard half too, as on a deck half;
+    -- that list with the Strategist plays "mstats")
+    it("H4b. its pick the Malediction Stats list (Griza): the pick greyed, the list with the Strategist", function()
         D.open({ red = "sigrith", blue = "griza" })
-        assert.is_true(D.icon_available(D.sides.blue, "style_malelab"))
-        assert.is_true(D.icon_available(D.sides.blue, "style_mstats"))
-        assert.is_true(D.click_icon("blue", 3, "Red"))
-        assert.are.same(want_badges("griza", "style_malelab"), shown("Blue"))
-        assert.are.equal("deck_mstats", shown("Blue")[1])
-        assert.are.equal("Strategist\nMale Lab pick", writes["engineDecksIconLabel_Blue_3.text"])
-        assert.is_true(D.click_icon("blue", 2, "Red"))
-        assert.are.equal("mstats", D.sides.blue.style)
-        assert.are.same({ "deck_mstats", "advice_mstats", "style_strategist" }, shown("Blue"))
+        assert.is_false(D.icon_available(D.sides.blue, "malelab"))
+        assert.is_false(D.click_icon("blue", 3, "Red"))
+        -- AMENDED S421 (owner, 2026-12-31): "Recommended", not "Male Lab pick" (we recommend it)
+        assert.are.equal("Recommended\nsame as Stats list", writes["engineDecksIconLabel_Blue_3.text"])
+        -- AMENDED S420 (owner, 2026-12-30): that list is the pick: our notes on it, "malelab", with its advice and
+        -- the pick's badge
+        assert.are.equal("malelab", D.sides.blue.style)
+        local want = { "deck_mstats" }
+        for _, c in ipairs(DECK_LISTS.griza.malelab_advice_keys) do
+            want[#want + 1] = "advice_" .. c
+        end
+        want[#want + 1] = "tuned_malelab"
+        assert.are.same(want, shown("Blue"))
     end)
 
-    it("H5. Strategist (Malediction Stats): the first Malediction Stats list; the connector gets mstats", function()
+    -- AMENDED S420 (owner, 2026-12-30): Thundersteps' Stats list is its Male Lab pick, so it plays "malelab"
+    it("H5. the Malediction Stats list (the pick) with the Strategist: the connector gets malelab", function()
         D.open({ red = "sigrith", blue = "thundersteps" })
+        assert.is_true(D.click_icon("blue", 2, "Red"))
         assert.is_true(D.click_style("blue", 2, "Red"))
         local cl = DECK_LISTS.thundersteps.community[1]
         local c = D.choice_of("blue")
-        assert.are.same({ "community", "mstats", cl.name }, { c.kind, c.style, c.name })
+        assert.are.same({ "community", "malelab", cl.name }, { c.kind, c.style, c.name })
         onConfirmDecks()
-        assert.are.equal("mstats", sent[1].style)
+        assert.are.equal("malelab", sent[1].style)
         assert.are.same({ kind = "community", name = cl.name }, sent[1].deck)
     end)
 
-    it("H6. a Seeker with no Malediction Stats list: that style greyed and inert", function()
+    it("H6. a Seeker with no Malediction Stats list: that deck greyed and inert", function()
         D.open({ red = "thundersteps", blue = "sigrith" })
         assert.is_false(D.click_icon("blue", 2, "Red"))
-        -- AMENDED S407: a half opens on the recommended option (Strategist (Male Lab pick)); the inert click keeps it
         assert.are.equal("malelab", D.sides.blue.style)
-        assert.are.equal("Strategist\nno list yet", writes["engineDecksIconLabel_Blue_2.text"])
+        assert.are.equal("Malediction Stats\nno list yet", writes["engineDecksIconLabel_Blue_2.text"])
         assert.are.equal(D.COLOR.dim, writes["engineDecksIconLabel_Blue_2.color"])
     end)
 
-    it("H7. the old box-deck Strategist and Top ranked styles cannot be picked", function()
-        D.open({ red = "sigrith", blue = "thundersteps" })
-        assert.is_false(D.choose("blue", "style_strategist"))
-        assert.is_false(D.choose("blue", "style_ranked"))
-        -- AMENDED S407: a half opens on the recommended option (Strategist (Male Lab pick)); neither refusal moves it
+    it("H7. the old style keys cannot be picked any more", function()
+        D.open({ red = "sigrith", blue = "vorendal" })
+        for _, k in ipairs({ "style_strategist", "style_ranked", "style_official", "style_malelab", "style_mstats" }) do
+            assert.is_false(D.choose("blue", k), k)
+        end
         assert.are.equal("malelab", D.sides.blue.style)
     end)
 end)
@@ -861,6 +858,9 @@ describe("S407 S: Setup and the Workshop's presets", function()
         }))
         local c = D.choice_of("blue")
         assert.are.same({ "ranked", "official" }, { c.kind, c.style })
-        assert.are.equal("style_official", D.picked_icon(D.sides.blue))
+        -- AMENDED S419 (owner, 2026-12-30): the Hard half's style is its own icon: Base lit (the deck's kind, a
+        -- top-ranked list, has no Decks-screen icon)
+        assert.is_true(D.play_picked(D.sides.blue, "play_base"))
+        assert.is_false(D.play_picked(D.sides.blue, "play_strategist"))
     end)
 end)

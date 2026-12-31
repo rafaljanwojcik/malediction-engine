@@ -349,10 +349,8 @@ describe("S95 R-8: the release build", function()
         -- AMENDED 2026-12-28: 59 (+ Workshop icon, 24 loading pictures, Malediction Stats logo, magnifier)
         -- AMENDED S407 (2026-12-29): 61 (+ the Top ranked icon, + the Male Lab icon); round 5: 69 (+ the eight credit
         -- badges, engineMenu_badge_*, which sort first)
-        assert.truthy(
-            log:find("MENU_ASSETS 69 engineMenu_badge_base engineMenu_learn engineSeekerVs_vorendal_red", 1, true),
-            log
-        )
+        -- AMENDED S418: 72 (+ the two Male Lab pictures by source, and the shine, engineShine, sorted last)
+        assert.truthy(log:find("MENU_ASSETS 72 engineMenu_badge_base engineMenu_learn engineShine", 1, true), log)
         assert.truthy(log:find("ASSET_TYPES [0]", 1, true), log)
     end)
 

@@ -27,6 +27,13 @@ do
         return (
             s:gsub('[%c"\\]', function(c)
                 local map = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+                -- (S411, checked live 2026-12-30) in TTS a character past Latin-1 (the em dash of an engine
+                -- label) matches %c and reads as byte 63: it left as "\\u003f", a "?". Only a true control
+                -- character is escaped; any other goes out as itself (TTS sends it as UTF-8).
+                local b = c:byte()
+                if not map[c] and b >= 32 and b ~= 127 then
+                    return c
+                end
                 return map[c] or string.format("\\u%04x", c:byte())
             end)
         )
@@ -17237,6 +17244,59 @@ do
         )
     end
 
+    ---S411 (fault 3, Nature's Wrath: "OPTIONS: 1=Astarian Pathways #1 | 2=Noxious Fleshgardens #2" with nothing on
+    ---who stands where): the terrain piece a slot option's value names (a State.terrain_pieces guid), else nil.
+    function AB.terrain_entry_of(v)
+        if type(v) ~= "string" then
+            return nil
+        end
+        for _, e in ipairs(State.terrain_pieces or {}) do
+            if type(e) == "table" and e.guid == v then
+                return e
+            end
+        end
+        return nil
+    end
+
+    ---S411: the units on terrain piece `entry` by the engine's own predicate (Terrain.is_on_terrain, the one Nature's
+    ---Wrath's resolver picks its victims with), as `pk` reads them: "on this piece: enemy E3 Knight of Astaris hp 12;
+    ---yours M1 Bloodfrenzy Berserker hp 16", or "on this piece: no unit".
+    function AB.terrain_occupants_text(entry, pk)
+        if not (entry and Terrain and Terrain.is_on_terrain) then
+            return nil
+        end
+        local ids = {}
+        for uid in pairs(State.units or {}) do
+            ids[#ids + 1] = uid
+        end
+        table.sort(ids)
+        local mine, theirs = {}, {}
+        for _, uid in ipairs(ids) do
+            local ok, on = pcall(Terrain.is_on_terrain, uid, entry)
+            if ok and on then
+                local u = State.units[uid]
+                local w = AB.code(uid)
+                    .. " "
+                    .. tostring(u.card_name or "?")
+                    .. " hp "
+                    .. AB.num(tonumber(u.health) or 0)
+                local list = (u.owner == pk) and mine or theirs
+                list[#list + 1] = w
+            end
+        end
+        if #mine == 0 and #theirs == 0 then
+            return "on this piece: no unit"
+        end
+        local parts = {}
+        if #theirs > 0 then
+            parts[#parts + 1] = "enemy " .. table.concat(theirs, ", ")
+        end
+        if #mine > 0 then
+            parts[#parts + 1] = "yours " .. table.concat(mine, ", ")
+        end
+        return "on this piece: " .. table.concat(parts, "; ")
+    end
+
     local function slot_options(d)
         local ctx = d.context or {}
         local out = {}
@@ -17273,12 +17333,15 @@ do
                         zone = w .. "; " .. zone
                     end
                 end
+                -- S411 (fault 3): a terrain piece's option names the units standing on it
+                local piece = (not card and not number) and AB.terrain_entry_of(v) or nil
+                local on_piece = piece and AB.terrain_occupants_text(piece, d.player_key) or nil
                 out[#out + 1] = {
                     kind = number and "amount" or "choose",
                     label = (number and "amount " or "") .. tostring(lab) .. AB.pick_gain(card, ctx),
                     card = card,
                     text = tl and tl:gsub("^DECK: this takes", "DECK: your 2-card draw takes")
-                        or (card and (zone .. tostring(AB.card_text(card, 140) or "")) or nil),
+                        or (card and (zone .. tostring(AB.card_text(card, 140) or "")) or on_piece),
                     send = { card_name = v },
                 }
             end
@@ -28309,6 +28372,79 @@ do
         end
     end
 
+    ---S411 (fault 6, the 2026-12-30 game: the Surge prompt woke the agent at activations whose INFO said the move
+    ---opens nothing, because the connector kept a coarse straight-line husk band of its own): the open husks the
+    ---Surge's 3" move brings into claim range (to claim or to deny) this activation that the unit's own moves do not
+    ---reach: each by the route search husk_reach uses (AB.reach_spot round the husk, this round's moves), the inches
+    ---still short after the moves within 3" (husk_reach's own bound for a 3" grant). Sorted husk ids, { id, short }.
+    function AB.surge_husks(uid)
+        local u = State.units[uid]
+        if not (u and u.position) then
+            return {}
+        end
+        local moves = AB.moves_left(uid)
+        local hids = {}
+        for hid, h in pairs(State.husks or {}) do
+            if type(h) == "table" and h.active ~= false and h.position then
+                hids[#hids + 1] = hid
+            end
+        end
+        table.sort(hids)
+        local out = {}
+        for _, hid in ipairs(hids) do
+            local h = State.husks[hid]
+            local okh, hr = pcall(Endgame.husk_radius, h)
+            hr = (okh and tonumber(hr)) or 0.4
+            local d = (inches(u.position, h.position) or 99) - radius(u) - hr
+            local short = nil
+            if d > 1.0 then
+                if moves <= 0 then
+                    short = d - 1.0
+                else
+                    local hx, hz = xz(h.position)
+                    local okr, res = pcall(AB.reach_spot, uid, hx, hz, radius(u) + hr + 0.6, moves, 1.0)
+                    if okr and type(res) == "table" and res.left and res.left < 99 and res.left > 0.4 then
+                        short = res.left - 0.4
+                    end
+                end
+            end
+            if short and short <= 3.01 then
+                out[#out + 1] = { id = hid, short = short }
+            end
+        end
+        return out
+    end
+
+    do
+        local surge_info = AB.CHOICE_INFO.relentless_surge
+        AB.CHOICE_INFO.relentless_surge = function(item, d, ctx)
+            local s = surge_info(item, d, ctx)
+            ctx = type(ctx) == "table" and ctx or {}
+            local uid = ctx.unit_id or (type(d) == "table" and d.unit_id) or nil
+            local okh, hs = false, nil
+            if uid then
+                okh, hs = pcall(AB.surge_husks, uid)
+            end
+            if not (okh and type(hs) == "table" and #hs > 0) then
+                return s
+            end
+            local w = {}
+            for _, h in ipairs(hs) do
+                w[#w + 1] =
+                    string.format('%s (%s" short of claim range after its own moves)', h.id, AB.num(r1(h.short)))
+            end
+            local names = {}
+            for _, h in ipairs(hs) do
+                names[#names + 1] = h.id
+            end
+            local t = 'its 3" move brings '
+                .. table.concat(names, ", ")
+                .. " into claim range this round, to claim or to deny, where its own moves do not reach: "
+                .. table.concat(w, "; ")
+            return s and (s .. "; " .. t) or ("RELENTLESS SURGE: " .. t)
+        end
+    end
+
     ---S308: the Relentless Surge move as a moved-plan condition (AB.moved_plan; the same name, words and cap as the
     ---enemy exposure's condition, so both read one kept answer) without the "at the activation's start" mark: the
     ---callers ask about an activation whose Surge is still to come.
@@ -28368,6 +28504,23 @@ do
 
     ---Section 14.4, one owner: the trigger to resolve next (events.lua: the callback reads `choice.card_name or
     ---choice` against context.options[i].value; anything else resolves the rest in the listed order).
+    ---S411 (fault 5: the game's row read "resolve next: Regeneration ? Bloodfrenzy Berserker [M1]"): the engine's
+    ---trigger label (events.lua _trigger_label, "<ability> <em dash> <unit's card>") with an ASCII " - " between the
+    ---ability and its unit, whatever character came between them: the em dash (bytes here, one character in TTS), or the
+    ---"?" it arrived as after its trip from the mod. Any other em dash in it becomes " - " too.
+    function AB.trigger_row_label(label, uid)
+        local lab = tostring(label or "")
+        local u = uid and State.units[uid]
+        local cn = u and u.card_name
+        if type(cn) == "string" and cn ~= "" and #lab > #cn + 2 and lab:sub(-#cn) == cn then
+            local head = lab:sub(1, #lab - #cn):match("^(.-)%s+%S+%s+$")
+            if head and head ~= "" then
+                lab = head .. " - " .. cn
+            end
+        end
+        return (lab:gsub(" — ", " - "))
+    end
+
     FULL.concurrent_trigger_order = function(d)
         local ctx = d.context or {}
         local out = {}
@@ -28377,7 +28530,7 @@ do
                 out[#out + 1] = {
                     kind = "trigger",
                     label = "resolve next: "
-                        .. coded(tostring(o.label))
+                        .. coded(AB.trigger_row_label(o.label, uid))
                         .. (uid and (" [" .. AB.code(uid) .. "]") or ""),
                     target = uid and AB.code(uid) or nil,
                     send = o.value,
@@ -28427,6 +28580,9 @@ do
                         or rest:find("^%s*%(")
                         or rest:find("^ %- ")
                         or rest:sub(1, 4) == " " .. string.char(226, 128, 148)
+                        -- S411 (fault 5): in TTS the em dash is one character; after the trip from the mod, a "?"
+                        or rest:sub(1, 2) == " —"
+                        or rest:find("^ %? ")
                     )
                 then
                     ok = true
@@ -45055,10 +45211,74 @@ do
     end
 
     ---The decision observer (task 6 a): every resolved decision of either seat, before the engine resolves it.
+    ---S411 (fault 7: "NOTICE: the built-in bot took a decision of your seat ...; what it did is in EVENTS" and no event
+    ---said it): the seat's own answers are left out of its journal lines (AV.journal_events), so an answer the built-in
+    ---bot gave for a remote seat (the one decision Bot.remote_bot_once handed it) is a private line of that seat:
+    ---"[private player2] the built-in bot answered this decision of yours (action choose action): end activation".
+    ---Once per decision; nothing for any other answer.
+    -- (a module local, never shipped: the decisions whose bot answer was told; the Bot's own tables are not touched)
+    local bot_told = setmetatable({}, { __mode = "k" })
+    function AV.note_bot_answer(d, choice)
+        local bot = rawget(_G, "Bot")
+        local once = type(bot) == "table" and type(bot._remote) == "table" and bot._remote.once or nil
+        if not (type(once) == "table" and once.decision == d and once.pk == d.player_key) or bot_told[d] then
+            return
+        end
+        local pk = d.player_key
+        if pk ~= "player1" and pk ~= "player2" then
+            return
+        end
+        bot_told[d] = true
+        local ctx = type(d.context) == "table" and d.context or {}
+        local v = choice
+        if type(choice) == "table" then
+            v = choice.card_name or choice.choice or choice.value or choice.key
+        end
+        local words = nil
+        for _, o in ipairs(type(ctx.options) == "table" and ctx.options or {}) do
+            local ov = type(o) == "table" and o.value or o
+            if v ~= nil and ov == v then
+                words = tostring(type(o) == "table" and (o.label or o.value) or o)
+            end
+        end
+        if not words and type(choice) == "table" and choice.action then
+            local parts = { tostring(choice.action) }
+            for _, k in ipairs({ "card_name", "skill_name", "target_id", "unit_id" }) do
+                if choice[k] ~= nil then
+                    parts[#parts + 1] = tostring(choice[k])
+                end
+            end
+            local dst = choice.destination
+            local x = type(dst) == "table" and tonumber(dst.x or dst[1]) or nil
+            local z = type(dst) == "table" and tonumber(dst.z or dst[3]) or nil
+            if x and z then
+                parts[#parts + 1] = "to (" .. AV.num2(x) .. "," .. AV.num2(z) .. ")"
+            end
+            words = table.concat(parts, " ")
+        end
+        if not words and choice == "end" then
+            words = "end activation"
+        end
+        if not words and (type(choice) == "string" or type(choice) == "number" or type(choice) == "boolean") then
+            words = tostring(choice)
+        end
+        AV.private = AV.private or { player1 = {}, player2 = {} }
+        AV.private[pk] = AV.private[pk] or {}
+        local list = AV.private[pk]
+        list[#list + 1] = "[private "
+            .. pk
+            .. "] the built-in bot answered this decision of yours ("
+            .. d.type:gsub("_", " ")
+            .. "): "
+            .. AV.coded(words or "an answer the view cannot word")
+    end
+
     function AV.on_decision(d, choice)
         if type(d) ~= "table" or type(d.type) ~= "string" then
             return
         end
+        -- S411 (fault 7): before every early return below (a quiet prompt, a hidden one, an own step)
+        pcall(AV.note_bot_answer, d, choice)
         -- round 18c (review16b V1): a trigger order a hidden condition armed makes no line (AB.order_hidden)
         if d.type == "concurrent_trigger_order" and AV.order_hidden(d.context) then
             return

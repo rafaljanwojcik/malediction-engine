@@ -2962,6 +2962,150 @@ Code: `scripts/agent_bridge/workshop.py` (`uses`), `core.counter_of` / `counter_
   reminds nothing.
 - **Play vs Normal is unchanged**: the bot's half reads no style and no counter.
 
+## Hard faults from the built-counter game (2026-12-30, S411)
+
+The Hard agent's seven reports from the first live game on a built counter (Blue Thundersteps against the bot's
+Sigrith). Each was checked against the code first; all seven were real. Specs `spec/s411_hard_faults_spec.lua`,
+`spec/s411_bot_answer_spec.lua`, `scripts/agent_bridge/tests/test_s411_hard_faults.py`; every new test was seen red
+with its fix broken on a copy of the tree.
+
+- **A use line never stands alone** (`core.counter_card_text`, `counter_note_text`). The builder's line for Nature's
+  Wrath spoke of units "close together"; the card hits the units on one terrain piece. The COUNTER BRIEF and the
+  COUNTER CARD IN HAND reminder now give the card's printed text first (`CARD TEXT: "..."`, cut at 260 characters; a
+  unit with no text of its own: its type, cost and skills), then `BUILDER'S NOTE: ...`, and say the card text rules
+  where they disagree. No check refuses a line on its wording. WORKSHOP_GUIDE.md and the request text tell the
+  builder that a use line is written for the agent who PLAYS the deck, speaks of the opponent as "they" / "their",
+  agrees with the card's text and names its real condition (targets, range, terrain piece or husk, timing).
+- **The brief names its reader.** The `why` lines are written to the player; the brief now labels them "what the
+  builder told the PLAYER about the player's own deck (there "you" and "your" mean your opponent)". The plan material
+  keeps the enemy list hidden as before, and its sentence says why the brief is no contradiction: the list is not
+  shown to the seat; the brief was written in the Deck Workshop by the agent that read the deck the player showed
+  there.
+- **The terrain pick says who stands where** (`AB.terrain_occupants_text`). A spell slot whose options are terrain
+  pieces (Nature's Wrath today; any slot whose option value is a terrain piece's guid) gives each option "on this
+  piece: enemy E3 Knight of Astaris hp 12; yours M1 ... hp 16" or "on this piece: no unit", by
+  `Terrain.is_on_terrain`, the predicate the resolver picks its victims with.
+- **The trigger-order rows are ASCII, and the order matches whatever the separator.** The engine labels a trigger
+  "Regeneration — Bloodfrenzy Berserker" (an em dash). The game's row reached the agent as "Regeneration ?
+  Bloodfrenzy Berserker [M1]": the trail of the connector (Python strings) already held a plain "?", so the
+  character was lost between the mod and the connector, in the snapshot's trip (TTS's `WebRequest.custom` body, by
+  every sign), not in the test tooling. `Orders.trigger_key` then never matched 'trigger order regeneration first',
+  which is why that order did not apply. Fixed on both sides: the view rebuilds the row as "<ability> - <unit's
+  card>" from the unit it names (`AB.trigger_row_label`, also for a label that arrives with a "?"), the heal-only
+  order test reads the "?" form too, and `Orders.trigger_key` (also used by the rule that answers an order when every
+  other trigger is declined) splits at any one-character separator (dash, en or em dash, "?", U+FFFD, "--") and at a
+  bracketed code. The cause itself is fixed in the mod's escapers (the last bullet of this section).
+- **A Relentless Surge prompt that opens nothing is declined, as the handbook says.** The connector also kept a
+  straight-line husk band (S402) that woke the seat at husks its own moves reach (R1 of that game: M3, two moves from
+  husk_1). The band is gone; the husk fact is the game side's now (`AB.surge_husks`): an open husk the unit's two
+  moves do not bring into claim range and the 3" move does (claim or deny), by the route search husk_reach uses, adds
+  "its 3" move brings husk_N into claim range this round, to claim or to deny, ..." to the INFO, and an INFO with that
+  tail is not the "nothing" sentence the default declines.
+- **The bot's answer for the seat is in EVENTS.** When the mirror cannot build a decision, the built-in bot answers it
+  and the agent's next reply says "the built-in bot took a decision of your seat ...; what it did is in EVENTS". The
+  seat's own answers are left out of its journal lines, so nothing showed. The view now notes the bot's answer to
+  that one decision (`Bot.remote_bot_once`'s) as a private line of that seat (`AV.note_bot_answer`): "the built-in
+  bot answered this decision of yours (<type>): <answer>", once, before any of `AV.on_decision`'s early returns. The
+  game's decision was one the snapshot could not ship (`Phases._deferred_walks`, during a move).
+
+- **The lost dash, found and fixed (checked live).** A long dash sent by `WebRequest.custom` arrives intact. The
+  loss was in the mod's own escapers (`AgentSnapshot.esc`, the view's `json_esc`): in TTS a character past Latin-1
+  matches `%c` and reads as byte 63, so it left as `\u003f`. They now escape true control characters only. On the
+  old build `esc` of a dash gave 8 characters with `u003f`; on the new build it gives the 3 characters back.
+
+## Deck Workshop review rounds (2026-12-30, S412 and S414)
+
+The owner reviewed a recording of the Workshop ("the UI is way too clunky", "Less text on initial UI is better, then
+we invite user to explore the UI and press around, and not overwhelm with text").
+
+- **Counter column.** Its rows stand apart from named constants (`A.counter_blocks`): the Seeker header, the list
+  icons with their labels, the badge row, WHY THIS COUNTER, the count line, the wall, the status line. The rows sit
+  24 px lower under the header than in round one. The room came from the why box: three lines show and the rest
+  scrolls. The counter's wall shows 4 rows (28 cards; your deck's wall keeps 35).
+- **Built counter is the default choice.** Once the agent is asked, the column's choice is the Built counter. Until
+  it comes, the column says "The agent is building your counter. Wait, or pick a ready-made list above." and Play vs
+  Hard is refused with a reason. A ready-made list picked meanwhile stays picked. A refusal, a failure, an answer
+  with no usable counter, or no pairing: the best ready-made list, with one line on the status line.
+- **FINDINGS.** The analysis column's stats lines and text blocks went. One row of icons: the deck's computed
+  strengths (caption "strong"), its openings ("weak"), then the agent ("AI analysis"). A press shows that finding's
+  text in one small scrolling box; a second press hides it. Nothing is selected on a new deck ("Press an icon to see
+  what we found."). Hover texts sit above the icons and are declared per label, because a tooltip written at run time
+  never shows. The agent's icon pulses while it reads and selects itself when its answer arrives and nothing else is
+  selected. The pictures come from one table, `A.FINDING_ICONS` ("+" and "!" for now). The analysis sent to the agent
+  is unchanged.
+- **SUGGESTED CHANGES** is its own section: one row a swap, a red "-" mark with the card that goes, an arrow, a green
+  "+" mark with the card that comes, and Apply changes under it.
+- **One test game.** The Workshop has Play vs Hard (agent) only (owner: "Deck Workshop requires the hard bot
+  connection anyway"). The other buttons keep their numbers (`A.ACTION_IDS` = 2, 3, 4).
+- **No Decks screen after Play vs Hard.** It runs the Decks screen's own confirm at once with the preset marked
+  automatic; the loading bar shows and START THE GAME is pressed for the player. A failed confirm shows the Decks
+  screen with its reason. The menu's route to the Decks screen is unchanged.
+- **Edit this counter** opens the existing builder over the counter column (Seeker fixed; USE AS COUNTER / Cancel).
+  The result is the built counter marked `edited` ("Built counter, edited by you", badge "YOU"); it keeps its base
+  list and the use lines of cards still in it. Editing is locked while the agent works on the counter. The agent's
+  new counter always replaces the built one, an edited one included; the next request names the cards the player
+  added and removed (`counter_edits`), and the guide tells the builder to keep those that fit its plan and say which.
+  "Build another counter" asks nothing of the agent, so it does not lock editing.
+
+## Plan wait (2026-12-30, S413)
+
+- **No "Switch to Normal / Keep waiting" popup on the planning step while the link is paired** (owner: "we want the
+  agent to plan, thats the whole point"; "We can offer it as small greyed out button in bottom right corner as a way
+  out"). At the popup's time (90 s) a strip under the prompt bar reads "The agent is planning the game. This is its
+  longest step; play starts as soon as it is done.", with a small grey "Switch to Normal" (the popup's own handler).
+  A lost link or no pairing keeps the popup. Every other wait keeps its popup and timing.
+- **The setup plan is not started during loading** (owner asked, then: "leave it"). The engine knows both decks only
+  at Start, and the step is the pending decision, which `setup_ready` holds at the end of loading. The way to do it,
+  if wanted later, is on the connector: `/setup` carries Red's Seeker and public list, and the agent writes the plan
+  from that. It saves at most the load time.
+
+## Deck Workshop and Decks screen, second review (2026-12-30 and 2026-12-31, S415 to S422)
+
+The owner's review rounds before the shorts were recorded. Each item is the owner's decision.
+
+- **Full walls (S415).** Both Workshop walls show every distinct card of their deck and scroll when it does not
+  fit ("We have to show full deck").
+- **Nothing is analysed until asked (S416).** A loaded deck shows empty analysis and counter columns and one button,
+  "Analyse deck & build counter". After a change to your deck, the old analysis and counter sit under a cover with
+  "Keep this counter" and "Analyse the new deck".
+- **Waiting parts shine (S417).** While the agent works, a light band crosses each waiting element from its left
+  edge to its right edge. The earlier pulse went.
+- **We recommend lists, we do not claim them (S418, S421).** The deck contents are the authors'; only the Hard
+  opponent's play style is ours. So the option reads "Recommended" everywhere (not "Male Lab pick", "we didnt pick
+  it, its just a deck we recommend"), its icon is the SOURCE's mark with our mark small at the corner, and its
+  second line names the source ("Malediction Stats list" / "top-ranked list").
+- **Hard: deck and play style are chosen apart (S419).** The Hard half has "OPPONENT DECK" (box deck, Malediction
+  Stats, Recommended) and "PLAY STYLE" (Base, Strategist), the recommended pair picked when the half opens. The
+  Strategist needs notes for the deck: with the box deck it is greyed and the style is Base. The Workshop's counter
+  column has the same two-way style choice; a built counter with Base says so in one line.
+- **Base on a list (S421).** Base with a list that is not the box deck tells the agent which list it plays; the
+  list is in its handbook, without our notes.
+- **The Workshop works without the connector (S420).** The menu card asks first: "Pair with Claude" or "Continue
+  without". Unpaired, everything the mod computes works (findings, ready-made lists, the test game against the
+  Normal bot); only the AI analysis icon and the built counter say what they need, with one button "Pair with
+  Claude for AI analysis". No text says "unlock" and nothing implies a subscription is required ("we don't want to
+  block available info just because user has no claude").
+- **Workshop ready-made lists (S421).** Each slot keeps its own source icon and name. The slot that scores best
+  against your deck is marked "best vs your deck" and is the one the unpaired column opens on. The built counter
+  still starts from the best-scoring list the scorer finds (the agent picks among its top three).
+- **One permission visit (S422).** Pairing for the Workshop sends the deck builder's check first, so Tabletop
+  Simulator's Permissions panel holds both requests (the connector on this computer, malediction.gg for deck links)
+  and the waiting card names both. A Hard game's pairing asks for the connector only.
+- **Button names.** "Play vs Hard Bot (agent)" and "Play vs Normal Bot".
+- **No automatic start.** Both routes end on START THE GAME; nothing starts the game for the player.
+- **Later, before the release:** test games for every deck and play style option give the win rates; the best
+  option then carries our mark (docs/TODO.md, item 4).
+
+Code: `lua/analyser_ui.lua`, `lua/decks_ui.lua`, `lua/agent_link.lua`, `lua/workshop_counter.lua`,
+`scripts/agent_bridge/core.py`. Specs: `spec/s415_*` to `spec/s422_*`,
+`scripts/agent_bridge/tests/test_s421_base_on_a_list.py`.
+
+Checked live (2026-12-31, real mouse, four recorded routes): the Hard route with the split half to START THE GAME;
+the paired Workshop from a clean permission state (one card, two requests, both allowed, no second card) through
+analysis, the counter, both styles, to START THE GAME; the unpaired Workshop to START THE GAME against Normal; the
+Normal route through the Decks screen. Not checked live: the online form of the two-address card, pairing from
+inside the Workshop with an edited counter kept, and a Hard game played with Base.
+
 ## Permission notice (2026-12-30, S410)
 
 The owner, 2026-12-30: "do we somehow notify user they have a permission to grant and why its requested? It should
