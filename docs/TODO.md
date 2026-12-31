@@ -114,8 +114,10 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
      That is 48 combinations: 5 each for Thundersteps, Nar'Tak, Morrida, Polinore, Jonru, Griza (both lists), 3
      each for the other six. Proposed: paired games (same opponents, seeds, both seats for every combination of a
      Seeker) against one fixed yardstick opponent (Base on the box deck); 4 / 8 / 16 games per combination = 192 /
-     384 / 768 games, about 9 MB a game. Open: the size; the extra Malediction Stats lists of Thundersteps,
-     Polinore and Griza in or out; when to run. Follows from it: the Decks screen needs a slot for the
+     384 / 768 games, about 9 MB a game. **Every Malediction Stats list is in (owner, 2026-12-31: "We want to
+     find best deck with highest win rate per seeker")**: Thundersteps and Polinore have three lists and Griza
+     two, so five more lists with both play styles make 58 combinations = 232 / 464 / 928 games. Open: the size;
+     when to run. Follows from it: the Decks screen needs a slot for the
      malediction.gg list on the six Seekers where the Malediction Stats list holds the Recommended slot today.
      **One run in two stages (owner, 2026-12-31): this run and item 5 are merged.** Stage A is the above: every
      combination against the fixed yardstick, which picks the best combination per Seeker and is all the release
