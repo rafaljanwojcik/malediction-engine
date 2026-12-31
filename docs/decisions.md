@@ -3090,7 +3090,8 @@ The owner's review rounds before the shorts were recorded. Each item is the owne
   still starts from the best-scoring list the scorer finds (the agent picks among its top three).
 - **One permission visit (S422).** Pairing for the Workshop sends the deck builder's check first, so Tabletop
   Simulator's Permissions panel holds both requests (the connector on this computer, malediction.gg for deck links)
-  and the waiting card names both. A Hard game's pairing asks for the connector only.
+  and the waiting card names both. A Hard game's pairing asks for the connector only. Online the host's line says
+  "for both addresses" as well (S424, checked in a forced online state with one player).
 - **Button names.** "Play vs Hard Bot (agent)" and "Play vs Normal Bot".
 - **No automatic start.** Both routes end on START THE GAME; nothing starts the game for the player.
 - **Later, before the release:** test games for every deck and play style option give the win rates; the best
