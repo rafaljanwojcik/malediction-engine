@@ -114,14 +114,18 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
      That is 48 combinations: 5 each for Thundersteps, Nar'Tak, Morrida, Polinore, Jonru, Griza (both lists), 3
      each for the other six. Proposed: paired games (same opponents, seeds, both seats for every combination of a
      Seeker) against one fixed yardstick opponent (Base on the box deck); 4 / 8 / 16 games per combination = 192 /
-     384 / 768 games, about 9 MB a game. Open: the size; yardstick only or combinations also meet each other; the
-     extra Malediction Stats lists of Thundersteps, Polinore and Griza in or out; when to run. Follows from it: the
-     Decks screen needs a slot for the malediction.gg list on the six Seekers where the Malediction Stats list
-     holds the Recommended slot today.
-5. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
-   statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
-   the Malediction statistics website. The report can follow the format their site already uses, with our mod's
-   look.
+     384 / 768 games, about 9 MB a game. Open: the size; the extra Malediction Stats lists of Thundersteps,
+     Polinore and Griza in or out; when to run. Follows from it: the Decks screen needs a slot for the
+     malediction.gg list on the six Seekers where the Malediction Stats list holds the Recommended slot today.
+     **One run in two stages (owner, 2026-12-31): this run and item 5 are merged.** Stage A is the above: every
+     combination against the fixed yardstick, which picks the best combination per Seeker and is all the release
+     waits for. Stage B is item 5: the 12 winners of stage A play each other, 66 pairings (264 games at 4 a
+     pairing, 528 at 8), from the same setup, with one disk measurement and one backup decision at the end.
+     Stage B's size is agreed with the owner with the rest of the design.
+5. **Every Seeker against every Seeker.** Stage B of the run under item 4 (owner, 2026-12-31): each Seeker plays
+   its best deck and play style from stage A, with the Hard opponent on both seats, for detailed statistics on
+   which Seeker does better in the agent's hands. Publish a report and send it to the people behind the
+   Malediction statistics website. The report can follow the format their site already uses, with our mod's look.
 6. **Trailer 2.0.** A new, much more dynamic trailer of the engine in the new interface: every visual helper, skill
    and spell casts, how the bots work, how the Hard opponent (or the "ultra hard" level) plays, and deck analysis.
    Other tools or models may be used to make it look better and more engaging.
