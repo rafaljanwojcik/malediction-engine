@@ -133,6 +133,9 @@ end
 
 local calls
 local saved = {}
+-- P1's paired AgentLink stub: restored by after_each even when there was none before (a nil in `saved` is not
+-- walked by pairs, so the stub leaked into later tests under a shuffled order; found by CI seed 1437051883)
+local agent_stubbed, agent_before = false, nil
 
 before_each(function()
     s416_press_after_change() -- AMENDED S416
@@ -201,6 +204,10 @@ after_each(function()
     A.reset()
     for g, v in pairs(saved) do
         rawset(_G, g, v)
+    end
+    if agent_stubbed then
+        rawset(_G, "AgentLink", agent_before)
+        agent_stubbed, agent_before = false, nil
     end
     _tts_mock.restore()
 end)
@@ -852,7 +859,7 @@ describe("S396 P: the test games", function()
     it("P1. Play vs Hard: WorkshopPlay.start with your deck and the counter", function()
         -- AMENDED S420 (owner, 2026-12-30): Play vs Hard is the PAIRED Workshop's test game (unpaired it is Play vs
         -- Normal, spec/s420_workshop_unpaired_spec.lua U6): an agent is paired here
-        saved.AgentLink = rawget(_G, "AgentLink")
+        agent_stubbed, agent_before = true, rawget(_G, "AgentLink")
         rawset(_G, "AgentLink", {
             paired = function()
                 return true
