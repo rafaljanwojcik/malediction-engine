@@ -4468,15 +4468,20 @@ function Setup.confirm_seeker_selection()
     end
 
     local pending_unpacks = 0
+    -- S423: one setup_ready per confirm. The unpacks' end raises it after the game's own loading
+    -- (Loading.when_assets_ready), or the failsafe does when it fires during that wait (the wait then stops);
+    -- whichever comes second raises nothing.
+    local raised = false
     local function _show_setup_ready_prompt()
         -- Before the epoch check: a reset in between already cancelled this
         -- session (Setup.reset_logical_state), so this is then a no-op.
         if Loading and Loading.finish then
             Loading.finish(loading_id)
         end
-        if not same_game() then
+        if not same_game() or raised then
             return
         end
+        raised = true
         State.set_pending_decision({
             type = "setup_ready",
             player_key = Setup.ready_owner(),
@@ -4490,7 +4495,12 @@ function Setup.confirm_seeker_selection()
         if pending_unpacks > 0 then
             return
         end
-        _show_setup_ready_prompt()
+        -- S423: after the game has loaded the pictures and models just spawned
+        if Loading and Loading.when_assets_ready then
+            Loading.when_assets_ready(loading_id, _show_setup_ready_prompt)
+        else
+            _show_setup_ready_prompt()
+        end
     end
 
     -- A throw while scheduling an unpack takes the overlay down with it, then
@@ -4535,8 +4545,14 @@ function Setup.confirm_seeker_selection()
     end
 
     -- Armed last: an unpack that finished inline has already hidden it.
+    -- S423: a timeout during the wait for the game's loading (every unpack done; the wait of a timed-out session
+    -- runs nothing) raises Start here; while a seat still unpacks, its late callback does, as before.
     if Loading and Loading.arm_failsafe then
-        Loading.arm_failsafe(loading_id)
+        Loading.arm_failsafe(loading_id, nil, function()
+            if pending_unpacks == 0 then
+                _show_setup_ready_prompt()
+            end
+        end)
     end
 end
 
@@ -4779,7 +4795,13 @@ function Setup.confirm_decks(choices)
         end
         pending = pending - 1
         if pending == 0 then
-            _raise()
+            -- S423: after the game has loaded the pictures and models just spawned (a failsafe that fires during
+            -- that wait raises instead, and the wait then runs nothing)
+            if Loading and Loading.when_assets_ready then
+                Loading.when_assets_ready(loading_id, _raise)
+            else
+                _raise()
+            end
         end
     end
 

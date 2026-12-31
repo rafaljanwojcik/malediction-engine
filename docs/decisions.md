@@ -3106,6 +3106,27 @@ analysis, the counter, both styles, to START THE GAME; the unpaired Workshop to 
 Normal route through the Decks screen. Not checked live: the online form of the two-address card, pairing from
 inside the Workshop with an edited counter kept, and a Hard game played with Base.
 
+## The loading bar waits for the game's own loading (2026-12-31, S423)
+
+The owner saw START THE GAME under Tabletop Simulator's own percentage still running ("shouldn't our progress bar
+wait for the TTS own loading to finish?"). The bar used to fill when both deck boxes had unpacked; the game was
+still loading the pictures and models of the objects just spawned.
+
+- After the unpack the bar holds at 95% with "Loading card pictures and models...". The mod reads each object's
+  `loading_custom` and `spawning` four times a second (`Loading.assets_busy`). When none has been loading for four
+  seconds the bar fills and `setup_ready` is raised (`Loading.when_assets_ready`).
+- Nothing loading at the first look: as before, no wait.
+- After 30 seconds it goes on anyway: a dead picture address must never block a game.
+- Both routes that raise `setup_ready` after an unpack wait (the Decks screen, the older Seeker confirm). Their
+  failsafes, the Deck Importer path, the retry after a failed deck scan and the reload path do not.
+- Why four seconds (live, one PC, pictures cached): the game's indicator stayed on screen 2.1 to 3.7 s after the
+  last object stopped loading. With 0.5 s the Start button showed under a 96% indicator, with 3 s under 99% for
+  one frame, with 4 s never (24 frames). The game releases the objects' physics at that same moment.
+- Cost: the Start button comes about 5 s later than before on that PC (13.5 s after READY, was 8.1 s).
+- Not measured: the tail on a slower PC or a first download. `UI.loading` is no signal (false throughout).
+
+Code: `lua/loading.lua`, `lua/setup.lua`. Spec: `spec/s423_loading_waits_spec.lua`.
+
 ## Permission notice (2026-12-30, S410)
 
 The owner, 2026-12-30: "do we somehow notify user they have a permission to grant and why its requested? It should

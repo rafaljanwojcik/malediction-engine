@@ -89,6 +89,24 @@ do
     ---false while the document is not in at all (EngineMode.REPAINT_FRAMES).
     Loading.ONLOAD_SETTLE_FRAMES = 30
 
+    ---S423 (owner, 2026-12-31): the unpack's end is not the table's: TTS still loads the pictures and models of the
+    ---objects just spawned (measured live: 5 objects `loading_custom` when setup_ready was raised, 0 two seconds
+    ---later; much longer with a cold asset cache). Loading.when_assets_ready waits for that before a "decks" or
+    ---"seekers" session ends: a poll every ASSETS_POLL_SECONDS, done after ASSETS_QUIET_POLLS polls in a row with
+    ---nothing loading (between two spawns the count can read 0 for a moment), or after ASSETS_MAX_SECONDS anyway (a
+    ---dead asset address may load forever; the game must go on). Until the session ends those bars stop at
+    ---ASSETS_HOLD_PERCENT, so 100 means the table is ready. ASCII only: the hint goes into setAttribute.
+    Loading.ASSETS_POLL_SECONDS = 0.25
+    -- (live 2026-12-31, three runs: TTS's own percentage stayed on screen 2.1 to 3.7 s after the last object
+    -- stopped loading; 2 quiet polls showed START THE GAME under a 96% indicator, 12 still under a 99% one for
+    -- one frame; 16 polls = 4 s)
+    Loading.ASSETS_QUIET_POLLS = 16
+    Loading.ASSETS_MAX_SECONDS = 30
+    Loading.ASSETS_HOLD_PERCENT = 95
+    Loading.ASSETS_HINT = "Loading card pictures and models..."
+    ---The kinds whose bar holds at ASSETS_HOLD_PERCENT until the session ends (the "engine" bar does not).
+    Loading.HOLD_KINDS = { seekers = true, decks = true }
+
     ---The one chat line a failsafe prints.
     Loading.TIMEOUT_CHAT =
         "[Engine] Loading took too long, so the screen has been unlocked. If something is missing, reload the table."
@@ -239,6 +257,10 @@ do
             return
         end
         local pct = Loading._compute_percent()
+        -- S423: the last step to 100 is the session's end (finish), after the game's own loading
+        if Loading.HOLD_KINDS[Loading.kind] and pct > Loading.ASSETS_HOLD_PERCENT then
+            pct = Loading.ASSETS_HOLD_PERCENT
+        end
         if pct > Loading.percent then
             Loading.percent = pct
             Loading._set(Loading._ids().bar, "percentage", tostring(pct))
@@ -254,6 +276,68 @@ do
             end
         end
         return true
+    end
+
+    ---S423: how many of the table's objects TTS is still loading (`loading_custom`: a custom picture, model or
+    ---asset bundle; `spawning`: not in the world yet). Each object is read under pcall (a dead handle throws).
+    ---No getAllObjects, or one that throws: 0. Never throws.
+    ---@return integer
+    function Loading.assets_busy()
+        local get_all = rawget(_G, "getAllObjects")
+        if get_all == nil then
+            return 0
+        end
+        local ok, objs = pcall(get_all)
+        if not ok or type(objs) ~= "table" then
+            return 0
+        end
+        local n = 0
+        for _, obj in ipairs(objs) do
+            local read_ok, is_busy = pcall(function()
+                return obj.loading_custom == true or obj.spawning == true
+            end)
+            if read_ok and is_busy then
+                n = n + 1
+            end
+        end
+        return n
+    end
+
+    ---S423: run `on_done` once the game's own loading is over (see ASSETS_POLL_SECONDS). Nothing loading at the
+    ---first look, a nil or stale id, or no Wait: `on_done` runs now and nothing is written (the caller's own guards
+    ---decide what it then does). Otherwise the hint line says so and a self-rescheduling Wait.time polls until
+    ---ASSETS_QUIET_POLLS quiet polls in a row or ASSETS_MAX_SECONDS, then runs `on_done` exactly once. A session
+    ---that stops being current while it waits (a cancel, a new game, its failsafe) stops the poll and runs nothing.
+    ---Nothing stays scheduled after it ends.
+    ---@param id integer|nil
+    ---@param on_done function
+    function Loading.when_assets_ready(id, on_done)
+        on_done = on_done or function() end
+        local wait = rawget(_G, "Wait")
+        if not id or not Loading.is_current(id) or Loading.assets_busy() == 0 or wait == nil or not wait.time then
+            on_done()
+            return
+        end
+        Loading._set(Loading._ids().hint, "text", Loading.ASSETS_HINT)
+        local max_polls = math.max(1, math.ceil(Loading.ASSETS_MAX_SECONDS / Loading.ASSETS_POLL_SECONDS))
+        local polls, quiet = 0, 0
+        local function poll()
+            if not Loading.is_current(id) then
+                return
+            end
+            polls = polls + 1
+            if Loading.assets_busy() == 0 then
+                quiet = quiet + 1
+            else
+                quiet = 0
+            end
+            if quiet >= Loading.ASSETS_QUIET_POLLS or polls >= max_polls then
+                on_done()
+                return
+            end
+            wait.time(poll, Loading.ASSETS_POLL_SECONDS)
+        end
+        wait.time(poll, Loading.ASSETS_POLL_SECONDS)
     end
 
     ---Hide the overlay and end the session. No-op (false) for a stale or nil id.
