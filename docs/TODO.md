@@ -106,6 +106,18 @@ item is added when the owner agrees to it. Deliberate choices that must not be "
      data (this run and the earlier ones, about 3.7 GB, mostly per-step files and agent transcripts) in one
      compact database format on the owner's Google Drive, and removal of the local copies after the backup is
      checked.
+     Design discussed with the owner, not yet decided (2026-12-31). The run decides the recommended deck and play
+     style PER SEEKER; today's "Recommended" is a rule, not a per-Seeker measurement (the Malediction Stats list
+     where one exists, on a pooled +9.0 margin over the box deck in 24 games; otherwise the top-ranked
+     malediction.gg list). Options per Seeker: decks = official box, Malediction Stats where available, our
+     top-ranked malediction.gg list; play styles = Base and Strategist (box deck with Base only: no notes for it).
+     That is 48 combinations: 5 each for Thundersteps, Nar'Tak, Morrida, Polinore, Jonru, Griza (both lists), 3
+     each for the other six. Proposed: paired games (same opponents, seeds, both seats for every combination of a
+     Seeker) against one fixed yardstick opponent (Base on the box deck); 4 / 8 / 16 games per combination = 192 /
+     384 / 768 games, about 9 MB a game. Open: the size; yardstick only or combinations also meet each other; the
+     extra Malediction Stats lists of Thundersteps, Polinore and Griza in or out; when to run. Follows from it: the
+     Decks screen needs a slot for the malediction.gg list on the six Seekers where the Malediction Stats list
+     holds the Recommended slot today.
 5. **Every Seeker against every Seeker.** Measure all matchups with the Hard opponent on both seats for detailed
    statistics on which Seeker does better in the agent's hands. Publish a report and send it to the people behind
    the Malediction statistics website. The report can follow the format their site already uses, with our mod's
