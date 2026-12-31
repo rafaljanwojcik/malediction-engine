@@ -91,4 +91,21 @@ describe("S422: one visit to the Permissions panel for the Deck Workshop's pairi
         assert.are.equal(AL.WAIT_NOTE, attrs["enginePairWaitNote.text"])
         assert.are_not.equal(AL.WAIT_LINE_BOTH, attrs["enginePairWaitLine.text"])
     end)
+
+    it("4. online (S424): the host's line names both addresses too; one request keeps the plain host line", function()
+        local hot_before = State.hot_seat
+        State.hot_seat = false
+        AL.open_panel("analysis", "Red")
+        assert.is_true(AL._show_pair_wait(1))
+        assert.are.equal(AL.WAIT_LINE_ONLINE_BOTH, attrs["enginePairWaitLine.text"])
+        assert.are.equal(AL.WAIT_NOTE_BOTH, attrs["enginePairWaitNote.text"])
+        assert.is_truthy(AL.WAIT_LINE_ONLINE_BOTH:find("The host:", 1, true))
+        assert.is_truthy(AL.WAIT_LINE_ONLINE_BOTH:find("both addresses", 1, true))
+        assert.is_nil(AL.WAIT_LINE_ONLINE_BOTH:find("[^ -~]"))
+        -- the deck builder answered: one request left, the plain host line
+        gets[1].cb({})
+        assert.is_true(AL._show_pair_wait(1))
+        assert.are.equal(AL.WAIT_LINE_ONLINE, attrs["enginePairWaitLine.text"])
+        State.hot_seat = hot_before
+    end)
 end)

@@ -4317,6 +4317,9 @@ do
     ---S422 (owner, 2026-12-31: "merge the two"): the Deck Workshop's pairing raises the deck builder's request with
     ---the connector's, so both are answered in one visit to the Permissions panel (the game wants a click for each).
     AL.WAIT_LINE_BOTH = "Open Permissions (bottom left) and click Allow for This Mod for both addresses."
+    ---S424 (owner, 2026-12-31): online the host's line says so too.
+    AL.WAIT_LINE_ONLINE_BOTH =
+        "The host: open Permissions (bottom left) and click Allow for This Mod for both addresses."
     AL.WAIT_NOTE_BOTH = "Tabletop Simulator asks before a mod first connects to an address. Two are asked here:"
         .. " the connector on this computer (127.0.0.1), for the pairing code, the game as the agent's seat sees it"
         .. " and your deck's card list; and malediction.gg (the official deck builder), to read the deck link you"
@@ -4367,10 +4370,11 @@ do
         elseif State and State.hot_seat == false then
             line = AL.WAIT_LINE_ONLINE
         end
-        -- (S422) both requests wait: the card says so (hot seat; online the host's line stays)
+        -- (S422) both requests wait: the card says so; (S424) online it is the host's line that says so
         local both = AL._both_wait()
-        if both and not (State and State.hot_seat == false) then
-            line = AL.WAIT_LINE_BOTH
+        if both then
+            local online = (State and State.hot_seat == false) or line == AL.WAIT_LINE_ONLINE
+            line = online and AL.WAIT_LINE_ONLINE_BOTH or AL.WAIT_LINE_BOTH
         end
         set_attr(AL.WAIT_ID .. "Line", "text", line)
         set_attr(AL.WAIT_ID .. "Note", "text", both and AL.WAIT_NOTE_BOTH or AL.WAIT_NOTE)
